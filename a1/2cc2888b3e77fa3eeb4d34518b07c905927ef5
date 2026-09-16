@@ -1,0 +1,21 @@
+src/agents/tools/api_tool_runtime.py
+  s_8172aa13e5ce03::t_7d5f790307b157 127
+tests/test_acme_specialist_template.py
+  s_8172aa13e5ce03::t_7d5f790307b157 23
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "a12cc2888b3e77fa3eeb4d34518b07c905927ef5",
+  "prompts": {},
+  "sessions": {
+    "s_8172aa13e5ce03": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a0a8a6-fd0a-72b1-ae6a-4b679a0ea64a",
+        "model": "gpt-5.6-terra"
+      },
+      "human_author": "Anirudh Singh <anirudh.singh1@jiostar.com>"
+    }
+  }
+}
