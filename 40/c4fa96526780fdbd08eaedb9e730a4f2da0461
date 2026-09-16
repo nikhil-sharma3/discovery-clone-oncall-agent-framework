@@ -1,0 +1,57 @@
+src/agents/agent_context.py
+  s_ccf2a908dfb824::t_45292dbf7e30af 8
+src/agents/agent_routing_config.py
+  s_ccf2a908dfb824::t_377cf6920b3dc7 42-47,115-123,139-146,154
+src/agents/orchestrator_agent.py
+  s_ccf2a908dfb824::t_e006f6a3e2e329 96
+src/agents/subagent_hub.py
+  s_ccf2a908dfb824::t_d8bdbfca2f6e95 24
+src/agents/tools/api_tool_runtime.py
+  s_ccf2a908dfb824::t_864d2a4b147a6d 127-129,150-183
+src/agents/tools/knowledge_tools.py
+  s_ccf2a908dfb824::t_d9a4b0a3940bce 124,142
+src/agents/tools/search_tools.py
+  s_ccf2a908dfb824::t_89dee372d497d3 16
+src/agents/tools/time_tools.py
+  s_ccf2a908dfb824::t_5a640f4e3f0439 135
+src/agents/tools/tool_def.py
+  s_ccf2a908dfb824::t_010e442f3e2233 32
+src/agents/tools/url_tools.py
+  s_ccf2a908dfb824::t_40257239e42645 222
+src/config.py
+  s_ccf2a908dfb824::t_55e405e26faf5e 203-228
+src/integrations/slack/agent.py
+  s_ccf2a908dfb824::t_93a74b3c5c434e 12,233
+src/integrations/slack/formatting.py
+  s_ccf2a908dfb824::t_c636a09ebf4522 6-7,48
+src/schema/definitions/acme_ops/consolidated_memory.md
+  s_ccf2a908dfb824::t_2f91ec14fb18ad 1-20
+src/schema/definitions/acme_ops/playbook.yaml
+  s_ccf2a908dfb824::t_ee053afde95918 1-38
+src/services/scope/query_scope_validator.py
+  s_ccf2a908dfb824::t_5a52cd8bd9e28a 24-26
+tests/test_acme_specialist_template.py
+  s_ccf2a908dfb824::t_b0deac1405530d 1-79
+tools/config/api_tools.yaml
+  s_ccf2a908dfb824::t_59b28fcc73d726 8-23
+tools/config/env_config.preprod.yaml
+  s_ccf2a908dfb824::t_9fee65c6e084e1 3-6,14
+tools/config/env_config.prod.yaml
+  s_ccf2a908dfb824::t_69aac5a622b362 3-6,14
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "40c4fa96526780fdbd08eaedb9e730a4f2da0461",
+  "prompts": {},
+  "sessions": {
+    "s_ccf2a908dfb824": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "s_ccf2a908dfb824",
+        "model": "unknown"
+      },
+      "human_author": "Anirudh Singh <anirudh.singh1@jiostar.com>"
+    }
+  }
+}
