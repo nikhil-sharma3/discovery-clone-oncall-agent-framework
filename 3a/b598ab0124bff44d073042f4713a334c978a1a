@@ -1,0 +1,19 @@
+src/integrations/slack/events.py
+  s_6cf5832668a813::t_d11f118b8deb15 36
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "3ab598ab0124bff44d073042f4713a334c978a1a",
+  "prompts": {},
+  "sessions": {
+    "s_6cf5832668a813": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a14456-7e19-7083-bc9d-92f539b7d107",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "arpit.verma <arpit.verma@jiostar.com>"
+    }
+  }
+}
