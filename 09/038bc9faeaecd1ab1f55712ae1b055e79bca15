@@ -1,0 +1,44 @@
+src/agents/subagent_hub.py
+  s_192641f25be75f::t_0f56dcfb366810 27
+src/agents/tools/time_tools.py
+  s_192641f25be75f::t_0f56dcfb366810 136
+src/agents/tools/search_tools.py
+  s_192641f25be75f::t_0f56dcfb366810 17
+src/agents/tools/coralogix_tools.py
+  s_192641f25be75f::t_0f56dcfb366810 8
+src/config.py
+  s_192641f25be75f::t_0f56dcfb366810 145
+  s_192641f25be75f::t_049bfcaf66fcc8 200-201,270-283,332-381
+src/agents/agent_router.py
+  s_192641f25be75f::t_321cb2a4e8965e 46-48
+  s_192641f25be75f::t_049bfcaf66fcc8 57-64,68
+README.md
+  s_192641f25be75f::t_049bfcaf66fcc8 9,11-13
+src/agents/specialist_helper.py
+  s_192641f25be75f::t_049bfcaf66fcc8 157
+src/agents/agent_context.py
+  s_192641f25be75f::t_0f56dcfb366810 9
+src/agents/tools/knowledge_tools.py
+  s_192641f25be75f::t_0f56dcfb366810 15
+src/agents/tools/url_tools.py
+  s_192641f25be75f::t_0f56dcfb366810 223
+src/agents/agent_routing_config.py
+  s_192641f25be75f::t_049bfcaf66fcc8 63-68
+  s_192641f25be75f::t_0f56dcfb366810 7-10,18,57
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "09038bc9faeaecd1ab1f55712ae1b055e79bca15",
+  "prompts": {},
+  "sessions": {
+    "s_192641f25be75f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a2db-624b-72e0-8f77-be55ca019426",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
