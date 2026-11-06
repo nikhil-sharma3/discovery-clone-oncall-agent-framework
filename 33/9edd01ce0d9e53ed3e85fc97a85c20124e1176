@@ -1,0 +1,31 @@
+src/llm/tool_to_function.py
+  s_192641f25be75f::t_08c80e5af71b63 36
+src/agents/tools/tool_def.py
+  s_192641f25be75f::t_08c80e5af71b63 35
+src/agents/tools/remote_mcp_tools.py
+  s_192641f25be75f::t_08c80e5af71b63 59,61,97,212-221,228-248
+src/integrations/read_only_mcp_client.py
+  s_192641f25be75f::t_08c80e5af71b63 185
+src/config.py
+  s_192641f25be75f::t_08c80e5af71b63 312-321
+README.md
+  s_192641f25be75f::t_08c80e5af71b63 30
+.env.example
+  s_192641f25be75f::t_08c80e5af71b63 33-34
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "339edd01ce0d9e53ed3e85fc97a85c20124e1176",
+  "prompts": {},
+  "sessions": {
+    "s_192641f25be75f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a2db-624b-72e0-8f77-be55ca019426",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
