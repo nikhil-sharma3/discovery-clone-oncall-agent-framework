@@ -1,0 +1,46 @@
+src/agents/agent_routing_config.py
+  s_192641f25be75f::t_806db8a6b73db8 93-96
+src/agents/tools/coralogix_tools.py
+  s_192641f25be75f::t_90d5f4bfecd809 102
+compose.yaml
+  s_192641f25be75f::t_4a5684f586d0f4 36
+src/agents/tools/remote_mcp_tools.py
+  s_192641f25be75f::t_4a5684f586d0f4 31,88-96
+  s_192641f25be75f::t_806db8a6b73db8 15-19
+  s_192641f25be75f::t_a9e1cb20be70a1 70
+  s_192641f25be75f::t_cc003c55f55437 241-245
+src/integrations/read_only_mcp_client.py
+  s_192641f25be75f::t_9ac36b6e2b669c 289-293,296-301,337-341,350-355
+  s_192641f25be75f::t_7befafed64ffee 302-308
+  s_192641f25be75f::t_d88ea0e5a6416d 264-271,294-295,356-357
+  s_192641f25be75f::t_4a5684f586d0f4 108,117,272-273,329-336,342-349
+  s_192641f25be75f::t_977f036c1a3b74 358-359
+.env.example
+  s_192641f25be75f::t_4a5684f586d0f4 12,39
+src/config.py
+  s_192641f25be75f::t_4a5684f586d0f4 13
+README.md
+  s_192641f25be75f::t_4a5684f586d0f4 30,32
+  s_192641f25be75f::t_806db8a6b73db8 7
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "c0174ca931da4ffc24444ac920a38546dc75a945",
+  "prompts": {},
+  "humans": {
+    "h_d9184364fb8f97": {
+      "author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  },
+  "sessions": {
+    "s_192641f25be75f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a2db-624b-72e0-8f77-be55ca019426",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
