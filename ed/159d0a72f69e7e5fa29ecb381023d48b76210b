@@ -1,0 +1,42 @@
+src/agents/subagents/verification_agent.py
+  s_192641f25be75f::t_9a963171666884 18,100-103,122-124,130-135
+src/llm/subagent_factory.py
+  s_192641f25be75f::t_9a963171666884 24,26-33
+src/agents/tool_selection.py
+  s_192641f25be75f::t_9a963171666884 97,104
+  s_192641f25be75f::t_c0d7b6b1fc2adc 2-64,71-90,94-96,98-103,105-168
+  s_192641f25be75f::t_37c42431db4cc2 1,65-70,91-93
+src/llm/tool_to_function.py
+  s_192641f25be75f::t_37c42431db4cc2 7
+  s_192641f25be75f::t_9a963171666884 19,33-40,47
+src/agents/subagents/knowledge_agent.py
+  s_192641f25be75f::t_9a963171666884 104
+src/agents/subagent_hub.py
+  s_192641f25be75f::t_e1cb530f428aa1 19-22,152,154
+  s_192641f25be75f::t_9a963171666884 119-124,135-151,153,155-156
+  s_192641f25be75f::t_ab33d1f4cfa07f 157
+src/agents/orchestrator_agent.py
+  s_192641f25be75f::t_e1cb530f428aa1 123-127
+  s_192641f25be75f::t_9a963171666884 108-122
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "ed159d0a72f69e7e5fa29ecb381023d48b76210b",
+  "prompts": {},
+  "humans": {
+    "h_d9184364fb8f97": {
+      "author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  },
+  "sessions": {
+    "s_192641f25be75f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a2db-624b-72e0-8f77-be55ca019426",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
