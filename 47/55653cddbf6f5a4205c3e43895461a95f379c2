@@ -1,0 +1,28 @@
+src/agents/tools/remote_mcp_tools.py
+  s_192641f25be75f::t_6bbd3b84010f5d 41-50,67-75
+README.md
+  s_192641f25be75f::t_6bbd3b84010f5d 21-22
+src/agents/agent_routing_config.py
+  s_192641f25be75f::t_6bbd3b84010f5d 53-54
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "4755653cddbf6f5a4205c3e43895461a95f379c2",
+  "prompts": {},
+  "humans": {
+    "h_d9184364fb8f97": {
+      "author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  },
+  "sessions": {
+    "s_192641f25be75f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a2db-624b-72e0-8f77-be55ca019426",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
