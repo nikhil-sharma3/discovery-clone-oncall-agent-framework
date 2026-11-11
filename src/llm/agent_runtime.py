@@ -1,0 +1,52 @@
+"""Request-scoped state and execution for Agents SDK runs."""
+
+from __future__ import annotations
+
+from agents import Agent, Runner
+from src.llm.async_runner import run_async
+from src.llm.evidence_compaction import compact_model_input
+from src.llm.progress import ProgressCallback
+from src.llm.run_context import AgentRunContext, current_request_context
+
+
+def run_agent(
+    agent: Agent,
+    input: str | list,
+    *,
+    request_state: dict,
+    tool_calls_log: list[dict] | None = None,
+    progress_callback: ProgressCallback | None = None,
+    max_turns: int = 8,
+) -> str:
+    from src.llm.agent_audit_hooks import LLMUsageAuditHooks
+
+    context = AgentRunContext(
+        request_state=request_state,
+        tool_calls_log=tool_calls_log if tool_calls_log is not None else [],
+        progress_callback=progress_callback,
+        active_agents=(agent.name,),
+    )
+    active = request_state.setdefault("_active_agent_roles", set())
+    owns_registration = agent.name not in active
+    active.add(agent.name)
+    token = current_request_context.set(context)
+    try:
+        try:
+            result = run_async(
+                Runner.run(
+                    agent,
+                    input,
+                    context=context,
+                    max_turns=max_turns,
+                    hooks=LLMUsageAuditHooks(),
+                    run_config={"call_model_input_filter": compact_model_input},
+                )
+            )
+        except Exception as error:
+            LLMUsageAuditHooks.record_error(context, error)
+            raise
+    finally:
+        current_request_context.reset(token)
+        if owns_registration:
+            active.discard(agent.name)
+    return (result.final_output or "").strip()

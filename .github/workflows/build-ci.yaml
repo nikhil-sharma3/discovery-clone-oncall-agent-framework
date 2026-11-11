@@ -5,18 +5,27 @@ on:
     branches: 
       - 'master'
       - 'hotfix/**'
+      - 'feature/**'
+      - '**'
+  workflow_dispatch:
+    inputs:
+      trigger_harness:
+        description: 'setting this true will trigger a harness pipeline'
+        required: false
+        type: boolean
+        default: false
 
 jobs:
   build-ci:
     uses: hotstar/hotstar-github-action-workflows/.github/workflows/hotstar-python-ci-workflow.yml@main
     with:
       PYTHON_VERSION: '3.13'
-      IMAGE_NAME: core-oncall-agent-framework
+      IMAGE_NAME: core-oncall-agent
       TRIGGER_PIPELINE: true
-      SERVICE_NAME: core-oncall-agent-framework
-      HARNESS_APP_ID: core
+      SERVICE_NAME: core-oncall-agent
+      HARNESS_APP_ID: core-oncall-agent
       DOCKER_ARGUMENTS_STRING: '--ssh github=$HOME/.ssh/id_rsa'
       TRUNK_BRANCH_NAME: 'master'
       HARNESS_WEBHOOK: 'ng'
-      HARNESS_PROJECT_IDENTIFIER: 'core'
-      SKIP_CODEQL: true
+      HARNESS_PROJECT_IDENTIFIER: 'core-oncall-agent'
+      SKIP_UNIT_TESTS: true

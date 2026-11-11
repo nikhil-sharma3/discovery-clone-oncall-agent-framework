@@ -1,0 +1,47 @@
+.env
+__pycache__/
+*.pyc
+*.pyo
+venv/
+.venv/
+*.egg-info/
+dist/
+build/
+
+# Package and cache files
+.vanna/
+.llama_index/
+.dspy_cache/
+.chroma/
+*.db
+*.sqlite
+
+# IDE and OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Claude Code
+.claude/
+
+# Local test files
+*.log
+test_output/
+reports/
+docs/*
+!docs/auth-services-architecture-evidence.md
+!docs/pcomp-context-evidence.md
+!docs/layout-context-evidence.md
+!docs/gql-context-evidence.md
+!docs/slack-setup.md
+.local-certs/
+logs/
+
+query_audit/
+
+# Local env files (per-developer, contains API keys + base URLs)
+env.sh
+.env

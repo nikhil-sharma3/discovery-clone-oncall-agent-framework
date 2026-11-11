@@ -1,0 +1,159 @@
+"""
+Token tracker for LLM calls across the application.
+
+Tracks token usage from all LLM calls and provides aggregated totals per request.
+The per-request shape mirrors the SDK's ``raw_usage`` response so callers can
+read the canonical token breakdown without our app duplicating it.
+"""
+
+import json
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar, Token
+from typing import Any, Optional
+
+_token_tracker_ctx: ContextVar[Optional["TokenTracker"]] = ContextVar(
+    "token_tracker", default=None
+)
+_MAX_AUDIT_CAPTURE_CHARS = 250_000
+
+
+def _jsonable(value: Any) -> Any:
+    if value is None or isinstance(value, str | int | float | bool):
+        return value
+    if isinstance(value, dict):
+        return {str(key): _jsonable(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [_jsonable(item) for item in value]
+    model_dump = getattr(value, "model_dump", None)
+    if callable(model_dump):
+        try:
+            return _jsonable(model_dump(mode="json"))
+        except Exception:
+            pass
+    return str(value)
+
+
+def capture_debug_value(value: Any) -> Any:
+    if value is None:
+        return None
+    normalized = _jsonable(value)
+    serialized = json.dumps(normalized, ensure_ascii=False, default=str)
+    if len(serialized) <= _MAX_AUDIT_CAPTURE_CHARS:
+        return normalized
+    return {
+        "truncated": True,
+        "original_chars": len(serialized),
+        "excerpt": serialized[:_MAX_AUDIT_CAPTURE_CHARS],
+    }
+
+
+def _cache_write_tokens(raw_usage: dict[str, Any] | None) -> int:
+    if not raw_usage:
+        return 0
+    details = raw_usage.get("input_tokens_details") or {}
+    return int(details.get("cache_write_tokens") or 0)
+
+
+def _cache_read_tokens(raw_usage: dict[str, Any] | None) -> int:
+    if not raw_usage:
+        return 0
+    details = raw_usage.get("input_tokens_details") or {}
+    return int(details.get("cached_tokens") or 0)
+
+
+def _input_tokens(raw_usage: dict[str, Any] | None) -> int:
+    return int((raw_usage or {}).get("input_tokens") or 0)
+
+
+def _output_tokens(raw_usage: dict[str, Any] | None) -> int:
+    return int((raw_usage or {}).get("output_tokens") or 0)
+
+
+class TokenTracker:
+    """Request-scoped token tracker for LLM calls."""
+
+    def __init__(self):
+        self.llm_requests: list[dict[str, Any]] = []
+
+    def track_request(
+        self,
+        *,
+        model: str,
+        service: str,
+        raw_usage: dict[str, Any] | None,
+        response_id: str | None = None,
+        tools_called: list[str] | None = None,
+        response_text: str | None = None,
+        system_prompt: str | None = None,
+        input_items: Any = None,
+        tools_available: Any = None,
+        input_items_mode: str | None = None,
+        status: str = "completed",
+        error: str | None = None,
+    ) -> None:
+        self.llm_requests.append({
+            "service": service,
+            "model": model,
+            "response_id": response_id,
+            "raw_usage": raw_usage,
+            "tools_called": list(tools_called or []),
+            "response_text": capture_debug_value(response_text or ""),
+            "system_prompt": capture_debug_value(system_prompt),
+            "input_items": capture_debug_value(input_items),
+            "input_items_mode": input_items_mode,
+            "tools_available": capture_debug_value(tools_available or []),
+            "status": status,
+            "error": capture_debug_value(error),
+        })
+
+    def get_totals(self) -> dict[str, Any]:
+        requests = list(self.llm_requests)
+        return {
+            "total_input_tokens": sum(_input_tokens(r["raw_usage"]) for r in requests),
+            "total_output_tokens": sum(_output_tokens(r["raw_usage"]) for r in requests),
+            "total_cache_creation_input_tokens": sum(
+                _cache_write_tokens(r["raw_usage"]) for r in requests
+            ),
+            "total_cache_read_input_tokens": sum(
+                _cache_read_tokens(r["raw_usage"]) for r in requests
+            ),
+            "llm_requests": requests,
+        }
+
+
+def get_token_tracker() -> Optional[TokenTracker]:
+    return _token_tracker_ctx.get()
+
+
+def bind_token_tracker() -> tuple[TokenTracker, Token]:
+    """Bind a fresh tracker and return the token needed to restore the context."""
+    tracker = TokenTracker()
+    token = _token_tracker_ctx.set(tracker)
+    return tracker, token
+
+
+def reset_token_tracker(token: Token) -> None:
+    """Restore the tracker binding that preceded ``bind_token_tracker``."""
+    _token_tracker_ctx.reset(token)
+
+
+def create_token_tracker() -> TokenTracker:
+    """Bind and return a fresh tracker for contexts that own their lifecycle."""
+    tracker, _token = bind_token_tracker()
+    return tracker
+
+
+@contextmanager
+def token_tracker_scope() -> Iterator[TokenTracker]:
+    """Ensure one tracker is bound, resetting it only when this scope created it."""
+    existing = get_token_tracker()
+    if existing is not None:
+        yield existing
+        return
+
+    tracker, token = bind_token_tracker()
+    try:
+        yield tracker
+    finally:
+        reset_token_tracker(token)

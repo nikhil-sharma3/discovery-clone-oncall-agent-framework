@@ -1,22 +1,126 @@
-# Hotstar Python Flask Service Template
+# Core On-call Agent
 
-This repository is a **base template** for building Python services using Flask.
+An on-call assistant for Backend Foundations services owned by CORE. It routes clear requests to focused agents and sends fuzzy or cross-service investigations to CORE. Agents consult one another directly; CORE maintains the overall picture and collates the final answer. Knowledge and Verification support investigations; Formatting cleans up Markdown without an LLM call.
 
----
+## Agent roles
 
-## Features
-- Python 3.13
-- Flask Hello World API (`/`)
-- Configs for multiple environments (`configs/`)
-- OpenAPI spec (`specs/openapi.yaml`)
-- Pytest tests
-- Dockerized
-- GitHub Actions CI
+- **Page Compositor** — `hs-core-page-compositor`, related widget binder/query code in `hs-core-widget-binder-query`, and the shared `hs-core-commons` library
+- **GQL Router** — `hs-core-rust-gql-gateway`
+- **Layout agent** — Layout Service (`hs-core-layout-service`) and its Retool workflows
+- **Auth Services** — `um-token-validator`, `seceng-gateway-enrich-service`, `seceng-gateway-enforce-builder-service`, `um-token-enforcer`, and diagnostic/test backend `seceng-gateway-dummy-service`
+- **Deployment** — live workload images/commits and rollouts across services via EKS; pipeline history and artifact provenance via Harness. Other service agents can delegate focused deployment checks to it.
+- **LaunchDarkly** — read-only project, environment, flag targeting/value, prerequisite and segment investigation through the REST API within owner-approved service projects.
+- **Knowledge** — approved learnings, repository/documentation research and reusable findings.
+- **Verification** — reviews answers against evidence and identifies material corrections, unresolved gaps or blockers.
+- **CORE** — coordinates cross-boundary work, evaluates agent findings, and delegates targeted follow-ups before synthesizing the response
 
----
+All team agents can consult one another directly; CORE collates the final findings. `COLLABORATION_MAX_ROUNDS` (default `3`, range `0`–`50`) is shared across the whole investigation: each focused delegation or evidence-gathering follow-up consumes one round, including nested and concurrent requests. Direct MCP calls and corrections using existing evidence are not collaboration rounds. `0` disables delegation and research follow-ups while allowing the initial investigation and CORE collation. Investigation stops when evidence answers the question, a specific blocker means further calls cannot help, or the shared budget is exhausted. Duplicate delegation to the same agent with the same normalized question and unchanged evidence reuses the prior result; delegation to any already-active agent is blocked regardless of question wording, including the root agent and concurrent peer calls. Collaborators receive bounded excerpts of current tool evidence, completed findings and the resolved runtime scope; they reuse request-scoped source caches. Verification checks also stop repeated requests against unchanged evidence. Numeric confidence is not a stopping criterion.
 
-## Run Service
+LaunchDarkly reads now include a `selection` hint with the selected index and bounded/redacted value for context-independent OFF and fixed-fallthrough cases, using the complete API response and no additional request. Conditional targeting remains agent reasoning: apply the [documented evaluation order](https://launchdarkly.com/docs/eu-docs/guides/flags/flag-hierarchy), explain the winning rule from known context, or state the exact assumption/missing attribute. The agent does not invent an unknown rollout bucket or segment membership. A live API configuration can establish selection without proving a pod consumed it. The injected request time is a relative-time anchor, not an as-of cutoff; reads fetched later during the investigation remain valid current evidence unless the user asks for historical state. Complete filtered searches are not labeled incomplete merely because they use a limit.
+
+The editable [Deployment context](src/agents/context/deployment.md) contains the owner-supplied prod/load/nonprod cluster and namespace map, load-to-prod counterparts, and live-image investigation rules. Cluster names are lookup hints, not an allowlist. The supplied `hs-eks-prod6-api-aps1` counterpart differs from production `hs-eks-prod6-api-apse1` and remains unresolved pending inventory/EKS confirmation. Known EKS suffixes select AWS regions when the caller omits one; explicit region arguments take precedence.
+
+The [GQL overview](src/agents/context/gql_router.md) loads only for GQL Router. Any agent can retrieve selected [GQL reference topics](src/agents/context/gql/) with `read_gql_context`: query flow, Hive schema, configuration, custom plugins, resilience/metrics, deployment and debugging. [Reviewed evidence](docs/gql-context-evidence.md) distinguishes local source, newer main/PR #203 and observed EKS targets. `read_hive_schema` downloads environment-specific supergraph SDL and returns a bounded subgraph overview, literal search or line range. Configure `HIVE_CDN_<ENV>` tokens and `HIVE_CDN_<ENV>_URL` in `.env` for `PROD_SGP`, `PROD_MENA`, `DEV`, `QA`, `PP`, `LOAD`; Compose forwards them. Tokens stay server-side. Downloads use verified HTTPS, no redirects, a size limit and a shared five-minute memory cache. A CDN artifact is not proof of a pod's loaded schema, and the tool never executes GraphQL operations.
+
+For local Zscaler certificate trust on macOS, run `.venv/bin/python scripts/setup-hive-local-ca.py`, then set `HIVE_CDN_CA_BUNDLE=.local-certs/hive-ca-bundle.pem` in `.env`. The helper reads the public root certificate already installed and trusted in the Mac system keychain and combines it with public CA roots. Compose mounts the ignored bundle read-only; it is excluded from image builds and version control. Other deployments can supply their own trusted bundle using `HIVE_CDN_CA_BUNDLE` or the usual `REQUESTS_CA_BUNDLE`. TLS verification stays enabled.
+
+Identity and CRM functions are outside this agent's scope.
+
+The **LaunchDarkly agent** uses a GET-only REST client, separate from LD MCP and the application's own SDK. Set `LAUNCHDARKLY_SERVICE_TOKEN` in `.env` (Compose forwards it). Any team agent, including Knowledge, can consult LaunchDarkly or use the shared `ld_list_projects`, `ld_list_environments`, `ld_list_flags`, `ld_get_flag`, `ld_get_segment` tools directly. [LaunchDarkly context](src/agents/context/launchdarkly.md) records known project mappings, including production error-library **key** `hs-core-pc-error-lib` versus its display name `hs-core-pc-error-library-prod`. These eight exact project keys are enforced for every agent. `ld_list_projects` returns the local owner-approved registry without an organization-wide catalog request; project fields expose only the allowed keys in their schemas, and unrelated projects are rejected before a network call. Use the mapped project directly, including `seceng-gateway-prod` for production Auth; never substitute `seceng-iauth-prod`. Discover exact environment keys; LD projects/environments do not map automatically to EKS labels. Reads are cached for 60 seconds and include their fetch timestamp. Large JSON flags support bounded JSON Pointer subtree reads and pagination. SDK/API/mobile keys and credential-shaped config fields are excluded/redacted. The client exposes no write operations and does not simulate per-context SDK evaluation or prove application adoption. `REQUESTS_CA_BUNDLE` can reuse the existing local trusted CA bundle for corporate TLS; certificate verification remains enabled.
+
+Formatting is deterministic response cleanup through `ResponseFormatter`, with no SDK agent or model request. The router selects the initial investigator; the orchestrator manages investigation, verification and response delivery. Those are control-flow components, not additional team roles. All agents share configured read-only capabilities, with relevant MCP schemas selected per investigation. Knowledge currently has role-scoped instances to preserve tool-selection context; those instances are the same logical Knowledge role.
+
+## On-call investigation patterns
+
+The agent treats Debugging Support, PR Review, Capabilities, LIVE issue assist, Operational assist N7, and Rerouted Issue as request flavors, then routes by service ownership. Debugging starts from source and checks Coralogix PromQL/logs when relevant. Before PromQL, it uses the relevant kube-grafana panel to identify the metric's label conventions. Some application metrics scope by `datacenter` (for example `sgp` or `eu`); Kubernetes resource metrics commonly use `source_cluster` and namespace. Service label values can differ across clusters, so resolve them from the selected panel or metric evidence. Pipeline failures start with Harness; Coralogix is added when pod or workload symptoms appear. Rovo/Jira/Confluence are not the first stop for debugging or operational incidents; cluster mapping is consulted when the metric requires cluster-specific labels. The BFF capability classifier's ownership and feasibility rules are incorporated in the Page Compositor agent prompt. Its Codex-specific usage telemetry and feedback requirements are not part of this service.
+
+Auth Services has an editable [architecture context](src/agents/context/auth_services.md), loaded into its system prompt at startup. It describes the request and asynchronous enforcement paths across the auth repositories, including the separate Dummy Service diagnostic backend. The [source evidence and corrections](docs/auth-services-architecture-evidence.md) distinguish owner-provided edge topology from code-verified behavior. This context guides investigation; it does not establish deployed versions, current flag values, or runtime enablement.
+
+Detailed [auth debugging references](src/agents/context/auth/) cover token validation, allow/block decisions, refresh, enrichment dependencies, selective enrichment, tenant differences, enforcement propagation and deployment mapping. Agents retrieve selected sections with `read_auth_context`; the full reference is not added to every model request. Update these references when the corresponding source contracts change.
+
+Resolve the target service/environment from its manifest and environment override in [hs-k8s-app-inventory](https://github.com/hotstar/hs-k8s-app-inventory), then use [kube-grafana](https://github.com/hotstar/kube-grafana) panels to choose labels for the specific metric. For example, the auth dashboard has application metric panels scoped by `datacenter`, while its Kubernetes resource panels use `source_cluster` and namespace; Layout Service application panels also combine `source_cluster` with a cluster-specific `service` value. Do not assume `service` values are identical across clusters. Use the active JHS API Clusters section of the [Containers Platform Setup page](https://hotstar.atlassian.net/wiki/spaces/DEV/pages/903905412/Containers+Platform+Setup) when a query needs `source_cluster`; known namespaces are `hs-core` and `auth`, verified against the service manifest. For pipeline failures, inspect the [Harness execution](https://github.com/hotstar/harness-ng-projects) and its YAML definition; for pod/workload failures, inspect inventory manifests, per-environment overrides, `infra/` manifests, and relevant service-repo Terraform. These repositories are read-only references and their inclusion does not assert team ownership. When configured, the Bifrost EKS MCP supplies live Kubernetes diagnostics; there is no local `kubectl` or shell-exec fallback.
+
+PComp has a source-backed [architecture overview](src/agents/context/pcomp.md) loaded only by the PComp agent. CORE and the other service agents retrieve selected [debugging references](src/agents/context/pcomp/) with `read_pcomp_context`, without MCP calls or local source clones. Topics cover request context, page/space/widget composition, lazy spaces, dynamic LS, start/sub-controller actions, plugins/queries, caching, resilience and fleets. The [source evidence](docs/pcomp-context-evidence.md) records reviewed commits, dependency-version limits and owner-provided edge topology. Watch and ads workload names use fleet-1 and fleet-2 configuration selectors respectively; they are not interchangeable identifiers. References guide investigation and do not establish current deployment or flag values.
+
+Layout has a source-backed [overview](src/agents/context/layout_service.md), loaded only by the Layout agent, plus ten [selected references](src/agents/context/layout/) available to CORE/other service agents through `read_layout_context`. They cover legacy resolution, entities/WLR, the active HoPP and older Page Layout Dashboard, Nginx/consumer caches, MySQL/Postgres coexistence and LS revamp lifecycle/targeting/permissions. Retool source is read through GitHub/Sourcebot, not a Retool MCP session; the HoPP 2.0 export is not assumed active. [Evidence](docs/layout-context-evidence.md) records reviewed revisions, configuration gates and source/UI drift. Nginx belongs to Layout scope; `retool-applications` is a shared read-only reference, not a claim that all its apps are team-owned.
+
+## Shared platform
+
+The repository retains the Flask and Slack entry points, LLM/Bifrost runtime, Rovo and approved-learning search, optional read-only GitHub, Sourcebot, and Harness MCP tools, optional read-only SQL and YAML-defined API tools, optional bounded Coralogix log search, optional PostgreSQL-backed memory and audit, the app's LaunchDarkly SDK configuration, and Prometheus metrics.
+
+Confirmed team-owned shared repositories available to every service agent when relevant: `hs-core-commons`, `hs-core-error-lib`, `hs-core-state-machine`, `hs-core-layout-service-protos`, and `hs-core-config-store`. Other teams' dependencies remain limited to ownership metadata and top-level project files.
+
+No Backend Foundations service credentials, SQL schemas, or service-specific API endpoints are included. Add those only when reviewed source access and service documentation are available. SQL and API integrations are generic and remain unavailable until configured.
+
+## Configuration
+
+Set the environment variables required by the deployment, including the Bifrost LLM and Rovo MCP credentials, Slack tokens when enabled. Database credentials are not needed with `DATABASE_ENABLED=false` (the default). Optional integrations:
+
+- `NATIVE_SQL_HOST`, `NATIVE_SQL_PORT`, `NATIVE_SQL_DATABASE`, `NATIVE_SQL_USER`, `NATIVE_SQL_PASSWORD`, and `NATIVE_SQL_TYPE` configure a read-only SQL source.
+- Legacy `CORALOGIX_MCP_*` settings continue to work as nonprod aliases while existing local environments migrate.
+- `CORALOGIX_NONPROD_MCP_*` and `CORALOGIX_PROD_MCP_*` configure separate Coralogix connections for nonprod and prod logs plus PromQL instant/range metrics. At connection time the agent discovers additional read-only MCP tools and makes their schemas available to service agents. `*_ENVIRONMENTS` documents the environment names assigned to each connection. Both connections accept any nonempty exact service name; the standard log wrapper is bounded by time and result count, while text and diagnostic ID filters are optional.
+- GitHub, Sourcebot, Harness, Coralogix, and Rovo MCP connections discover tools when they connect and expose tools classified as read-only. MCP read-only/destructive annotations are honored when supplied; otherwise the tool name must match a read-style operation and must not contain a mutation verb. Harness `diagnose` is included automatically unless the MCP server marks it destructive. GitHub and Sourcebot are scoped to team-owned repositories; for referenced external dependencies the agent may inspect ownership metadata and top-level manifests/README, then identify the owning service/team without investigating implementation internals.
+- `LAUNCHDARKLY_SDK_KEY` is a separate server-side SDK credential used by this app to evaluate its own runtime and boot-time flags. `LAUNCHDARKLY_SERVICE_TOKEN` authenticates GET-only investigation reads of live project/environment/flag/segment configuration. No LaunchDarkly MCP connection is required.
+- `BIFROST_GITHUB_MCP_API_KEY` and `BIFROST_SOURCEBOT_MCP_API_KEY` enable dynamically discovered, read-only service-repository access. Team repository allowlists are built into service-agent routing; external dependency access is limited to shallow ownership metadata.
+- `BIFROST_REMOTE_MCP_BASE_URL` configures the common MCP gateway; each integration can override its URL and API-key header. Codex desktop MCP credentials are not implicitly passed into this service.
+- `tools/config/api_tools.yaml` holds reviewed API tool definitions. Environment-specific endpoint values belong in the matching `env_config.*.yaml` file or deployment environment.
+
+Secrets must be supplied through the deployment secret manager or environment and must not be committed.
+
+## Local development
+
+The local Podman Compose setup starts the agent without a database by default (`DATABASE_ENABLED=false`). Copy `.env.example` to `.env`, add your Bifrost LLM key and at least one Rovo MCP key (`BIFROST_ROVO_MCP_JIRA_API_KEY` or `BIFROST_ROVO_MCP_CONFLUENCE_API_KEY`), then start the stack:
+
 ```bash
-pip install -r requirements.txt
-export APP_ENV=local
-python src/hotstar_service/app.py
+cp .env.example .env
+# Edit .env and supply your credentials.
+podman compose up --build
+```
+
+The API and query playground are available at `http://localhost:8080` and `http://localhost:8080/playground`. No database server or credentials are required in the default mode. Check `http://localhost:8080/healthz`, submit questions through the playground or `POST /query`, and inspect configured tools at `GET /tools`. Slack stays disabled by default. To stop the stack, use `podman compose down`; add `-v` only when you intend to delete the local database volume and all its data.
+
+The same `Dockerfile.local` and `compose.yaml` can be used with Docker Compose. Configure service credentials and reviewed data sources before expecting service-specific operational findings.
+
+### Investigation efficiency
+
+Database-free mode skips all internal Postgres/session/embedding initialization, SQL database registrations, persistent audit/feedback, approved-learning search/save and background learning. Per-query token usage and research budgets still work in memory, along with the playground, Slack and configured read-only investigation tools. Learning CRUD/approval and feedback APIs return `503` explaining that storage is disabled; Slack omits feedback buttons. Query audits and hourly usage are not persisted. The health response reports `database_enabled: false`.
+
+To restore persistence later, set `DATABASE_ENABLED=true` and configure Postgres. Locally, run `podman compose --profile database up -d postgres`, wait until it is healthy, then recreate the agent with `podman compose up -d --force-recreate agent`. The optional database uses port `5433` and initializes from `schema.sql`; its existing volume is retained. Without the `database` profile, the default stack does not start Postgres or wait for it.
+
+The playground supports Slack-style follow-ups: send a question, then reply in the same conversation (for example, `production SGP` after an environment clarification). Prior user/assistant messages are sent with each reply through the same reference-only framing used by Slack. Each reply starts a fresh investigation; internal tool caches/checklists are not resumed. The conversation is stored in the browser tab session and survives reload; **New thread** clears it. Only the latest run details are retained in the UI. An approximate message-context size is shown, and oversized threads are rejected rather than silently truncated (40 prior messages / 60,000 content characters). This does not send Slack messages. Both `POST /query` and `POST /query/stream` accept optional `thread_history: [{"role": "user" | "assistant", "content": "..."}]`; omit it for an independent query.
+
+The `update_investigation` tool keeps a small shared checklist of material evidence requirements, their findings and unresolved dependencies. Current-state questions cannot complete with repository defaults alone. Verification compares the original question with the checklist and evidence in one tool-free review; material follow-ups are returned to the investigator, and wording corrections go directly to CORE. CORE synthesis is skipped while known research gaps remain. Clarification and blocked outcomes retain partial findings and are not marked complete.
+
+`INVESTIGATION_MAX_INPUT_TOKENS=400000` in the local `.env` and Compose provides a shared research stop across agents, independently of the disabled hourly limiter. It counts cached and uncached input tokens from completed model calls; `0` disables it. This is a soft threshold: parallel/in-flight calls and final tool-free synthesis/review can exceed it. Budget exhaustion returns partial findings instead of restarting research. Older tool results are compacted once tool history exceeds 24,000 characters; the eight most recent results remain intact, full older results stay in request-local memory, and `read_investigation_evidence` retrieves exact excerpts without MCP calls. Original tool logs are retained. Routine configuration/deployment lookups no longer schedule background learning LLM calls; completed incident investigations remain eligible. Playground run details expose the checklist and research-budget outcome.
+
+`AGENT_MAX_TURNS` defaults to 24 model turns per agent run. At exhaustion, root and delegated agents attempt one synthesis with no tools and preserve evidence even if synthesis fails, rather than returning a generic tool error. Before EKS cluster or environment-specific LaunchDarkly reads, `resolve_runtime_scope` records exact targets backed by the user question or existing evidence. Missing environment/region scope triggers clarification after useful code investigation, rather than a scan of every environment; catalog discovery remains available. Explicit comparisons can cover multiple targets. Read-only MCP results are cached within each investigation and reused across agents; telemetry caches never cross user requests. Follow-ups retain evidence across repositories. Final Markdown is returned directly without a formatting LLM call. GitHub code searches require one positive `repo:hotstar/<repository>` qualifier per call.
+
+For Slack, [configure the `@hs-core-on-call` bot](docs/slack-setup.md) using the supplied [Socket Mode manifest](tools/config/slack_manifest.yaml). Bot mentions trigger investigations and threaded replies; ordinary channel messages are not subscribed to. `SLACK_CHANNEL_IDS` is optional and the bot does not require a LaunchDarkly SDK key to respond. Direct messages, clarification/feedback actions and thread context remain supported. Local Slack is disabled until `ENABLE_SLACK=true` and both Slack tokens are configured.
+
+Repository evidence uses `repository_search` (scoped GitHub search with Sourcebot fallback) and `repository_read_files` (batched GitHub downloads cached per repository/path/ref within one investigation, with bounded numbered excerpts or literal-pattern matches). Overlapping reads and verifier reads reuse cached full files.
+
+`repository_wiki_context` consumes the org LLM Wiki contract:
+
+- For a localized task with known paths/symbols, skip wiki and inspect the source directly. Its `localized=true` mode makes zero remote calls.
+- For broader context, read `wiki/context-router.json`, match task keywords/paths/symbols, then read at most three selected pages. No matching route, missing router, or invalid metadata means continue with scoped code discovery, without a wiki crawl.
+- Monorepo version-2 routing follows only matched, registered unit routers; unrelated unit wikis are left unread.
+- Report root/per-unit `last_codebase_scan_commit` from `wiki/.llm-wiki-state.json` when available. Only an explicit commit ref can establish a same/different revision. A different scan commit is not proof that a particular page is stale; unknown metadata is reported as unknown.
+- Use wiki for documented intent and boundaries; check targeted current source for missing, conflicting or revision-sensitive implementation details. Read live MCP state for actual deployment/flag values.
+
+Wiki metadata and page bodies share the investigation's file cache; repeated unavailable files are not downloaded again. Raw MCP tools stay registered and can be explicitly selected by name. Verification corrections without a new evidence request run without tools. Playground export labels UI-shortened output separately from provider truncation.
+
+External Knowledge/Atlassian research is enabled only by documentation intent in the original user question (such as Confluence, Jira, runbook or handbook), never by an agent rephrasing a code/config task. Empty approved-memory results do not redirect into Atlassian. Repository search reads cached current code first, then uses GitHub. Sourcebot is a fallback only when GitHub is unavailable or returns no usable paths; partial GitHub results with paths go directly to file reads. Repeated searches reuse request-local results, and root path `.` is normalized away rather than sent as a search filter. Playground counts distinguish high-level agent entries, provider calls, and exact cache hits.
+
+Harness deployment lookups resolve exact `orgIdentifier`, `projectIdentifier`, service, pipeline and environment identifiers from `hotstar/harness-ng-projects` before project-scoped API calls. Checked-in YAML provides discovery metadata; EKS establishes current running deployment state; live Harness reads establish execution history and deployment provenance. Missing scope returns a repository-discovery instruction, not an empty deployment result. Gateway tool-name aliases are normalized only to functions advertised on that model request; unknown tools remain rejected.
+
+Application token rate-limit enforcement is disabled by default (`TOKEN_RATE_LIMIT_ENABLED=false`). With `DATABASE_ENABLED=true`, usage accounting and audit history can persist in PostgreSQL. Re-enabling the configured hourly limiter requires both database persistence and `TOKEN_RATE_LIMIT_ENABLED=true`. Per-query research budgets do not require a database. Provider-side limits are independent.
+
+Harness investigations expose the full configured read/discovery workflow (describe/schema/list/get/search/status/diagnose), so schema selection does not interrupt a zero-result search. Large resource-type enumerations are deferred to describe metadata; the MCP server still validates supplied values. Known pipeline paths should be read directly, and live deployment discovery should use exact identifiers after scoped service/environment lists.
+
+### EKS MCP through Bifrost
+
+Set `BIFROST_EKS_MCP_API_KEY` in your local `.env` or deployment secret store. `BIFROST_EKS_MCP_BASE_URL` defaults to `BIFROST_REMOTE_MCP_BASE_URL`; the header defaults to `x-bf-vk`. The key must be provisioned for the EKS integration; other MCP virtual keys are not reused automatically. Recreate the agent container after changing its environment.
+
+The app discovers the tool catalogue at startup, shares approved tools across collaborating agents, and selects their schemas for cluster/workload queries. Use EKS for current pods, images, rollout state, events, service routing and scaling; Harness remains the pipeline-history source. Resolve exact cluster/namespace aliases from the Deployment context and inventory; query EKS directly for live state. Harness lookup is needed for pipeline history, not as a prerequisite for every EKS read.
+
+The audited server is [hotstar/eks-mcp-server](https://github.com/hotstar/eks-mcp-server). Its domain read tools include `get_cluster_context`, `diagnose_service`, `inspect_workload`, `trace_service_path`, scaling/observability readers and resource readers. `manage_resource` is restricted to `operation=read` with no write body in both the model schema and invocation guard. Pod exec, pod-creating connectivity probes, mutations and Secret resource reads are excluded. If EKS is unconfigured or unavailable, the agent must report that limit instead of claiming live Kubernetes evidence.

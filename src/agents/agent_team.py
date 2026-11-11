@@ -1,0 +1,304 @@
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from src.agents.agent_context import AgentRole
+from src.agents.collaboration import guarded_delegation
+from src.agents.db_registry import DBRegistry
+from src.agents.investigation import create_investigation_tools
+from src.agents.knowledge_agent import KnowledgeAgent
+from src.agents.learning_workflow import (
+    schedule_learning_review as schedule_background_learning_review,
+)
+from src.agents.research_policy import documentation_enabled
+from src.agents.response_formatter import ResponseFormatter
+from src.agents.runtime_scope import create_runtime_scope_tools
+from src.agents.tool_selection import (
+    is_discovered_mcp_tool,
+    select_mcp_tool_names,
+)
+from src.agents.tools.api_tool_loader import load_api_tools
+from src.agents.tools.auth_context import create_auth_context_tools
+from src.agents.tools.coralogix_tools import create_coralogix_tools
+from src.agents.tools.gql_context import create_gql_context_tools
+from src.agents.tools.hive_schema import create_hive_schema_tools
+from src.agents.tools.launchdarkly_tools import create_launchdarkly_tools
+from src.agents.tools.layout_context import create_layout_context_tools
+from src.agents.tools.native_sql_tools import create_native_sql_tools
+from src.agents.tools.pcomp_context import create_pcomp_context_tools
+from src.agents.tools.remote_mcp_tools import create_remote_mcp_tools
+from src.agents.tools.repository_tools import create_repository_tools
+from src.agents.tools.search_tools import create_search_tools
+from src.agents.tools.time_tools import create_time_tools
+from src.agents.tools.tool_def import ToolDef
+from src.agents.tools.url_tools import create_url_tools
+from src.agents.verification_agent import VerificationAgent
+from src.config import Config
+from src.integrations.coralogix_mcp_client import CoralogixMcpClient
+from src.integrations.hive_schema_client import HiveSchemaClient
+from src.integrations.launchdarkly_read_client import ReadOnlyLaunchDarklyClient
+from src.integrations.read_only_mcp_client import ReadOnlyMcpClient
+from src.integrations.rovo_mcp_client import RovoMcpClient
+from src.llm.agent_audit_hooks import LLMUsageAuditHooks
+from src.llm.tool_call_runtime import QuotaMap
+from src.llm.tool_to_function import to_function_tool
+
+logger = logging.getLogger(__name__)
+
+AGENT_ROLES: tuple[AgentRole, ...] = (
+    "pcomp", "gql_router", "layout_service", "auth_services", "deployment", "launchdarkly", "core"
+)
+_DIRECT_TOOL_QUOTAS: QuotaMap = {
+    "run_native_sql": (20, "db_calls", "DB"),
+    "fetch_urls": (5, "url_fetches", "URL fetches"),
+}
+_NON_EVIDENCE_TOOLS = {"get_current_time", "epoch_to_time", "time_to_epoch", "update_investigation", "read_investigation_evidence", "resolve_runtime_scope"}
+
+
+def _quotas_for() -> QuotaMap:
+    """Return app-level quotas for local tools; MCP calls are not count-capped."""
+    return dict(_DIRECT_TOOL_QUOTAS)
+
+
+class AgentTeam:
+    def __init__(
+        self,
+        *,
+        config: Config,
+        registry: DBRegistry,
+        llm: Any,
+        memory_db: Any,
+    ):
+        self._config = config
+        self._memory_enabled = memory_db is not None
+        self._hive_tools = create_hive_schema_tools(HiveSchemaClient(
+            config.hive_cdn, ca_bundle=config.hive_cdn_ca_bundle
+        ))
+        self._ld_tools = create_launchdarkly_tools(ReadOnlyLaunchDarklyClient(config.launchdarkly_service_token))
+        rovo_mcp = RovoMcpClient(config.rovo_mcp) if config.rovo_mcp else None
+        nonprod_coralogix_config = (
+            config.coralogix_nonprod_mcp or config.coralogix_mcp
+        )
+        coralogix_clients = {
+            "nonprod": (
+                CoralogixMcpClient(nonprod_coralogix_config)
+                if nonprod_coralogix_config
+                else None
+            ),
+            "prod": (
+                CoralogixMcpClient(config.coralogix_prod_mcp)
+                if config.coralogix_prod_mcp
+                else None
+            ),
+        }
+        remote_mcp_clients = {
+            "github": ReadOnlyMcpClient(config.github_mcp) if config.github_mcp else None,
+            "sourcebot": ReadOnlyMcpClient(config.sourcebot_mcp)
+            if config.sourcebot_mcp
+            else None,
+            "harness": ReadOnlyMcpClient(config.harness_mcp) if config.harness_mcp else None,
+            "eks": ReadOnlyMcpClient(config.eks_mcp) if config.eks_mcp else None,
+        }
+        self._mcp_tool_defs = [
+            *(
+                tool
+                for environment_client in coralogix_clients.values()
+                for tool in create_coralogix_tools(environment_client)
+            ),
+            *(
+                tool
+                for client in remote_mcp_clients.values()
+                for tool in create_remote_mcp_tools(client)
+            ),
+            *create_search_tools(rovo_mcp),
+        ]
+        self._mcp_tool_defs.extend(create_repository_tools(self._mcp_tool_defs))
+        self._mcp_tool_defs.extend(create_runtime_scope_tools())
+        self._mcp_tool_defs.extend(create_investigation_tools())
+        self._knowledge = {
+            agent_role: KnowledgeAgent(
+                config=config,
+                llm=llm,
+                memory_db=memory_db,
+                agent_role=agent_role,
+                mcp_tools=[*self._mcp_tool_defs, *self._ld_tools, *self._hive_tools],
+            )
+            for agent_role in AGENT_ROLES
+        }
+        self._direct_tool_defs = {
+            agent_role: self._build_direct_tools(
+                agent_role,
+                config,
+                registry,
+                llm,
+                memory_db,
+                self._mcp_tool_defs,
+                hive_tools=self._hive_tools,
+                launchdarkly_tools=self._ld_tools,
+            )
+            for agent_role in AGENT_ROLES
+        }
+        self._direct_tools = {}
+        for agent_role, tool_defs in self._direct_tool_defs.items():
+            quotas = _quotas_for()
+            self._direct_tools[agent_role] = [
+                to_function_tool(
+                    tool,
+                    quotas=quotas,
+                    tool_selection_scope=agent_role,
+                )
+                for tool in tool_defs
+            ]
+        self.verification = VerificationAgent(
+            config=config,
+            tool_catalog={
+                agent_role: [tool.to_info() for tool in tool_defs]
+                for agent_role, tool_defs in self._direct_tool_defs.items()
+            },
+            tools=[
+                to_function_tool(tool, tool_selection_scope="verification")
+                for tool in [*self._mcp_tool_defs, *self._hive_tools, *self._ld_tools]
+            ],
+        )
+        self.formatting = ResponseFormatter()
+
+    def prepare_tool_selection(self, query: str) -> dict[str, set[str]]:
+        """Prefilter startup-discovered MCP tools by role and query text."""
+        selection: dict[str, set[str]] = {}
+        for role, tool_defs in self._direct_tool_defs.items():
+            selection_query = f"{query} deployment running image commit" if role == "deployment" else query
+            selection[role] = select_mcp_tool_names(
+                selection_query, [tool.name for tool in tool_defs]
+            )
+            knowledge_names = [tool.name for tool in self._mcp_tool_defs]
+            selection[f"knowledge:{role}"] = select_mcp_tool_names(
+                query, knowledge_names
+            )
+            logger.info(
+                "[mcp_tool_filter] role=%s direct=%d/%d knowledge=%d/%d",
+                role,
+                len(selection[role]),
+                sum(is_discovered_mcp_tool(tool.name) for tool in tool_defs),
+                len(selection[f"knowledge:{role}"]),
+                sum(is_discovered_mcp_tool(name) for name in knowledge_names),
+            )
+        selection["verification"] = select_mcp_tool_names(
+            query, [tool.name for tool in self._mcp_tool_defs]
+        )
+        return selection
+
+    @staticmethod
+    def _build_direct_tools(
+        agent_role: AgentRole,
+        config: Config,
+        registry: DBRegistry,
+        llm: Any,
+        memory_db: Any,
+        mcp_tool_defs: list[ToolDef],
+        hive_tools: list[ToolDef] | None = None,
+        launchdarkly_tools: list[ToolDef] | None = None,
+    ) -> list[ToolDef]:
+        api_tools = load_api_tools(agent_role)
+        tools = [
+            *create_auth_context_tools(),
+            *create_pcomp_context_tools(),
+            *create_layout_context_tools(),
+            *create_gql_context_tools(),
+            *(hive_tools or []),
+            *(launchdarkly_tools or []),
+            *create_native_sql_tools(
+                registry, llm, memory_db, config, agent_role=agent_role
+            ),
+            *api_tools,
+            *mcp_tool_defs,
+            *create_time_tools(),
+            *(create_url_tools() if api_tools else []),
+        ]
+        return [tool for tool in tools if agent_role in tool.agent_roles]
+
+    def service_agent_tools(
+        self,
+        agent_role: AgentRole,
+        *,
+        service_agents: dict[AgentRole, Any] | None = None,
+    ) -> list:
+        knowledge_tool = self._knowledge[agent_role].as_tool(
+                tool_name="delegate_to_knowledge",
+                is_enabled=lambda ctx, _agent: documentation_enabled(ctx.context.request_state),
+                tool_description=(
+                    "Use Knowledge only for approved learnings, documentation, "
+                    "runbooks, or ownership. Do not use it for code, configuration, "
+                    "flag-key, or deployment lookups; use Sourcebot/GitHub/Harness. "
+                    "If those direct tools are unavailable, report that instead of "
+                    "substituting an Atlassian search."
+                ),
+                max_turns=self._config.agent_max_turns,
+                hooks=LLMUsageAuditHooks(),
+            )
+        tools = [guarded_delegation(
+            knowledge_tool, target="knowledge", maximum=self._config.collaboration_max_rounds
+        ), *self._direct_tools[agent_role]]
+        if service_agents:
+            tools.extend(
+                guarded_delegation(agent.as_tool(
+                    tool_name=f"delegate_to_{key}",
+                    tool_description=(
+                        f"Ask the {key.replace('_', ' ')} service agent to investigate "
+                        "a focused question or follow-up. Include relevant evidence "
+                        "and the precise unresolved point. The agent returns "
+                        "findings and evidence gaps. Any agent can consult teammates; "
+                        "reuse existing findings and ask only about unresolved work."
+                    ),
+                ), target=key, maximum=self._config.collaboration_max_rounds)
+                for key, agent in service_agents.items()
+                if key != agent_role
+            )
+        return tools
+
+    def connect_knowledge_agents(self, service_agents: dict[AgentRole, Any]) -> None:
+        """Knowledge can consult the same team, without a separate delegation tree."""
+        for role, knowledge in self._knowledge.items():
+            knowledge.agent.tools.extend(
+                tool for tool in self.service_agent_tools(role, service_agents=service_agents)
+                if tool.name.startswith("delegate_to_") and tool.name != "delegate_to_knowledge"
+            )
+            # Include the originating role as well: Knowledge is a different agent.
+            own = service_agents[role]
+            knowledge.agent.tools.append(guarded_delegation(
+                own.as_tool(tool_name=f"delegate_to_{role}", tool_description=f"Ask the {role} agent a focused unresolved question."),
+                target=role, maximum=self._config.collaboration_max_rounds,
+            ))
+
+    def schedule_learning_review(
+        self,
+        agent_role: AgentRole,
+        query: str,
+        solution: str,
+        tool_calls: list[dict],
+    ) -> None:
+        if not self._memory_enabled:
+            return
+        evidence_tools = {
+            tool.name
+            for tool in self._direct_tool_defs[agent_role]
+            if tool.name not in _NON_EVIDENCE_TOOLS
+        }
+        schedule_background_learning_review(
+            knowledge_agent=self._knowledge[agent_role].agent,
+            agent_role=agent_role,
+            query=query,
+            solution=solution,
+            tool_calls=tool_calls,
+            evidence_tools=evidence_tools,
+        )
+
+    def get_tools_info(self) -> list:
+        tools = []
+        for agent_role in AGENT_ROLES:
+            tools.extend(self._knowledge[agent_role].get_tools_info())
+            tools.extend(tool.to_info() for tool in self._direct_tool_defs[agent_role])
+        return tools
+
+    def available_tool_names(self) -> list[str]:
+        return sorted({tool.name for tools in self._direct_tool_defs.values() for tool in tools})

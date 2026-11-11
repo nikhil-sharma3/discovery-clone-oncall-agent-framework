@@ -1,0 +1,115 @@
+"""SQLAlchemy ORM models for PostgreSQL persistence."""
+
+from datetime import datetime, timezone
+from uuid import uuid4
+
+from sqlalchemy import (
+    Column,
+    String,
+    Integer,
+    Float,
+    Boolean,
+    DateTime,
+    Index,
+    BigInteger,
+    UniqueConstraint,
+)
+from sqlalchemy.ext.declarative import declarative_base
+from sqlalchemy.dialects.postgresql import UUID, JSONB
+from pgvector.sqlalchemy import Vector
+
+Base = declarative_base()
+
+
+class TokenRateLimitRecord(Base):
+    """Token rate limit records for sliding window calculation."""
+
+    __tablename__ = "token_rate_limit_records"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    created_at = Column(
+        DateTime(timezone=True), nullable=False,
+        server_default="CURRENT_TIMESTAMP", index=True,
+    )
+    input_tokens = Column(Integer, nullable=False)
+
+
+class QueryAuditLogRecord(Base):
+    """Complete audit trail of query executions."""
+
+    __tablename__ = "query_audit_log_records"
+
+    query_id = Column(UUID(as_uuid=True), primary_key=True)
+    created_at = Column(
+        DateTime(timezone=True), nullable=False,
+        server_default="CURRENT_TIMESTAMP", index=True,
+    )
+    question = Column(String, nullable=False)
+    response = Column(String)
+    metadata_json = Column(JSONB)  # includes llm_requests, tool_calls, verifications, cache tokens
+    total_latency_ms = Column(Float)
+    email = Column(String(256))
+
+
+class SchemaFileChecksum(Base):
+    """Track checksums of schema files to avoid redundant memory population."""
+
+    __tablename__ = "schema_file_checksums"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    database_key = Column(String(256), nullable=False)  # e.g., 'ad_model'
+    file_type = Column(String(50), nullable=False)  # 'ddl', 'playbook', 'description'
+    file_path = Column(String, nullable=False)  # Full path to file
+    checksum = Column(String(64), nullable=False)  # SHA256 hex
+    last_loaded = Column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+    )
+
+    __table_args__ = (
+        Index("idx_schema_file_checksums_db", "database_key"),
+        UniqueConstraint("database_key", "file_type", name="uq_db_file_type"),
+    )
+
+
+class AgentMemory(Base):
+    """Agent memories with a query embedding for semantic search."""
+
+    __tablename__ = "agent_memories"
+
+    memory_id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    database_key = Column(String(256), nullable=False)
+    memory_type = Column(String(10), nullable=False)
+    context_type = Column(
+        String(50), nullable=False, default="general"
+    )
+    embedding_query = Column(Vector(1024), nullable=True)  # General query semantics
+    question = Column(String)
+    tool_name = Column(String(256))
+    args_json = Column(JSONB)
+    content = Column(String)
+    success = Column(Boolean)
+    metadata_json = Column(JSONB)
+    created_at = Column(
+        DateTime(timezone=True), nullable=False,
+        server_default="CURRENT_TIMESTAMP", index=True,
+    )
+
+    __table_args__ = (
+        Index("idx_agent_memory_database", "database_key"),
+        Index("idx_agent_memory_type", "memory_type"),
+    )
+
+
+class QueryFeedback(Base):
+    """User feedback on query responses (thumbs up/down)."""
+
+    __tablename__ = "query_feedback"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    query_id = Column(String(36), nullable=False, index=True)
+    rating = Column(Boolean, nullable=False)  # True = thumbs up, False = thumbs down
+    email = Column(String(256), nullable=True)
+    created_at = Column(
+        DateTime(timezone=True), nullable=False,
+        server_default="CURRENT_TIMESTAMP",
+    )

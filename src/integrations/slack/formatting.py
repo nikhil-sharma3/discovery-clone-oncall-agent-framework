@@ -1,0 +1,107 @@
+"""Slack Formatting mixin."""
+
+import re
+from datetime import datetime, timezone
+
+
+class SlackFormattingMixin:
+    @staticmethod
+    def _prepend_slack_response_format(query: str) -> str:
+        return (
+            "Reply concisely in Slack mrkdwn, without tables. Preserve source links "
+            "and material limitations.\n\n"
+            f"{query}"
+        )
+
+    @staticmethod
+    def _prepend_current_time(query: str, event_ts: str) -> str:
+        try:
+            sent_at = datetime.fromtimestamp(float(event_ts), tz=timezone.utc)
+        except (ValueError, TypeError):
+            sent_at = datetime.now(timezone.utc)
+        current_time = sent_at.isoformat(timespec="seconds")
+        return (
+            f"Current time: {current_time}. Use this as the reference for all "
+            f"relative time calculations, not a historical cutoff. Live reads made "
+            f"during this investigation are current evidence.\n\n{query}"
+        )
+
+    def _format_response(self, result: dict) -> str:
+        if result.get("status") == "needs_clarification":
+            return (
+                result.get("question")
+                or result.get("response")
+                or "Which agent should handle this?"
+            )
+        return self._markdown_to_mrkdwn(result.get("response", "No response"))
+
+    @staticmethod
+    def _clarification_blocks(result: dict, clarification_id: str) -> list[dict]:
+        question = (
+            result.get("question")
+            or result.get("response")
+            or "Which agent should handle this?"
+        )
+        options = result.get("options") or [
+            {"key": "core", "label": "CORE"},
+        ]
+        elements = [
+            {
+                "type": "button",
+                "text": {
+                    "type": "plain_text",
+                    "text": str(opt.get("label") or opt.get("key") or "Option"),
+                    "emoji": True,
+                },
+                "action_id": f"clarify_{opt['key']}",
+                "value": clarification_id,
+            }
+            for opt in options
+            if opt.get("key")
+        ]
+        return [
+            {
+                "type": "section",
+                "text": {"type": "mrkdwn", "text": question},
+            },
+            {
+                "type": "actions",
+                "block_id": f"clarify_{clarification_id}",
+                "elements": elements,
+            },
+        ]
+
+    @staticmethod
+    def _markdown_to_mrkdwn(text: str) -> str:
+        if not text:
+            return text
+
+        lines = text.split("\n")
+        out: list[str] = []
+        in_code_block = False
+        for line in lines:
+            stripped = line.lstrip()
+            if stripped.startswith("```"):
+                in_code_block = not in_code_block
+                out.append(line)
+                continue
+            if in_code_block:
+                out.append(line)
+                continue
+
+            m = re.match(r"^(\s*)#{1,6}\s+(.*)$", line)
+            if m:
+                out.append(f"{m.group(1)}*{m.group(2).strip()}*")
+                continue
+
+            line = re.sub(r"^(\s*)[-*]\s+", r"\1• ", line)
+            out.append(line)
+
+        text = "\n".join(out)
+
+        text = re.sub(r"\*\*(.+?)\*\*", r"*\1*", text)
+        text = re.sub(r"(?<!_)__(.+?)__(?!_)", r"*\1*", text)
+
+        text = re.sub(r"\[([^\]]+)\]\((https?://[^)\s]+)\)", r"<\2|\1>", text)
+
+        return text

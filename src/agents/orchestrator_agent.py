@@ -1,0 +1,265 @@
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from src.agents.agent_context import AgentContext, AgentRole
+from src.agents.agent_router import AgentRouter
+from src.agents.agent_team import AgentTeam
+from src.agents.db_registry import DBRegistry
+from src.agents.investigation import completion_gap
+from src.agents.query_result import QueryResult
+from src.agents.research_policy import wants_external_documentation
+from src.config import Config
+from src.llm.progress import ProgressCallback, report_progress
+from src.services.llm.token_tracker import get_token_tracker, token_tracker_scope
+
+logger = logging.getLogger(__name__)
+
+
+class OrchestratorAgent:
+    def __init__(
+        self,
+        *,
+        config: Config,
+        registry: DBRegistry,
+        llm: Any,
+        memory_db: Any,
+    ):
+        self._config = config
+        self._team = AgentTeam(
+            config=config,
+            registry=registry,
+            llm=llm,
+            memory_db=memory_db,
+        )
+        self._router = AgentRouter(
+            config=config,
+            llm=llm,
+            team=self._team,
+        )
+
+    def process_query(
+        self,
+        query: str,
+        *,
+        agent_role: AgentRole | None = None,
+        progress_callback: ProgressCallback | None = None,
+    ) -> QueryResult:
+        """Process a query with an isolated tracker when the caller has none.
+
+        When ``agent_role`` is set, automatic routing is skipped and that
+        agent handles the query.
+        """
+        with token_tracker_scope():
+            return self._process_query(
+                query,
+                agent_role=agent_role,
+                progress_callback=progress_callback,
+            )
+
+    def _process_query(
+        self,
+        query: str,
+        *,
+        agent_role: AgentRole | None = None,
+        progress_callback: ProgressCallback | None = None,
+    ) -> QueryResult:
+        report_progress(progress_callback, "routing", "Choosing the right agent")
+        if agent_role is not None:
+            decision, agent = self._router.resolve_forced(agent_role)
+        else:
+            decision, agent = self._router.resolve(query)
+        agent_info = self._agent_info(agent, decision.route)
+
+        route_label = decision.route.replace("_", " ").title()
+        report_progress(
+            progress_callback,
+            "routed",
+            f"Routed to {route_label}; investigation is starting",
+        )
+
+        route_key = decision.route
+        logger.info(
+            "[orchestrator] routing to %s key=%s len=%d",
+            type(agent).__name__,
+            route_key,
+            len(query or ""),
+        )
+
+        ctx = AgentContext(
+            query=query or "",
+            agent_role=route_key,
+            request_state={
+                "query": query or "",
+                "_external_documentation_requested": wants_external_documentation(query or ""),
+                "agent_role": route_key,
+                "trace": [],
+                "rovo_mcp_calls": 0,
+                "db_calls": 0,
+                "verify_followups_requested": 0,
+                "_available_tool_names": self._team.available_tool_names(),
+                "_investigation_max_input_tokens": self._config.investigation_max_input_tokens,
+            },
+            progress_callback=progress_callback,
+        )
+        try:
+            # Initial investigation, at most the shared budget of research
+            # follow-ups, and one tool-free correction before the final audit.
+            for agent_run in range(1, self._config.collaboration_max_rounds + 3):
+                if agent_run > 1:
+                    report_progress(
+                        progress_callback,
+                        "followup",
+                        f"Checking an evidence gap (follow-up {agent_run - 1})",
+                    )
+                selection_query = query or ""
+                if ctx.verifications:
+                    latest = ctx.verifications[-1]
+                    selection_query += "\n" + " ".join(
+                        str(value)
+                        for value in (
+                            latest.get("summary"),
+                            *(latest.get("issues") or []),
+                            *(latest.get("next_investigations") or []),
+                        )
+                        if value
+                    )
+                ctx.request_state["_mcp_tool_selection"] = (
+                    self._team.prepare_tool_selection(selection_query)
+                )
+                report_progress(
+                    progress_callback,
+                    "tool_selection",
+                    "Selected relevant tools from the cached MCP catalog",
+                )
+                correction_only = bool(ctx.verifications and ctx.verifications[-1].get("correction_only"))
+                draft = self._router.collate(ctx, ctx.draft or "") if correction_only else agent.run(ctx)
+                if not draft:
+                    logger.warning(
+                        "[orchestrator] empty draft on agent run %d; stopping",
+                        agent_run,
+                    )
+                    return self._build_result(
+                        ctx,
+                        ctx.draft or "No answer produced.",
+                        agent_info=agent_info,
+                    )
+
+                if route_key != "core" and not correction_only and completion_gap(ctx) is None:
+                    report_progress(progress_callback, "collating", "CORE is collating the team's findings")
+                    draft = self._router.collate(ctx, draft)
+                ctx.draft = draft
+                report_progress(
+                    progress_callback,
+                    "verification",
+                    "Checking the draft against the gathered evidence",
+                )
+                accepted_draft = self._team.verification.verify(ctx, draft)
+                if accepted_draft is not None:
+                    report_progress(
+                        progress_callback,
+                        "formatting",
+                        "Preparing the final response",
+                    )
+                    formatted = self._team.formatting.format_answer(
+                        ctx.query,
+                        accepted_draft,
+                        ctx.request_state,
+                        progress_callback=progress_callback,
+                    )
+                    # Blocked/clarification/limit answers are not reusable resolved learnings.
+                    question_type = ctx.request_state.get("_investigations", {}).get(ctx.agent_role, {}).get("question_type")
+                    if (ctx.verifications and ctx.verifications[-1].get("status") == "complete"
+                            and question_type == "incident"):
+                        try:
+                            self._team.schedule_learning_review(
+                                ctx.agent_role, ctx.query, accepted_draft, ctx.tool_calls_log,
+                            )
+                        except Exception as exc:
+                            logger.warning("[orchestrator] learning review was not scheduled: %s", exc)
+                    return self._build_result(
+                        ctx,
+                        formatted,
+                        agent_info=agent_info,
+                    )
+
+                logger.info(
+                    "[orchestrator] verify flagged gaps; scheduling correction %d/%d",
+                    agent_run,
+                    self._config.collaboration_max_rounds,
+                )
+
+            logger.error("[orchestrator] verifier exceeded its follow-up budget")
+            return self._build_result(
+                ctx,
+                ctx.draft or "No answer produced.",
+                agent_info=agent_info,
+            )
+        except Exception as e:
+            report_progress(
+                progress_callback, "error", "The investigation hit an error"
+            )
+            logger.error("process_query error: %s", e, exc_info=True)
+            result = self._build_result(
+                ctx,
+                "Sorry, I ran into a problem while answering that. Please try again.",
+                agent_info=agent_info,
+                error=True,
+            )
+            return result
+
+    @staticmethod
+    def _agent_info(service_agent: Any, route: str) -> dict[str, Any]:
+        info = service_agent.get_info()
+        info["orchestrator"] = True
+        info["routed_agent"] = route
+        return info
+
+    def get_tools_info(self) -> list:
+        return self._team.get_tools_info()
+
+    def _build_result(
+        self,
+        ctx: AgentContext,
+        response_text: str,
+        *,
+        agent_info: dict[str, Any],
+        error: bool = False,
+    ) -> QueryResult:
+        result: dict = {
+            "response": response_text,
+            "tool_calls": ctx.tool_calls_log,
+            "trace": ctx.request_state.get("trace", []),
+            "token_usage": self._token_usage(),
+            "rovo_mcp_calls": int(ctx.request_state.get("rovo_mcp_calls", 0) or 0),
+            "agent": agent_info,
+            "collaboration": {
+                "rounds_used": ctx.request_state.get("collaboration_rounds_used", 0),
+                "max_rounds": self._config.collaboration_max_rounds,
+                "stop_reason": ctx.verifications[-1].get("stop_reason") if ctx.verifications else None,
+            },
+            "investigation": ctx.request_state.get("_investigations", {}),
+            "research_budget": {
+                "max_input_tokens": self._config.investigation_max_input_tokens,
+                "exhausted": bool(ctx.request_state.get("_research_budget_exhausted")),
+            },
+        }
+        if error:
+            result["error"] = True
+        if ctx.verifications:
+            result["verifications"] = ctx.verifications
+        return QueryResult(result)
+
+    @staticmethod
+    def _token_usage() -> dict[str, Any]:
+        tracker = get_token_tracker()
+        if tracker:
+            return tracker.get_totals()
+        return {
+            "total_input_tokens": 0,
+            "total_output_tokens": 0,
+            "total_cache_creation_input_tokens": 0,
+            "total_cache_read_input_tokens": 0,
+            "llm_requests": [],
+        }

@@ -1,0 +1,75 @@
+-- PostgreSQL Schema for Core On-call Agent
+-- Required extensions
+CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+CREATE EXTENSION IF NOT EXISTS "vector";
+
+-- Token rate limit records for sliding window calculation
+CREATE TABLE IF NOT EXISTS token_rate_limit_records (
+    id BIGSERIAL PRIMARY KEY,
+    input_tokens INTEGER NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Complete audit trail of query executions
+CREATE TABLE IF NOT EXISTS query_audit_log_records (
+    query_id UUID PRIMARY KEY,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    question TEXT NOT NULL,
+    response TEXT,
+    metadata_json JSONB,  -- includes llm_requests, tool_calls, verifications, cache tokens
+    total_latency_ms FLOAT,
+    email VARCHAR(256)
+);
+CREATE INDEX IF NOT EXISTS idx_audit_log_created_at ON query_audit_log_records(created_at);
+
+-- Agent memories with a query embedding for semantic search (partitioned by database)
+CREATE TABLE IF NOT EXISTS agent_memories (
+    memory_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    database_key VARCHAR(256) NOT NULL,
+    memory_type VARCHAR(10) NOT NULL,
+    context_type VARCHAR(50) NOT NULL DEFAULT 'general',
+    embedding_query vector(1024),
+    question TEXT,
+    tool_name VARCHAR(256),
+    args_json JSONB,
+    content TEXT,
+    success BOOLEAN,
+    metadata_json JSONB,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+-- Remove the retired second embedding from databases created by older schemas.
+DROP INDEX IF EXISTS idx_agent_memory_embedding_sql;
+ALTER TABLE agent_memories DROP COLUMN IF EXISTS embedding_sql;
+CREATE INDEX IF NOT EXISTS idx_agent_memory_database ON agent_memories(database_key);
+CREATE INDEX IF NOT EXISTS idx_agent_memory_type ON agent_memories(memory_type);
+CREATE INDEX IF NOT EXISTS idx_agent_memory_embedding_query ON agent_memories
+  USING hnsw (embedding_query vector_cosine_ops);
+CREATE INDEX IF NOT EXISTS idx_agent_memory_tool_lookup ON agent_memories(database_key, tool_name)
+  WHERE memory_type = 'tool' AND success = true;
+CREATE INDEX IF NOT EXISTS idx_agent_memory_text_lookup ON agent_memories(database_key, context_type)
+  WHERE memory_type = 'text';
+CREATE INDEX IF NOT EXISTS idx_agent_memory_knowledge_status ON agent_memories(
+  database_key, (metadata_json->>'status'), created_at DESC
+) WHERE memory_type = 'knowledge';
+
+-- File checksums for tracking schema/playbook/description changes
+CREATE TABLE IF NOT EXISTS schema_file_checksums (
+    id SERIAL PRIMARY KEY,
+    database_key VARCHAR(256) NOT NULL,
+    file_type VARCHAR(50) NOT NULL,  -- 'ddl', 'playbook', 'description'
+    file_path TEXT NOT NULL,
+    checksum VARCHAR(64) NOT NULL,  -- SHA256 hex
+    last_loaded TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(database_key, file_type)
+);
+CREATE INDEX IF NOT EXISTS idx_schema_file_checksums_db ON schema_file_checksums(database_key);
+
+-- User feedback on query responses
+CREATE TABLE IF NOT EXISTS query_feedback (
+    id BIGSERIAL PRIMARY KEY,
+    query_id VARCHAR(36) NOT NULL,
+    rating BOOLEAN NOT NULL,  -- TRUE = thumbs up, FALSE = thumbs down
+    email VARCHAR(256),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_feedback_query_id ON query_feedback(query_id);

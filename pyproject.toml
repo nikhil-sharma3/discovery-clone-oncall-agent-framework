@@ -3,16 +3,23 @@ requires = ["setuptools>=61.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "hotstar-flask-service"
+name = "core-oncall-agent"
 version = "0.1.0"
-description = "Python Flask service template repo for Hotstar developers"
+description = "Backend Foundations on-call agent"
 authors = [
   { name="Hotstar Dev Team", email="dev@hotstar.com" }
 ]
 dependencies = [
-  "flask>=3.0.0",
-  "pyyaml>=6.0"
+  "requests>=2.31.0",
+  "psycopg[binary]>=3.1.0",
+  "sqlalchemy>=2.0.0",
+  "pgvector>=0.2.0",
+  "sqlparse>=0.5.0",
+  "pyyaml>=6.0",
+  "openai>=2.0.0",
+  "openai-agents>=0.21.0",
 ]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]

@@ -1,0 +1,116 @@
+Deployment investigation context
+
+Use EKS MCP for current cluster state. A running pod's container image and imageID
+are live evidence; a Deployment's pod template is desired state. Compare both,
+including ready/updated replicas and rollout conditions. Use Harness for execution
+history, pipeline failures, resolved artifact inputs and deployment provenance.
+Once EKS establishes the requested running images and rollout state, answer;
+do not call Harness to reconfirm current deployment. Use Harness only for a
+pipeline/execution failure, requested history/provenance, or an explicitly labelled
+history fallback when live EKS evidence is unavailable. Inventory manifests
+describe intended resources, not proof of what is running.
+
+Pass an explicit AWS region: `apse1` uses `ap-southeast-1`, `aps1` uses
+`ap-south-1`, and `euw1` uses `eu-west-1`. The adapter fills these known suffix
+defaults when the tool accepts aws_region and none was supplied. An explicit
+region overrides this convention. On ResourceNotFound, check region/account and
+the inventory alias before concluding the cluster or deployment does not exist.
+
+Resolve the requested service's workload names and namespace from inventory or EKS
+resource discovery. Do not require a Harness lookup before a scoped live EKS read.
+For image/version and readiness questions, start with compact namespace-wide
+`filter_resources` reads: one Deployment projection for all matching variants and
+one Pod projection for their actual images/readiness/owner references. Batch and
+group matching resources rather than issuing a read for each fleet or cell.
+The filter input is a Kubernetes list (`.items[]`). Project only names, selectors,
+container names/images/imageIDs, replica counts, conditions and pod readiness as
+needed. Map pods to workloads using selectors/owner references, not a service-name
+guess. Paginate or split only when the response says coverage is incomplete.
+Do not call get_platform_architecture for an exact workload lookup, or
+get_cluster_context when cluster/namespace/region are already known. Do not follow
+usable snapshot evidence with inspect_workload/manage_resource for every workload.
+Use those deeper reads only to resolve a named missing field, mismatch or failure.
+Use list_resources for discovery; its summary may omit images. Use read-only
+manage_resource/inspect_workload or filter_resources with a bounded projection for
+container images, imageIDs, readiness, owner references and rollout state. Paginate
+when needed and report incomplete coverage. Avoid fetching full pod specs, secrets
+or environment variable values just to identify a version. All calls remain read-only.
+
+Check all relevant workload variants (fleets/cells/canaries) in each requested
+cluster/namespace; a single deployment does not establish a service-wide version.
+Group identical results in a compact table while preserving differing variants.
+Account for mixed old/new pods during rollouts. Resolve image tag SHAs with GitHub
+in the correct service repository. A tag suffix is a candidate commit until resolved;
+an image digest alone does not establish a source commit. Binder/plugin artifacts
+may have separate revisions from the PComp container; inspect their deployment
+configuration only when requested or relevant.
+
+If live EKS reads are unavailable, state that and use Harness history as a fallback.
+Search newest-first per target, including successful deployment stages inside
+failed/expired executions and rollbacks; skipped stages do not deploy anything.
+Label this fallback last-successful-deployment evidence, not confirmed live state.
+Answer with target, workload variant, image/commit, rollout/readiness and observation
+time. Include a material evidence gap once; avoid repeated unverified tables.
+
+Cluster routing map (owner supplied 2026-11-10)
+
+This is an editable lookup map, not an allowlist or live inventory. Resolve names
+with EKS/inventory when they differ. Mappings indicate load/production topology
+counterparts, not identical deployed versions, configuration or capacity.
+
+Production:
+| Cluster | Namespaces supplied |
+|---|---|
+| hs-eks-prod2-api-apse1 | hs-core, auth |
+| hs-eks-prod-api-apse1 | hs-core, auth |
+| hs-eks-prod4-api-apse1 | auth |
+| hs-eks-prod5-api-apse1 | auth |
+| hs-eks-prod6-api-apse1 | auth |
+| hs-eks-prod7-api-apse1 | auth |
+| hs-eks-prod-api-euw1 | auth, hs-core |
+
+PComp SGP placement (owner mapping verified with live EKS on 2026-11-10):
+- Prod3, also called prod: hs-eks-prod-api-apse1, namespace hs-core, hosts
+  page-compositor-gql (default) and page-compositor-gql-fleet-3 (start).
+- Prod2: hs-eks-prod2-api-apse1, namespace hs-core, hosts
+  page-compositor-gql-fleet-watch (watch / fleet 1), page-compositor-gql-fleet-ads
+  (ads / fleet 2), and page-compositor-gql-fleet-4 (CVD / fleet 4).
+- Each base Deployment also had -cell-0 and -cell-x variants in the live read.
+  Use these as discovery hints and check all matching variants; do not assume
+  all PComp fleets live together or that this SGP placement applies to EU/load.
+
+Load:
+- hs-eks-load1-api-apse1
+- hs-eks-load-api-apse1
+- hs-eks-load3-api-apse1
+- hs-eks-load4-api-apse1
+- hs-eks-load5-api-apse1
+- hs-eks-nonprod-api-aps1 (shared nonprod/load usage)
+Load namespaces were not supplied; discover them rather than inferring them from
+the production counterpart.
+
+Load -> production counterparts:
+| Load cluster | Production counterpart supplied |
+|---|---|
+| hs-eks-load1-api-apse1 | hs-eks-prod-api-apse1 |
+| hs-eks-load-api-apse1 | hs-eks-prod4-api-apse1 |
+| hs-eks-load3-api-apse1 | hs-eks-prod5-api-apse1 |
+| hs-eks-load4-api-apse1 | hs-eks-prod6-api-apse1 |
+| hs-eks-load5-api-apse1 | hs-eks-prod7-api-apse1 |
+| hs-eks-nonprod-api-aps1 | hs-eks-prod6-api-aps1 |
+
+The final counterpart above was supplied as `hs-eks-prod6-api-aps1`, while the
+production list says `hs-eks-prod6-api-apse1`. Preserve this unresolved spelling
+difference; verify the actual cluster/alias before using that mapping. No load
+counterpart was supplied for prod2 or EU.
+
+Nonproduction:
+| Environment | Cluster | Namespaces supplied |
+|---|---|---|
+| Dev | hs-eks-dev-api-aps1 | auth, hs-core |
+| QA | hs-eks-qa-api-aps1 | auth, hs-core, feature-env |
+| PP / preprod | hs-eks-nonprod-api-aps1 | Discover from inventory/EKS |
+
+Shared nonprod/load cluster usage means cluster name alone may not distinguish
+the requested environment; resolve the workload/namespace and configuration.
+Do not extrapolate namespaces or service placement to clusters not listed here.

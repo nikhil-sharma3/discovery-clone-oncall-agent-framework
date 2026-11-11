@@ -1,0 +1,32 @@
+# Virtual environments (large, no value to Claude)
+.venv/
+venv/
+env/
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.egg-info/
+dist/
+build/
+
+# Data / ML caches
+.llama_index/
+.dspy_cache/
+.chroma/
+data/
+*.db
+*.sqlite
+
+# Logs
+*.log
+test_output/
+
+# IDE / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo

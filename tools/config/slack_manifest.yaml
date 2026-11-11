@@ -1,0 +1,31 @@
+display_information:
+  name: CORE On-call Agent
+  description: Backend Foundations on-call investigations
+features:
+  bot_user:
+    display_name: hs-core-on-call
+    always_online: false
+  app_home:
+    home_tab_enabled: false
+    messages_tab_enabled: true
+    messages_tab_read_only_enabled: false
+oauth_config:
+  scopes:
+    bot:
+      - app_mentions:read
+      - channels:history
+      - groups:history
+      - im:history
+      - chat:write
+      - reactions:write
+      - users:read
+      - users:read.email
+settings:
+  socket_mode_enabled: true
+  event_subscriptions:
+    bot_events:
+      - app_mention
+      - message.im
+  interactivity:
+    is_enabled: true
+  org_deploy_enabled: false
