@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+LC_ALL=C
+
+local_branch="$(git rev-parse --abbrev-ref HEAD)"
+
+valid_branch_regex="^((feature|hotfix|fix)(\/|-)[A-Za-z]+-[0-9].+$)"
+valid_branch_release_regex="^((release|prerelease)(-)[A-Za-z0-9._-]+$)"
+
+message="There is something wrong with your branch name. Branch names in this project must adhere to this contract: $valid_branch_regex. Your commit will be rejected. You should rename your branch to a valid name and try again."
+message_release_branch="There is something wrong with your branch name. Branch names in this project must adhere to this contract: $valid_branch_release_regex. Your commit will be rejected. You should rename your branch to a valid name and try again."
+
+if  [[ ${local_branch} == release* ]] || [[ ${local_branch} == prerelease* ]];  then
+                  release_branch_check='yes'
+          else
+                release_branch_check='no'
+fi
+
+
+if [[  $release_branch_check == 'yes' ]] && [[ ! $local_branch =~ $valid_branch_release_regex ]];then 
+       echo "$message_release_branch"
+       echo "example - release|prerelease-<ver>"
+       exit 1
+fi
+
+if [[  $release_branch_check == 'no' ]] && [[ ! $local_branch =~ $valid_branch_regex ]];then
+        echo "$message"
+        echo "example - feature|hotfix|fix/<jira-id>-<name_of_feature> or feature|hotfix|fix/<jira-id>"
+        exit 1
+fi 
+exit 0

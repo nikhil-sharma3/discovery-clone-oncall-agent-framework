@@ -1,0 +1,15 @@
+name: pr-checks
+
+on:
+  pull_request:
+    types: [opened, reopened, edited]
+    branches: 
+      - 'master'
+
+jobs:
+  pr-checks:
+    uses: hotstar/hotstar-github-action-workflows/.github/workflows/hotstar-python-pr-check-workflow.yml@main
+    with:
+      PYTHON_VERSION: '3.13'
+      PR_VALIDATION: true
+      PRE_TEST_SCRIPT: 'pip install -r requirements.txt --user'
