@@ -1,0 +1,425 @@
+.claudeignore
+  s_192641f25be75f::t_c364c4582a24bd 1-32
+.dockerignore
+  s_192641f25be75f::t_12ac998a9d40ed 1-8
+.env.example
+  s_192641f25be75f::t_ed1977b59934ae 1-108
+.github/workflows/build-ci.yaml
+  s_192641f25be75f::t_b710a4c5445cfb 8-16,23,25-26,30-31
+Dockerfile
+  s_192641f25be75f::t_7680aa4e33cc02 1-13,21-25,27-29,31-32
+README.md
+  s_192641f25be75f::t_b03e73ec21eaac 1,3,5,7-15,17-72,75-126
+compose.yaml
+  s_192641f25be75f::t_169e908ff7ac7d 1-113
+docs/auth-services-architecture-evidence.md
+  s_192641f25be75f::t_c880ebb596a1b2 1-106
+docs/gql-context-evidence.md
+  s_192641f25be75f::t_4702a2673d4419 1-99
+docs/layout-context-evidence.md
+  s_192641f25be75f::t_2964068365b1c1 1-128
+docs/pcomp-context-evidence.md
+  s_192641f25be75f::t_04ad6429279815 1-142
+entrypoint.sh
+  s_192641f25be75f::t_75372a79191c61 1-5
+pyproject.toml
+  s_192641f25be75f::t_e5b264245da9c2 6,8,13-20,25
+pyrightconfig.json
+  s_192641f25be75f::t_85253eaaf8a244 1-28
+requirements.txt
+  s_192641f25be75f::t_c2921a8689e799 1-20
+schema.sql
+  s_192641f25be75f::t_0522511311964a 1-75
+scripts/create_agent_rw_role.sql
+  s_192641f25be75f::t_09d2add95b67b5 1-33
+scripts/setup-hive-local-ca.py
+  s_192641f25be75f::t_96cc35b50200c7 1-43
+src/agents/agent_context.py
+  s_192641f25be75f::t_56a37979411ea8 1-25
+src/agents/agent_router.py
+  s_192641f25be75f::t_c3fb1e5fd963ee 1-235
+src/agents/agent_routing_config.py
+  s_192641f25be75f::t_fb3cb635ade32f 1-326
+src/agents/collaboration.py
+  s_192641f25be75f::t_7f0456b5a996dc 1-220
+src/agents/context/auth/deployment.md
+  s_192641f25be75f::t_15f07bcb846a2c 1-47
+src/agents/context/auth/enrichment.md
+  s_192641f25be75f::t_74bfcf95b0bacf 1-38
+src/agents/context/auth/tenants.md
+  s_192641f25be75f::t_bd1b90ce4daf90 1-31
+src/agents/context/auth_services.md
+  s_192641f25be75f::t_4cb5de05ab016d 1-88
+src/agents/context/deployment.md
+  s_192641f25be75f::t_aa2d4ebfa1065e 1-116
+src/agents/context/gql/resilience_metrics.md
+  s_192641f25be75f::t_f16a09ad33373b 1-32
+src/agents/context/gql_router.md
+  s_192641f25be75f::t_478e3cc654680d 1-51
+src/agents/context/launchdarkly.md
+  s_192641f25be75f::t_42f2b1f914c7f6 1-72
+src/agents/context/pcomp.md
+  s_192641f25be75f::t_b0a084199cfc50 1-64
+src/agents/context/pcomp/binders_queries.md
+  s_192641f25be75f::t_c77fb2898d6837 1-38
+src/agents/context/pcomp/caching.md
+  s_192641f25be75f::t_4efdf66fd77233 1-49
+src/agents/context/pcomp/dynamic_layout.md
+  s_192641f25be75f::t_43792abc17906d 1-37
+src/agents/context/pcomp/fleets_deployment.md
+  s_192641f25be75f::t_0d981735cf522d 1-51
+src/agents/context/pcomp/lazy_spaces.md
+  s_192641f25be75f::t_393676f2969376 1-35
+src/agents/context/pcomp/page_flow.md
+  s_192641f25be75f::t_08431ece7ddda1 1-37
+src/agents/context/pcomp/request_context.md
+  s_192641f25be75f::t_76bf9dcfc55f64 1-36
+src/agents/context/pcomp/resilience.md
+  s_192641f25be75f::t_9ff78533e57277 1-39
+src/agents/context/pcomp/space_flow.md
+  s_192641f25be75f::t_c23984b1c5e5e8 1-36
+src/agents/context/pcomp/widget_flow.md
+  s_192641f25be75f::t_91ad3ec46d3c62 1-35
+src/agents/db_registry.py
+  s_192641f25be75f::t_166523fb0a51e5 1-46
+src/agents/harness_evidence.py
+  s_192641f25be75f::t_6d733d1a7b9a12 1-51
+src/agents/learning_workflow.py
+  s_192641f25be75f::t_c89c7b52aebed9 1-144
+src/agents/prompts.py
+  s_192641f25be75f::t_5fbf1c443a6660 1-90
+src/agents/query_result.py
+  s_192641f25be75f::t_f92dbc871bcfe8 1-56
+src/agents/research_policy.py
+  s_192641f25be75f::t_af7f7d30cf1233 1-17
+src/agents/response_formatter.py
+  s_192641f25be75f::t_48117b205963e8 1-22
+src/agents/runtime_scope.py
+  s_192641f25be75f::t_e71891348ce59c 1-84
+src/agents/service_agent.py
+  s_192641f25be75f::t_2780bdef866f81 1-218
+src/agents/tool_selection.py
+  s_192641f25be75f::t_39b80547d700fa 1-202
+src/agents/tools/api_tool_loader.py
+  s_192641f25be75f::t_4d81c7dee869d9 1-58
+src/agents/tools/api_tool_runtime.py
+  s_192641f25be75f::t_dc3d7562322588 1-326
+src/agents/tools/auth_context.py
+  s_192641f25be75f::t_fde918bff03979 1-41
+src/agents/tools/coralogix_tools.py
+  s_192641f25be75f::t_707f3799318721 1-197
+src/agents/tools/gql_context.py
+  s_192641f25be75f::t_030df57f776275 1-48
+src/agents/tools/helpers.py
+  s_192641f25be75f::t_dffbcfbf5e1afe 1-9
+src/agents/tools/hive_schema.py
+  s_192641f25be75f::t_e116f487507311 1-95
+src/agents/tools/knowledge_prompts.py
+  s_192641f25be75f::t_6f45c8fc5a94b1 1-23
+src/agents/tools/knowledge_search.py
+  s_192641f25be75f::t_01d10c32361df9 1-160
+src/agents/tools/launchdarkly_tools.py
+  s_192641f25be75f::t_ad1a1d20f31ac1 1-378
+src/agents/tools/layout_context.py
+  s_192641f25be75f::t_8724d6db7125f6 1-48
+src/agents/tools/learning_quality.py
+  s_192641f25be75f::t_1dd80f79fb6669 1-56
+src/agents/tools/llm_wiki_context.py
+  s_192641f25be75f::t_34920df636a534 1-145
+src/agents/tools/native_sql_tools.py
+  s_192641f25be75f::t_dcca4c6379cc6a 1-120
+src/agents/tools/pcomp_context.py
+  s_192641f25be75f::t_d0ccfce9b4b56e 1-48
+src/agents/tools/remote_mcp_tools.py
+  s_192641f25be75f::t_2bb023e72a16f5 1-445
+src/agents/tools/repository_tools.py
+  s_192641f25be75f::t_c33218744b409d 1-192
+src/agents/tools/search_tools.py
+  s_192641f25be75f::t_986b19e13c99f7 1-305
+src/agents/tools/time_tools.py
+  s_192641f25be75f::t_f1f2ecfabded84 1-179
+src/agents/tools/tool_def.py
+  s_192641f25be75f::t_5703ae39844e2f 1-63
+src/agents/tools/url_tools.py
+  s_192641f25be75f::t_ff85294a26a977 1-226
+src/agents/verification_agent.py
+  s_192641f25be75f::t_5723c54508d705 1-244
+src/agents/verification_prompts.py
+  s_192641f25be75f::t_9ae2d05893d382 1-27
+src/api/app.py
+  s_192641f25be75f::t_9c83a72c988fac 1-99
+src/api/middleware.py
+  s_192641f25be75f::t_328eff01511954 1-80
+src/api/query_routes.py
+  s_192641f25be75f::t_2af3e37ca80f0a 1-318
+src/api/routes.py
+  s_192641f25be75f::t_e8f3a35b8e9459 1-10
+src/api/types.py
+  s_192641f25be75f::t_8b6ecb3afd517b 1-16
+src/db/connection.py
+  s_192641f25be75f::t_30ecfb30117b75 1-74
+src/db/database.py
+  s_192641f25be75f::t_91c8f1af1fc4ab 1-48
+src/db/models.py
+  s_192641f25be75f::t_0f6c606c5a21ca 1-115
+src/integrations/coralogix_mcp_client.py
+  s_192641f25be75f::t_70c8a7e428028d 1-761
+src/integrations/hive_schema_client.py
+  s_192641f25be75f::t_517214244fc56f 1-115
+src/integrations/launchdarkly_read_client.py
+  s_192641f25be75f::t_951a6a1b88e889 1-153
+src/integrations/read_only_mcp_client.py
+  s_192641f25be75f::t_54bf15eb91fb6a 1-487
+src/integrations/rovo_mcp_client.py
+  s_192641f25be75f::t_56d8832569378c 1-323
+src/integrations/rovo_mcp_payload.py
+  s_192641f25be75f::t_2c534d1c39bcf0 1-53
+src/integrations/slack/agent.py
+  s_192641f25be75f::t_20861fc35d3ad0 1-358
+src/integrations/slack/audit.py
+  s_192641f25be75f::t_3abba8ab08b855 1-70
+src/integrations/slack/client.py
+  s_192641f25be75f::t_0040ac78231ba5 1-143
+src/integrations/slack/events.py
+  s_192641f25be75f::t_0226f7d37cb976 1-84
+src/integrations/slack/formatting.py
+  s_192641f25be75f::t_6f90169779b477 1-107
+src/integrations/slack/thread_context.py
+  s_192641f25be75f::t_28b015f8e01ac4 1-94
+src/integrations/slack/users.py
+  s_192641f25be75f::t_49a1f9a0dbc1fa 1-53
+src/llm/agent_audit_hooks.py
+  s_192641f25be75f::t_a0fc170fa17ca6 1-205
+src/llm/agent_factory.py
+  s_192641f25be75f::t_cf4c371391cf16 1-51
+src/llm/agents_provider.py
+  s_192641f25be75f::t_6cd9a28696990e 1-71
+src/llm/async_runner.py
+  s_192641f25be75f::t_c78750471e3463 1-123
+src/llm/gateway_responses_model.py
+  s_192641f25be75f::t_0dd64677604828 1-40
+src/llm/openai_client.py
+  s_192641f25be75f::t_37d5b2070bd498 1-158
+src/llm/progress.py
+  s_192641f25be75f::t_e2d307f7cac276 1-21
+src/llm/tool_call_runtime.py
+  s_192641f25be75f::t_ba728273c8c940 1-239
+src/llm/tool_to_function.py
+  s_192641f25be75f::t_00bc4f4df74389 1-64
+src/log/logger.py
+  s_192641f25be75f::t_db1ca386ed7811 1-33
+src/schema/schema_context.py
+  s_192641f25be75f::t_e9c7ab64ea9f9b 1-39
+src/services/audit/query_audit_log.py
+  s_192641f25be75f::t_c231ac14431a6c 1-97
+src/services/core/native_sql_backend.py
+  s_192641f25be75f::t_ad440bb5e79f09 1-162
+src/services/core/native_sql_chunker.py
+  s_192641f25be75f::t_f4653798ef7ea1 1-108
+src/services/core/native_sql_generator.py
+  s_192641f25be75f::t_941c143b06da9a 1-128
+src/services/core/native_sql_init.py
+  s_192641f25be75f::t_84fa8ce58930f0 1-73
+src/services/core/native_sql_prompts.py
+  s_192641f25be75f::t_0ddb34923bdb60 1-115
+src/services/core/native_sql_trace.py
+  s_192641f25be75f::t_19dfa0568885cc 1-25
+src/services/core/schema_checksum_repository.py
+  s_192641f25be75f::t_69655694462f37 1-103
+src/services/core/schema_context_retriever.py
+  s_192641f25be75f::t_21b2cf7e5d846b 1-62
+src/services/core/sql_repair_executor.py
+  s_192641f25be75f::t_fae563955f93b2 1-130
+src/services/core/sql_response_parser.py
+  s_192641f25be75f::t_3ff86618312821 1-30
+src/services/launchdarkly/launchdarkly_service.py
+  s_192641f25be75f::t_fa1ed2a726b247 1-75
+src/services/llm/bifrost_embedding.py
+  s_192641f25be75f::t_ddd29abbabeae5 1-93
+src/services/llm/token_rate_limiter.py
+  s_192641f25be75f::t_05846989d5a122 1-118
+src/services/llm/token_tracker.py
+  s_192641f25be75f::t_f571b0433635cb 1-159
+src/services/memory/agent_memory_postgres.py
+  s_192641f25be75f::t_d8b865c43c3fe9 1-21
+src/services/memory/context_memory_postgres.py
+  s_192641f25be75f::t_2860e56ec16c9a 1-83
+src/services/memory/learning_repository.py
+  s_192641f25be75f::t_163dba1226a2bf 1-212
+src/services/memory/memory_db_manager.py
+  s_192641f25be75f::t_d127f51470da63 1-24
+src/services/memory/postgres_memory_base.py
+  s_192641f25be75f::t_b2d21b01d4f36a 1-65
+src/services/memory/tool_memory_postgres.py
+  s_192641f25be75f::t_e2425d6c29d23d 1-130
+src/services/metrics.py
+  s_192641f25be75f::t_ccc79030f92ed3 1-63
+src/services/service_container.py
+  s_192641f25be75f::t_018ca18256d91d 1-37
+src/services/sql/sql_executor.py
+  s_192641f25be75f::t_6c6ce85738352a 1-78
+src/services/sql/sql_validator.py
+  s_192641f25be75f::t_7dcec90f606e97 1-78
+tests/test_auth_context.py
+  s_192641f25be75f::t_e78ca98b663eb2 1-49
+tests/test_collaboration.py
+  s_192641f25be75f::t_84854cc7a3609b 1-410
+tests/test_database_disabled.py
+  s_192641f25be75f::t_903a1b65c8679d 1-98
+tests/test_deployment_agent.py
+  s_192641f25be75f::t_a9aabec6f9a34c 1-107
+tests/test_eks_integration.py
+  s_192641f25be75f::t_348badbb127884 1-87
+tests/test_gateway_and_harness.py
+  s_192641f25be75f::t_84b8278bf20d7c 1-68
+tests/test_gql_context.py
+  s_192641f25be75f::t_d642b0c018964f 1-69
+tests/test_harness_evidence.py
+  s_192641f25be75f::t_3f6e1d134e3fd1 1-70
+tests/test_hive_schema.py
+  s_192641f25be75f::t_2c5035d2268c74 1-174
+tests/test_investigation_completion.py
+  s_192641f25be75f::t_da11d929af9788 1-230
+tests/test_investigation_regressions.py
+  s_192641f25be75f::t_bd20501d950fb5 1-135
+tests/test_launchdarkly_agent.py
+  s_192641f25be75f::t_993557771c51b7 1-419
+tests/test_layout_context.py
+  s_192641f25be75f::t_01ed8cce7a5b82 1-77
+tests/test_llm_wiki_context.py
+  s_192641f25be75f::t_fdce02eda25043 1-105
+tests/test_pcomp_context.py
+  s_192641f25be75f::t_9f6cecea3af80f 1-62
+tests/test_playground_threads.py
+  s_192641f25be75f::t_b15acea776cbc2 1-84
+tests/test_repository_evidence.py
+  s_192641f25be75f::t_d4a9dccadf5d42 1-158
+tests/test_research_policy.py
+  s_192641f25be75f::t_3fe0f56165a166 1-51
+tests/test_runtime_scope.py
+  s_192641f25be75f::t_f62d19bd31173a 1-67
+tests/test_slack_bot.py
+  s_192641f25be75f::t_9cbcade257d81e 1-204
+tests/test_token_limit_switch.py
+  s_192641f25be75f::t_5719823b609ee0 1-32
+tests/test_verification_evidence.py
+  s_192641f25be75f::t_5062d89c1a7733 1-49
+tools/config/api_tools.yaml
+  s_192641f25be75f::t_705553560aad65 1-2
+tools/config/env_config.preprod.yaml
+  s_192641f25be75f::t_dfe22e96109ab4 1
+tools/config/env_config.prod.yaml
+  s_192641f25be75f::t_ab1a196972eff5 1
+tools/config/slack_manifest.yaml
+  s_192641f25be75f::t_d418b5ac488621 1-31
+.gitignore
+  s_192641f25be75f::t_924f6390dc4f4b 1-9,11-17,19-25,27-47
+Dockerfile.local
+  s_192641f25be75f::t_ad6ed8a6b95d98 1-18
+docs/slack-setup.md
+  s_192641f25be75f::t_5a17cc39e08116 1-56
+src/agents/agent_team.py
+  s_192641f25be75f::t_d942b8ca06c1a1 1-304
+src/agents/context/auth/enforcement.md
+  s_192641f25be75f::t_ae2d76b44c1c1d 1-29
+src/agents/context/auth/request_decisions.md
+  s_192641f25be75f::t_512df20b3d516a 1-25
+src/agents/context/auth/selective_enrichment.md
+  s_192641f25be75f::t_5467d4920863a0 1-30
+src/agents/context/auth/token_refresh.md
+  s_192641f25be75f::t_673a3843acb36f 1-28
+src/agents/context/auth/token_validation.md
+  s_192641f25be75f::t_82eaa49dab9ad9 1-26
+src/agents/context/gql/configuration.md
+  s_192641f25be75f::t_dfb8b2ce25e3c5 1-27
+src/agents/context/gql/custom_plugins.md
+  s_192641f25be75f::t_20668a553ee691 1-31
+src/agents/context/gql/debugging.md
+  s_192641f25be75f::t_89a73b9d4241d5 1-25
+src/agents/context/gql/deployment.md
+  s_192641f25be75f::t_372a8705ec3e7e 1-31
+src/agents/context/gql/hive_schema.md
+  s_192641f25be75f::t_07a46c0d1f404d 1-28
+src/agents/context/gql/query_flow.md
+  s_192641f25be75f::t_e389b22f6a4b44 1-26
+src/agents/context/layout/client_cache.md
+  s_192641f25be75f::t_699dc551e0bb8a 1-37
+src/agents/context/layout/datastores_revamp.md
+  s_192641f25be75f::t_9eb0802c987d36 1-37
+src/agents/context/layout/entities_ingestion.md
+  s_192641f25be75f::t_97ec714b82875f 1-36
+src/agents/context/layout/lifecycle_revamp.md
+  s_192641f25be75f::t_d88eb6be560647 1-36
+src/agents/context/layout/nginx_cache.md
+  s_192641f25be75f::t_e4377b21097ba2 1-38
+src/agents/context/layout/permissions_audit.md
+  s_192641f25be75f::t_accac771e9bc77 1-31
+src/agents/context/layout/portals.md
+  s_192641f25be75f::t_73c4f32585d51f 1-39
+src/agents/context/layout/serving_resolution.md
+  s_192641f25be75f::t_906488587d44a6 1-34
+src/agents/context/layout/targeting_revamp.md
+  s_192641f25be75f::t_97d65bc13865a1 1-35
+src/agents/context/layout/troubleshooting_deployment.md
+  s_192641f25be75f::t_3597c7fb5fd2f5 1-32
+src/agents/context/layout_service.md
+  s_192641f25be75f::t_d075550383e2fd 1-59
+src/agents/context/pcomp/start_and_actions.md
+  s_192641f25be75f::t_3e22a5ec522857 1-42
+src/agents/investigation.py
+  s_192641f25be75f::t_17aa405d11882c 1-154
+src/agents/knowledge_agent.py
+  s_192641f25be75f::t_ea6d7b09cb6df7 1-111
+src/agents/launchdarkly_projects.py
+  s_192641f25be75f::t_441b96e04e29ce 1-23
+src/agents/orchestrator_agent.py
+  s_192641f25be75f::t_d060a9ab4e4de1 1-265
+src/agents/thread_context.py
+  s_192641f25be75f::t_dc8032dc2dc9b8 1-18
+src/agents/tools/knowledge_tools.py
+  s_192641f25be75f::t_9218a9a19d6ea6 1-150
+src/agents/verification_runtime.py
+  s_192641f25be75f::t_8aa1fb37050da1 1-143
+src/api/feedback_routes.py
+  s_192641f25be75f::t_ef834be982ab4d 1-33
+src/api/learning_routes.py
+  s_192641f25be75f::t_ace397b814841c 1-142
+src/api/templates/playground.html
+  s_192641f25be75f::t_aee020f23cf651 1-710
+src/app.py
+  s_192641f25be75f::t_fcbfbb59f2773d 1,4-7,9-38,42
+src/config.py
+  s_192641f25be75f::t_abb8ecb448fd92 1-471
+src/integrations/slack/assistant.py
+  s_192641f25be75f::t_3355af00c99ef9 1-93
+src/integrations/slack/feedback.py
+  s_192641f25be75f::t_2bb0647d18f130 1-134
+src/integrations/slack/messages.py
+  s_192641f25be75f::t_d9c69098f4cabc 1-111
+src/llm/agent_runtime.py
+  s_192641f25be75f::t_a08f79c04997d0 1-52
+src/llm/evidence_compaction.py
+  s_192641f25be75f::t_cfb5fa2a42bc7d 1-57
+src/llm/investigation_budget.py
+  s_192641f25be75f::t_25bdab58810528 1-24
+src/llm/run_context.py
+  s_192641f25be75f::t_a6ab0032fa26af 1-24
+src/services/disabled_persistence.py
+  s_192641f25be75f::t_ee87c9095b8f43 1-32
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "22500a9f10e8e85364b20d220393c0fc1768fc3d",
+  "prompts": {},
+  "sessions": {
+    "s_192641f25be75f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a2db-624b-72e0-8f77-be55ca019426",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
