@@ -15,6 +15,7 @@ from mcp.client.streamable_http import streamablehttp_client
 
 from src.config import CoralogixMcpConfig
 from src.integrations.read_only_mcp_client import is_read_only_tool_name
+from src.services.metrics import call_mcp, mcp_connection
 
 logger = logging.getLogger(__name__)
 
@@ -66,19 +67,16 @@ _OPERATION_RE = re.compile(
 class CoralogixMcpClient:
     def __init__(self, config: CoralogixMcpConfig):
         self._config = config
+        mcp_connection("coralogix_" + config.environment, False)
         self._session: ClientSession | None = None
         self._tool_name: str | None = None
         self._promql_instant_tool_name: str | None = None
         self._promql_range_tool_name: str | None = None
         self._discovered_read_tools: dict[str, Any] = {}
         self._loop = asyncio.new_event_loop()
-        threading.Thread(
-            target=self._loop.run_forever, daemon=True, name="coralogix-mcp"
-        ).start()
+        threading.Thread(target=self._loop.run_forever, daemon=True, name="coralogix-mcp").start()
         try:
-            asyncio.run_coroutine_threadsafe(self._connect(), self._loop).result(
-                timeout=30
-            )
+            asyncio.run_coroutine_threadsafe(self._connect(), self._loop).result(timeout=30)
         except Exception as exc:  # noqa: BLE001 - surface bounded MCP connection failure
             logger.error("[coralogix_mcp] connection failed: %s", exc)
 
@@ -97,9 +95,7 @@ class CoralogixMcpClient:
         await self._session.initialize()
         available_tools = list((await self._session.list_tools()).tools)
         names = [tool.name for tool in available_tools]
-        self._tool_name = _resolve_optional_tool_name(
-            self._config.tool_name, names, self._config.environment
-        )
+        self._tool_name = _resolve_optional_tool_name(self._config.tool_name, names, self._config.environment)
         self._promql_instant_tool_name = _resolve_optional_tool_name(
             self._config.promql_instant_tool_name,
             names,
@@ -126,10 +122,13 @@ class CoralogixMcpClient:
                 getattr(tool, "annotations", None),
             )
         }
+        mcp_connection(
+            "coralogix_" + self._config.environment, True, len(self._discovered_read_tools) + len(reserved_names - {None})
+        )
         logger.info(
-            "[coralogix_%s_mcp] discovered read-only tools=%s",
+            "[coralogix_%s_mcp] discovered read-only tool_count=%d",
             self._config.environment,
-            sorted(self._discovered_read_tools),
+            len(self._discovered_read_tools),
         )
 
     @property
@@ -146,16 +145,14 @@ class CoralogixMcpClient:
                 normalized = normalized[len(prefix) :]
         return f"coralogix_{self._config.environment}_{normalized}"[:64]
 
-    def call_discovered_tool(
-        self, remote_name: str, arguments: dict[str, Any]
-    ) -> str:
+    def call_discovered_tool(self, remote_name: str, arguments: dict[str, Any]) -> str:
         if remote_name not in self._discovered_read_tools:
             return f"Error: Coralogix MCP tool {remote_name!r} is not an approved read-only tool"
         if not self._session:
             return "Error: Coralogix MCP is not connected"
         try:
             result = asyncio.run_coroutine_threadsafe(
-                self._session.call_tool(remote_name, arguments=arguments), self._loop
+                call_mcp(self._session, remote_name, arguments, provider="coralogix_" + self._config.environment), self._loop
             ).result(timeout=60)
             if getattr(result, "isError", False):
                 return f"Error: Coralogix MCP tool {remote_name!r} reported a failure"
@@ -214,9 +211,7 @@ class CoralogixMcpClient:
             return "Error: minutes must be 1-60 and limit must be 1-100"
         if not self._tool_name:
             return "Error: Coralogix DataPrime log queries are not available on this MCP"
-        window, error = _resolve_window(
-            minutes=minutes, start_time=start_time, end_time=end_time
-        )
+        window, error = _resolve_window(minutes=minutes, start_time=start_time, end_time=end_time)
         if error:
             return f"Error: {error}"
         if not self._session:
@@ -229,13 +224,10 @@ class CoralogixMcpClient:
         }
         try:
             result = asyncio.run_coroutine_threadsafe(
-                self._session.call_tool(self._tool_name, arguments=args),
+                call_mcp(self._session, self._tool_name, args, provider="coralogix_" + self._config.environment),
                 self._loop,
             ).result(timeout=60)
-            raw = "\n".join(
-                str(getattr(item, "text", item))
-                for item in getattr(result, "content", [])
-            )
+            raw = "\n".join(str(getattr(item, "text", item)) for item in getattr(result, "content", []))
             return _summarize_log_evidence(raw, service=service)
         except TimeoutError:
             logger.warning("[coralogix_mcp] query timed out bound=60s")
@@ -276,9 +268,7 @@ class CoralogixMcpClient:
             return "Error: step must be a Prometheus duration such as 30s, 5m, or 1h"
         if not 1 <= limit <= 200:
             return "Error: metric sample limit must be 1-200"
-        window, error = _resolve_window(
-            minutes=5, start_time=start, end_time=end
-        )
+        window, error = _resolve_window(minutes=5, start_time=start, end_time=end)
         if error:
             return f"Error: {error}"
         if window is None:
@@ -301,15 +291,12 @@ class CoralogixMcpClient:
             return "Error: Coralogix MCP is not connected"
         try:
             result = asyncio.run_coroutine_threadsafe(
-                self._session.call_tool(tool_name, arguments=args),
+                call_mcp(self._session, tool_name, args, provider="coralogix_" + self._config.environment),
                 self._loop,
             ).result(timeout=60)
             if getattr(result, "isError", False):
                 return "Error: Coralogix PromQL query failed"
-            raw = "\n".join(
-                str(getattr(item, "text", item))
-                for item in getattr(result, "content", [])
-            )
+            raw = "\n".join(str(getattr(item, "text", item)) for item in getattr(result, "content", []))
             return _summarize_metric_evidence(raw)
         except TimeoutError:
             logger.warning(
@@ -343,11 +330,7 @@ class CoralogixMcpClient:
             return "Error: trace_id must be an exact 12-128 character correlation ID"
         if not 1 <= minutes <= 60 or not 1 <= limit <= 100:
             return "Error: minutes must be 1-60 and limit must be 1-100"
-        if (
-            not 0
-            <= padding_hours
-            <= int(_MAX_TRACE_WINDOW_PADDING.total_seconds() / 3600)
-        ):
+        if not 0 <= padding_hours <= int(_MAX_TRACE_WINDOW_PADDING.total_seconds() / 3600):
             return "Error: trace padding_hours must be 0-24"
         window, error = _resolve_trace_window(
             minutes=minutes,
@@ -367,13 +350,10 @@ class CoralogixMcpClient:
         }
         try:
             result = asyncio.run_coroutine_threadsafe(
-                self._session.call_tool(self._tool_name, arguments=args),
+                call_mcp(self._session, self._tool_name, args, provider="coralogix_" + self._config.environment),
                 self._loop,
             ).result(timeout=60)
-            return "\n".join(
-                str(getattr(item, "text", item))
-                for item in getattr(result, "content", [])
-            )
+            return "\n".join(str(getattr(item, "text", item)) for item in getattr(result, "content", []))
         except TimeoutError:
             logger.warning("[coralogix_mcp] trace query timed out bound=60s")
             return "Error: Coralogix trace query timed out (60s)"
@@ -382,16 +362,13 @@ class CoralogixMcpClient:
             return f"Error: Coralogix trace query failed: {exc}"
 
 
-def _resolve_optional_tool_name(
-    configured: str, available: list[str], environment: str
-) -> str | None:
+def _resolve_optional_tool_name(configured: str, available: list[str], environment: str) -> str | None:
     if configured in available and _matches_environment(configured, environment):
         return configured
     suffixed = [
         name
         for name in available
-        if name.endswith((f"-{configured}", f"_{configured}"))
-        and _matches_environment(name, environment)
+        if name.endswith((f"-{configured}", f"_{configured}")) and _matches_environment(name, environment)
     ]
     if len(suffixed) == 1:
         logger.info(
@@ -492,11 +469,7 @@ def _sanitize_metric_value(value: Any, field_name: str = "") -> Any:
             if not _SENSITIVE_FIELD_RE.search(str(key))
         }
     if isinstance(value, list):
-        maximum = (
-            _MAX_METRIC_SERIES
-            if field_name.lower() in {"result", "series"}
-            else _MAX_METRIC_SAMPLES
-        )
+        maximum = _MAX_METRIC_SERIES if field_name.lower() in {"result", "series"} else _MAX_METRIC_SAMPLES
         items = [_sanitize_metric_value(item) for item in value[:maximum]]
         if len(value) > maximum:
             items.append(f"[{len(value) - maximum} additional items omitted]")
@@ -506,7 +479,10 @@ def _sanitize_metric_value(value: Any, field_name: str = "") -> Any:
 
 def _build_dataprime_query(service: str, entity_id: str, query_text: str) -> str:
     """Filter logs by service and optional diagnostic ID or text."""
-    literal = lambda value: "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+    def literal(value):
+        return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
+
     filters = [f"$l.subsystemname == {literal(service)}"]
     if entity_id.strip():
         filters.append(f"$d ~~ {literal(entity_id.strip())}")
@@ -525,9 +501,7 @@ def _summarize_trace_evidence(raw_result: str) -> str:
     return _summarize_log_evidence(raw_result, global_trace=True)
 
 
-def _summarize_log_evidence(
-    raw_result: str, *, service: str = "", global_trace: bool = False
-) -> str:
+def _summarize_log_evidence(raw_result: str, *, service: str = "", global_trace: bool = False) -> str:  # noqa: C901
     """Extract safe diagnostic fields; never pass arbitrary request payloads through."""
     if raw_result.startswith("Error:"):
         return raw_result
@@ -551,9 +525,7 @@ def _summarize_log_evidence(
     # Log gateways often order trace records by ingestion time, putting noisy
     # request/response metadata before the actual exception. Rank first so the
     # bounded summary does not silently drop the causal record.
-    ranked_records = sorted(
-        enumerate(records), key=lambda pair: (-_record_relevance(pair[1]), pair[0])
-    )
+    ranked_records = sorted(enumerate(records), key=lambda pair: (-_record_relevance(pair[1]), pair[0]))
     evidence: list[str] = []
     for _, record in ranked_records[:_MAX_SUMMARY_RECORDS]:
         if not isinstance(record, dict):
@@ -616,9 +588,12 @@ def _record_relevance(record: object) -> int:
         ("requestId", "traceId", "entityId", "id"),
     ):
         score += 30
-    if isinstance(user_data, dict) and _first_value(
-        (user_data,), ("severity", "level", "loglevel")
-    ).upper() in {"ERROR", "FATAL", "WARN", "WARNING"}:
+    if isinstance(user_data, dict) and _first_value((user_data,), ("severity", "level", "loglevel")).upper() in {
+        "ERROR",
+        "FATAL",
+        "WARN",
+        "WARNING",
+    }:
         score += 20
     return score
 
@@ -686,10 +661,7 @@ def _safe_excerpt(message: str) -> str:
 def _is_important_field(key: str) -> bool:
     normalized = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", key)
     normalized = normalized.replace(".", "_")
-    return bool(
-        _IMPORTANT_FIELD_RE.search(normalized)
-        or re.search(r"(?:^|[_-])id$", normalized, re.IGNORECASE)
-    )
+    return bool(_IMPORTANT_FIELD_RE.search(normalized) or re.search(r"(?:^|[_-])id$", normalized, re.IGNORECASE))
 
 
 def _summarize_plain_text(raw_result: str, *, service: str = "") -> str:
@@ -703,7 +675,6 @@ def _summarize_plain_text(raw_result: str, *, service: str = "") -> str:
     if len(parts) == 1:
         return "Log response was unreadable; no diagnostic fields extracted."
     return "Coralogix log evidence: " + "; ".join(parts)
-
 
 
 def _resolve_window(
@@ -742,9 +713,7 @@ def _resolve_trace_window(
     padding_hours: int,
 ) -> tuple[tuple[datetime, datetime] | None, str | None]:
     """Resolve an exact-trace window with bounded padding around the incident."""
-    window, error = _resolve_window(
-        minutes=minutes, start_time=start_time, end_time=end_time
-    )
+    window, error = _resolve_window(minutes=minutes, start_time=start_time, end_time=end_time)
     if error or not padding_hours:
         return window, error
     start, end = window

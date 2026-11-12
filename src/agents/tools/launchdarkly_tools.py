@@ -56,7 +56,12 @@ class Flag(BaseModel):
     path: str = Field(
         default="",
         max_length=1000,
-        description="Optional JSON Pointer inside the selected section, e.g. /rules/0 or /0/value/config_key. Select small subtrees for large JSON flags.",
+        description=(
+            "Optional JSON Pointer inside the selected "
+            "section, e.g. /rules/0 or "
+            "/0/value/config_key. Select small subtrees "
+            "for large JSON flags."
+        ),
     )
     offset: int = Field(default=0, ge=0)
     limit: int = Field(default=20, ge=1, le=50)
@@ -89,13 +94,11 @@ def _pointer(data, path: str):
             else:
                 current = current[part]
         except (ValueError, TypeError, KeyError, IndexError):
-            raise ValueError(
-                "Requested JSON Pointer does not exist in this section."
-            ) from None
+            raise ValueError("Requested JSON Pointer does not exist in this section.") from None
     return current
 
 
-def _bounded(data, *, offset: int = 0, limit: int = 20) -> dict:
+def _bounded(data, *, offset: int = 0, limit: int = 20) -> dict:  # noqa: C901
     omitted = []
     total = len(data) if isinstance(data, list) else None
     if isinstance(data, list):
@@ -120,14 +123,11 @@ def _bounded(data, *, offset: int = 0, limit: int = 20) -> dict:
             if len(value) > limit:
                 omitted.append({"path": path, "total_items": len(value)})
             return [
-                walk(item, path + f"/{i + (offset if depth == 0 else 0)}", depth + 1)
-                for i, item in enumerate(value[:limit])
+                walk(item, path + f"/{i + (offset if depth == 0 else 0)}", depth + 1) for i, item in enumerate(value[:limit])
             ]
         if isinstance(value, str) and len(value) > 2000:
             omitted.append({"path": path, "characters": len(value)})
-            return (
-                "[Large string omitted; select a smaller config subtree where possible]"
-            )
+            return "[Large string omitted; select a smaller config subtree where possible]"
         return value
 
     result = {"data": walk(data), "omitted": omitted[:30]}
@@ -142,7 +142,11 @@ def _bounded(data, *, offset: int = 0, limit: int = 20) -> dict:
             "data": None,
             "omitted": [
                 {
-                    "reason": "Selected data exceeds output budget; use path to select a specific rule, clause or variation/config field."
+                    "reason": (
+                        "Selected data exceeds output budget; use "
+                        "path to select a specific rule, clause or "
+                        "variation/config field."
+                    )
                 }
             ],
         }
@@ -159,25 +163,56 @@ def _selection_hint(flag: dict, environment: str) -> dict:
     else:
         fields = ("prerequisites", "targets", "contextTargets", "rules")
         if any(not isinstance(targeting.get(key), list) for key in fields):
-            return {"status": "needs_targeting", "reason": "Full prerequisite/target/rule lists are needed before concluding fallthrough."}
+            return {
+                "status": "needs_targeting",
+                "reason": "Full prerequisite/target/rule lists are needed before concluding fallthrough.",
+            }
         if any(targeting[key] for key in fields):
-            return {"status": "infer_from_context", "reason": "Apply prerequisites, individual targets and ordered rules using the known evaluation context. State only missing attributes that could change the selected variation; selection may still be obvious."}
+            return {
+                "status": "infer_from_context",
+                "reason": (
+                    "Apply prerequisites, individual targets and "
+                    "ordered rules using the known evaluation "
+                    "context. State only missing attributes that "
+                    "could change the selected variation; "
+                    "selection may still be obvious."
+                ),
+            }
         fallthrough = targeting.get("fallthrough", {})
         if not isinstance(fallthrough, dict) or fallthrough.get("rollout"):
-            return {"status": "infer_from_context", "reason": "Inspect fallthrough rollout; do not guess an unknown percentage bucket."}
+            return {
+                "status": "infer_from_context",
+                "reason": "Inspect fallthrough rollout; do not guess an unknown percentage bucket.",
+            }
         index, reason = fallthrough.get("variation"), "FALLTHROUGH"
     variations = flag.get("variations", [])
-    if (type(index) is not int or not isinstance(variations, list) or not 0 <= index < len(variations)
-            or not isinstance(variations[index], dict) or "value" not in variations[index]):
-        return {"status": "needs_value", "reason": "Selected variation index/value is missing or invalid; check caller fallback rather than inventing a value."}
+    if (
+        type(index) is not int
+        or not isinstance(variations, list)
+        or not 0 <= index < len(variations)
+        or not isinstance(variations[index], dict)
+        or "value" not in variations[index]
+    ):
+        return {
+            "status": "needs_value",
+            "reason": (
+                "Selected variation index/value is missing or invalid; check caller fallback rather than inventing a value."
+            ),
+        }
     value = _bounded(variations[index]["value"])
-    return {"status": "determined", "reason": reason, "variation_index": index,
-            "variation_name": variations[index].get("name"), "value": value["data"],
-            "omitted": value["omitted"], "value_path": f"/{index}/value",
-            "applies_to": "All valid evaluation contexts using this flag configuration."}
+    return {
+        "status": "determined",
+        "reason": reason,
+        "variation_index": index,
+        "variation_name": variations[index].get("name"),
+        "value": value["data"],
+        "omitted": value["omitted"],
+        "value_path": f"/{index}/value",
+        "applies_to": "All valid evaluation contexts using this flag configuration.",
+    }
 
 
-def create_launchdarkly_tools(client: ReadOnlyLaunchDarklyClient) -> list[ToolDef]:
+def create_launchdarkly_tools(client: ReadOnlyLaunchDarklyClient) -> list[ToolDef]:  # noqa: C901
     def present(read, data, limit=20, **kwargs):
         view = _bounded(data, limit=limit)
         return json.dumps(
@@ -195,14 +230,9 @@ def create_launchdarkly_tools(client: ReadOnlyLaunchDarklyClient) -> list[ToolDe
         )
 
     def listing(read, fields, limit, offset):
-        items = [
-            {k: item[k] for k in fields if k in item}
-            for item in read.data.get("items", [])
-        ]
+        items = [{k: item[k] for k in fields if k in item} for item in read.data.get("items", [])]
         total = read.data.get("totalCount")
-        more = bool(read.data.get("_links", {}).get("next")) or (
-            isinstance(total, int) and offset + len(items) < total
-        )
+        more = bool(read.data.get("_links", {}).get("next")) or (isinstance(total, int) and offset + len(items) < total)
         return present(
             read,
             items,
@@ -214,13 +244,16 @@ def create_launchdarkly_tools(client: ReadOnlyLaunchDarklyClient) -> list[ToolDe
 
     def list_projects(limit=20, offset=0):
         projects = [{"key": key, "service": service} for key, service in SERVICE_PROJECTS.items()]
-        return json.dumps({
-            "source": "Owner-approved service project registry (local configuration)",
-            "scope": "Allowed projects only; this listing does not verify live access or environment keys.",
-            "total_count": len(projects), "offset": offset,
-            "next_offset": offset + limit if offset + limit < len(projects) else None,
-            "data": projects[offset:offset + limit],
-        })
+        return json.dumps(
+            {
+                "source": "Owner-approved service project registry (local configuration)",
+                "scope": "Allowed projects only; this listing does not verify live access or environment keys.",
+                "total_count": len(projects),
+                "offset": offset,
+                "next_offset": offset + limit if offset + limit < len(projects) else None,
+                "data": projects[offset : offset + limit],
+            }
+        )
 
     def list_environments(project, limit=20, offset=0):
         # Raw environment resources contain SDK/API/mobile keys. Never return them.
@@ -239,17 +272,13 @@ def create_launchdarkly_tools(client: ReadOnlyLaunchDarklyClient) -> list[ToolDe
             offset,
         )
 
-    def get_flag(
-        project, flag_key, environment, section="targeting", path="", offset=0, limit=20
-    ):
+    def get_flag(project, flag_key, environment, section="targeting", path="", offset=0, limit=20):
         read = client.get_flag(project, flag_key, environment)
         flag = read.data
         if section == "targeting":
             environments = flag.get("environments", {})
             if environment not in environments:
-                raise ValueError(
-                    "The requested environment configuration was not returned; discover exact environment keys."
-                )
+                raise ValueError("The requested environment configuration was not returned; discover exact environment keys.")
             selected = environments[environment]
         elif section == "variations":
             selected = flag.get("variations", [])
@@ -282,7 +311,11 @@ def create_launchdarkly_tools(client: ReadOnlyLaunchDarklyClient) -> list[ToolDe
                 "section": section,
                 "path": path,
                 "flag_version": flag.get("_version"),
-                "scope": "Live LD configuration at fetched_at. Infer selection from targeting; application consumption is a separate question.",
+                "scope": (
+                    "Live LD configuration at fetched_at. Infer "
+                    "selection from targeting; application "
+                    "consumption is a separate question."
+                ),
                 "selection": _selection_hint(flag, environment),
                 **view,
             },
@@ -316,7 +349,11 @@ def create_launchdarkly_tools(client: ReadOnlyLaunchDarklyClient) -> list[ToolDe
                 "url": read.url,
                 "fetched_at": read.fetched_at,
                 "cache_ttl_seconds": 60,
-                "scope": "Big/synced segment membership may require additional evidence; do not infer membership from omitted lists.",
+                "scope": (
+                    "Big/synced segment membership may require "
+                    "additional evidence; do not infer membership "
+                    "from omitted lists."
+                ),
                 **_bounded(_pointer(selected, path), offset=offset, limit=limit),
             },
             ensure_ascii=False,
@@ -325,7 +362,14 @@ def create_launchdarkly_tools(client: ReadOnlyLaunchDarklyClient) -> list[ToolDe
     specs = [
         (
             "ld_list_projects",
-            "List only owner-approved service project keys/mappings from local configuration. No organization-wide catalog call or live access verification. Use these exact keys; do not rediscover or substitute similarly named projects.",
+            (
+                "List only owner-approved service project "
+                "keys/mappings from local configuration. No "
+                "organization-wide catalog call or live "
+                "access verification. Use these exact keys; "
+                "do not rediscover or substitute similarly "
+                "named projects."
+            ),
             Page,
             list_projects,
         ),
@@ -343,13 +387,27 @@ def create_launchdarkly_tools(client: ReadOnlyLaunchDarklyClient) -> list[ToolDe
         ),
         (
             "ld_get_flag",
-            "Read live flag targeting/values. Returns the selected variation and value for unambiguous OFF/fixed-fallthrough cases in the same read. Otherwise infer selection from known context and ordered targeting, following prerequisites/segments. Use JSON Pointer paths for omitted values. Does not mutate flags or observe application SDK adoption.",
+            (
+                "Read live flag targeting/values. Returns the "
+                "selected variation and value for unambiguous "
+                "OFF/fixed-fallthrough cases in the same "
+                "read. Otherwise infer selection from known "
+                "context and ordered targeting, following "
+                "prerequisites/segments. Use JSON Pointer "
+                "paths for omitted values. Does not mutate "
+                "flags or observe application SDK adoption."
+            ),
             Flag,
             get_flag,
         ),
         (
             "ld_get_segment",
-            "Read a segment's rules and bounded include/exclude lists for an exact LD project/environment. Does not modify membership.",
+            (
+                "Read a segment's rules and bounded "
+                "include/exclude lists for an exact LD "
+                "project/environment. Does not modify "
+                "membership."
+            ),
             Segment,
             get_segment,
         ),
@@ -358,7 +416,9 @@ def create_launchdarkly_tools(client: ReadOnlyLaunchDarklyClient) -> list[ToolDe
     def safe(fn):
         def invoke(**kwargs):
             if "project" in kwargs and kwargs["project"] not in SERVICE_PROJECTS:
-                return "Error: project is outside the owner-approved service mapping. Use ld_list_projects for the allowed keys."
+                return (
+                    "Error: project is outside the owner-approved service mapping. Use ld_list_projects for the allowed keys."
+                )
             try:
                 return fn(**kwargs)
             except ValueError as error:

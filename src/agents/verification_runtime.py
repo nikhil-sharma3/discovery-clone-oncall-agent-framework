@@ -26,9 +26,7 @@ class VerificationVerdict(BaseModel):
         return cleaned[:2] if info.field_name == "next_investigations" else cleaned
 
 
-def accepted_verdict(
-    summary: str, *, confidence: float | None = None
-) -> dict[str, Any]:
+def accepted_verdict(summary: str, *, confidence: float | None = None) -> dict[str, Any]:
     verdict = VerificationVerdict(is_correct=True, status="complete", confidence=confidence, summary=summary)
     return verdict.model_dump(exclude_none=True)
 
@@ -40,12 +38,17 @@ def parse_verdict(text: str) -> dict[str, Any]:
             continue
         try:
             value, _ = decoder.raw_decode(text[index:])
-            return VerificationVerdict.model_validate(value).model_dump(
-                exclude_none=True
-            )
+            return VerificationVerdict.model_validate(value).model_dump(exclude_none=True)
         except (json.JSONDecodeError, ValueError):
             continue
-    return {"is_correct": False, "status": "blocked", "blocker": "Verification returned invalid JSON.", "issues": ["Verification returned invalid JSON."], "next_investigations": [], "summary": "Verification could not be completed."}
+    return {
+        "is_correct": False,
+        "status": "blocked",
+        "blocker": "Verification returned invalid JSON.",
+        "issues": ["Verification returned invalid JSON."],
+        "next_investigations": [],
+        "summary": "Verification could not be completed.",
+    }
 
 
 def _repository_evidence(tool_calls: list[dict], budget: int = 64_000) -> str:
@@ -68,8 +71,10 @@ def _repository_evidence(tool_calls: list[dict], budget: int = 64_000) -> str:
     sections = []
     remaining = budget
     for (repo, path, _), item in files.items():
-        header = (f"Repo: {repo}\nPath: {path}\nRef: {item['ref']}; file SHA: {item['sha']}\n"
-                  f"URL: https://github.com/{repo}/blob/{item['ref']}/{path}\n")
+        header = (
+            f"Repo: {repo}\nPath: {path}\nRef: {item['ref']}; file SHA: {item['sha']}\n"
+            f"URL: https://github.com/{repo}/blob/{item['ref']}/{path}\n"
+        )
         numbered = []
         previous = None
         for number, text in sorted(item["lines"].items()):
@@ -79,14 +84,21 @@ def _repository_evidence(tool_calls: list[dict], budget: int = 64_000) -> str:
             previous = number
         section = header + "\n".join(numbered)
         if len(section) > remaining:
-            sections.append(header + "[Not included: evidence budget reached. Read the needed range from the request cache; do not treat omitted source as disproven.]")
+            sections.append(
+                header
+                + (
+                    "[Not included: evidence budget reached. Read "
+                    "the needed range from the request cache; do "
+                    "not treat omitted source as disproven.]"
+                )
+            )
         else:
             sections.append(section)
             remaining -= len(section)
     return "\n\n---\n\n".join(sections + other)
 
 
-def format_evidence(tool_calls: list[dict]) -> str:
+def format_evidence(tool_calls: list[dict]) -> str:  # noqa: C901
     # Keep evidence from every repository/provider instead of losing an earlier
     # service whenever the latest calls focus on its caller.
     groups: dict[str, list[dict]] = {}
@@ -114,9 +126,10 @@ def format_evidence(tool_calls: list[dict]) -> str:
     # generic sample rather than silently dropping a previously resolved target.
     for calls in groups.values():
         for call in calls:
-            if call not in selected and compact_harness_evidence(
-                str(call.get("tool", "")), call.get("output", "")
-            ) is not None:
+            if (
+                call not in selected
+                and compact_harness_evidence(str(call.get("tool", "")), call.get("output", "")) is not None
+            ):
                 selected.append(call)
     repository_evidence = _repository_evidence(tool_calls)
     summaries = [repository_evidence] if repository_evidence else []
@@ -130,10 +143,10 @@ def format_evidence(tool_calls: list[dict]) -> str:
             # Cutting their middle can hide the clause/value being verified.
             try:
                 snapshot = json.loads(output)
-                output = json.dumps({
-                    key: value for key, value in snapshot.items()
-                    if key not in {"scope", "source", "cache_ttl_seconds"}
-                }, ensure_ascii=False)
+                output = json.dumps(
+                    {key: value for key, value in snapshot.items() if key not in {"scope", "source", "cache_ttl_seconds"}},
+                    ensure_ascii=False,
+                )
             except (ValueError, AttributeError):
                 output = output[:1200]
         elif len(output) > 1_200:

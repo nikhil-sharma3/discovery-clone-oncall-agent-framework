@@ -64,7 +64,9 @@ class LaunchDarklyAgentTests(unittest.TestCase):
         data = flag()
         data["environments"]["dev"].update(prerequisites=[], rules=[], targets=[], contextTargets=[])
         with patch("src.integrations.launchdarkly_read_client.requests.get", return_value=response(data)) as get:
-            output = self.tools()["ld_get_flag"].invoke({"project": "seceng-gateway-prod", "flag_key": "app.config", "environment": "dev"})
+            output = self.tools()["ld_get_flag"].invoke(
+                {"project": "seceng-gateway-prod", "flag_key": "app.config", "environment": "dev"}
+            )
         selected = json.loads(output)["selection"]
         self.assertEqual(selected["status"], "determined")
         self.assertEqual(selected["variation_index"], 0)
@@ -93,10 +95,12 @@ class LaunchDarklyAgentTests(unittest.TestCase):
         self.assertEqual(len(hint["value"]["platforms"]), 20)
 
     def test_context_dependent_targeting_is_left_for_agent_reasoning(self):
-        for field, entries in (("rules", [{"variation": 0, "clauses": [{"attribute": "region", "op": "in", "values": ["eu"]}]}]),
-                               ("prerequisites", [{"key": "parent", "variation": 0}]),
-                               ("targets", [{"variation": 1, "values": ["a-context"]}]),
-                               ("contextTargets", [{"contextKind": "user", "variation": 0, "values": ["a-context"]}])):
+        for field, entries in (
+            ("rules", [{"variation": 0, "clauses": [{"attribute": "region", "op": "in", "values": ["eu"]}]}]),
+            ("prerequisites", [{"key": "parent", "variation": 0}]),
+            ("targets", [{"variation": 1, "values": ["a-context"]}]),
+            ("contextTargets", [{"contextKind": "user", "variation": 0, "values": ["a-context"]}]),
+        ):
             with self.subTest(field=field):
                 data = flag()
                 data["environments"]["dev"].update(prerequisites=[], rules=[], targets=[], contextTargets=[])
@@ -113,7 +117,9 @@ class LaunchDarklyAgentTests(unittest.TestCase):
         del env["rules"]
         self.assertEqual(_selection_hint(data, "dev")["status"], "needs_targeting")
         env["rules"] = []
-        env["fallthrough"] = {"rollout": {"variations": [{"variation": 0, "weight": 50000}, {"variation": 1, "weight": 50000}]}}
+        env["fallthrough"] = {
+            "rollout": {"variations": [{"variation": 0, "weight": 50000}, {"variation": 1, "weight": 50000}]}
+        }
         self.assertEqual(_selection_hint(data, "dev")["status"], "infer_from_context")
         for index in (None, -1, 10, True):
             env["fallthrough"] = {"variation": index}
@@ -134,7 +140,8 @@ class LaunchDarklyAgentTests(unittest.TestCase):
     def test_all_project_tools_block_unapproved_project_before_network(self):
         tools = self.tools()
         cases = {
-            "ld_list_environments": {}, "ld_list_flags": {},
+            "ld_list_environments": {},
+            "ld_list_flags": {},
             "ld_get_flag": {"flag_key": "flag", "environment": "production"},
             "ld_get_segment": {"segment_key": "segment", "environment": "production"},
         }
@@ -150,19 +157,25 @@ class LaunchDarklyAgentTests(unittest.TestCase):
         get.assert_not_called()
 
     def test_verification_keeps_selected_ld_rules_and_values(self):
-        snapshot = {"source": "LaunchDarkly", "scope": "snapshot only",
-                    "data": {"padding": "x" * 900, "material_rule": "platform = kepler", "trailing": "y" * 900}}
-        evidence = format_evidence([{"tool": "ld_get_flag", "input": {"project": "seceng-gateway-prod", "flag_key": "f", "environment": "dev"}, "output": json.dumps(snapshot)}])
+        snapshot = {
+            "source": "LaunchDarkly",
+            "scope": "snapshot only",
+            "data": {"padding": "x" * 900, "material_rule": "platform = kepler", "trailing": "y" * 900},
+        }
+        evidence = format_evidence(
+            [
+                {
+                    "tool": "ld_get_flag",
+                    "input": {"project": "seceng-gateway-prod", "flag_key": "f", "environment": "dev"},
+                    "output": json.dumps(snapshot),
+                }
+            ]
+        )
         self.assertIn("platform = kepler", evidence)
         self.assertNotIn("middle omitted", evidence)
 
     def tools(self, client=None):
-        return {
-            t.name: t
-            for t in create_launchdarkly_tools(
-                client or ReadOnlyLaunchDarklyClient(TOKEN)
-            )
-        }
+        return {t.name: t for t in create_launchdarkly_tools(client or ReadOnlyLaunchDarklyClient(TOKEN))}
 
     def test_service_token_is_separate_from_sdk_key_and_not_in_repr(self):
         with patch.dict(
@@ -174,9 +187,7 @@ class LaunchDarklyAgentTests(unittest.TestCase):
         self.assertEqual(config.launchdarkly_service_token, TOKEN)
         self.assertEqual(config.launchdarkly_sdk_key, "sdk-test")
         self.assertNotIn(TOKEN, repr(config))
-        with patch.dict(
-            os.environ, {"LAUNCHDARKLY_PCOMP_SERVICE_TOKEN": TOKEN}, clear=True
-        ):
+        with patch.dict(os.environ, {"LAUNCHDARKLY_PCOMP_SERVICE_TOKEN": TOKEN}, clear=True):
             self.assertEqual(Config.load().launchdarkly_service_token, TOKEN)
 
     def test_all_endpoints_use_only_fixed_origin_get_and_no_redirects(self):
@@ -192,9 +203,7 @@ class LaunchDarklyAgentTests(unittest.TestCase):
             client.get_segment("other-project", "dev", "segment-key")
         self.assertEqual(get.call_count, 5)
         for call in get.call_args_list:
-            self.assertTrue(
-                call.args[0].startswith("https://app.launchdarkly.com/api/v2/")
-            )
+            self.assertTrue(call.args[0].startswith("https://app.launchdarkly.com/api/v2/"))
             self.assertEqual(call.kwargs["headers"]["Authorization"], TOKEN)
             self.assertFalse(call.kwargs["allow_redirects"])
             self.assertNotIn("data", call.kwargs)
@@ -295,9 +304,7 @@ class LaunchDarklyAgentTests(unittest.TestCase):
             return_value=response(data),
         ):
             result = json.loads(
-                self.tools()["ld_list_flags"].invoke(
-                    {"project": "seceng-gateway-prod", "limit": 30, "offset": 60}
-                )
+                self.tools()["ld_list_flags"].invoke({"project": "seceng-gateway-prod", "limit": 30, "offset": 60})
             )
         self.assertEqual(len(result["data"]), 30)
         self.assertEqual(result["offset"], 60)
@@ -335,17 +342,9 @@ class LaunchDarklyAgentTests(unittest.TestCase):
             return_value=response(flag()),
         ):
             output = tools["ld_get_flag"].invoke(args)
-            targeted = json.loads(
-                tools["ld_get_flag"].invoke(
-                    {**args, "path": "/0/value/settings/enabled"}
-                )
-            )
-            denied = tools["ld_get_flag"].invoke(
-                {**args, "path": "/0/value/settings/api_key"}
-            )
-            scalar = json.loads(
-                tools["ld_get_flag"].invoke({**args, "path": "/1/value"})
-            )
+            targeted = json.loads(tools["ld_get_flag"].invoke({**args, "path": "/0/value/settings/enabled"}))
+            denied = tools["ld_get_flag"].invoke({**args, "path": "/0/value/settings/api_key"})
+            scalar = json.loads(tools["ld_get_flag"].invoke({**args, "path": "/1/value"}))
             invalid = tools["ld_get_flag"].invoke({**args, "path": "/-1"})
         self.assertNotIn(TOKEN, output)
         self.assertTrue(targeted["data"])
@@ -356,9 +355,7 @@ class LaunchDarklyAgentTests(unittest.TestCase):
     def test_segment_lists_are_bounded_and_paged_explicitly(self):
         with patch(
             "src.integrations.launchdarkly_read_client.requests.get",
-            return_value=response(
-                {"key": "s", "included": [f"u{i}" for i in range(60)], "rules": []}
-            ),
+            return_value=response({"key": "s", "included": [f"u{i}" for i in range(60)], "rules": []}),
         ):
             result = json.loads(
                 self.tools()["ld_get_segment"].invoke(
@@ -388,15 +385,11 @@ class LaunchDarklyAgentTests(unittest.TestCase):
             AgentRouter._route_by_clear_ownership("Check Auth enrichment LD flags"),
             "auth_services",
         )
-        self.assertEqual(
-            AgentRouter._route_by_clear_ownership("Check PComp LD flags"), "pcomp"
-        )
+        self.assertEqual(AgentRouter._route_by_clear_ownership("Check PComp LD flags"), "pcomp")
         for role in get_args(AgentRole):
             with (
                 patch("src.agents.agent_team.load_api_tools", return_value=[]),
-                patch(
-                    "src.agents.agent_team.create_native_sql_tools", return_value=[]
-                ),
+                patch("src.agents.agent_team.create_native_sql_tools", return_value=[]),
             ):
                 tools = AgentTeam._build_direct_tools(
                     role,

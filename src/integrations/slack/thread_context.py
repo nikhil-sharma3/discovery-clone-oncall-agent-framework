@@ -11,11 +11,10 @@ from src.agents.thread_context import build_thread_query
 
 logger = logging.getLogger(__name__)
 
+
 class SlackThreadContextMixin:
     @staticmethod
-    def _visible_thread_messages(
-        thread_history: list[dict], current_ts: str = ""
-    ) -> list[dict]:
+    def _visible_thread_messages(thread_history: list[dict], current_ts: str = "") -> list[dict]:
         return [
             message
             for message in thread_history
@@ -40,20 +39,16 @@ class SlackThreadContextMixin:
         try:
             auth = await asyncio.to_thread(self._webclient.auth_test)
             self._bot_user_id = auth.get("user_id")
-            logger.info("[slack] resolved bot user id=%s", self._bot_user_id)
+            logger.debug("[slack] resolved bot user id=%s", self._bot_user_id)
         except SlackApiError as exc:
             logger.warning("[slack] auth_test failed: %s", exc)
         return self._bot_user_id
 
-    async def _thread_transcript(
-        self, thread_history: list[dict], current_ts: str = ""
-    ) -> list[str]:
+    async def _thread_transcript(self, thread_history: list[dict], current_ts: str = "") -> list[str]:
         bot_id = await self._get_bot_user_id()
         transcript = []
         for message in self._visible_thread_messages(thread_history, current_ts):
-            is_bot = bool(message.get("bot_id")) or (
-                bot_id and message.get("user") == bot_id
-            )
+            is_bot = bool(message.get("bot_id")) or (bot_id and message.get("user") == bot_id)
             if is_bot:
                 tag = "assistant"
             else:
@@ -87,7 +82,7 @@ class SlackThreadContextMixin:
 
         try:
             messages = await asyncio.to_thread(_fetch)
-            logger.info("[slack] read thread messages=%d", len(messages))
+            logger.debug("[slack] read thread messages=%d", len(messages))
             return messages
         except SlackApiError as exc:
             logger.error("[slack] failed to read thread: %s", exc)

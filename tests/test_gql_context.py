@@ -19,9 +19,7 @@ class GqlContextTests(unittest.TestCase):
             self.assertIn("Topic: " + topic, output)
             self.assertLess(len(output), 6000)
         self.assertEqual(
-            tool.invoke({"topics": ["hive_schema", "hive_schema"]}).count(
-                "Topic: hive_schema"
-            ),
+            tool.invoke({"topics": ["hive_schema", "hive_schema"]}).count("Topic: hive_schema"),
             1,
         )
         with self.assertRaises(ValidationError):
@@ -38,21 +36,11 @@ class GqlContextTests(unittest.TestCase):
                 self.assertNotIn(marker, SERVICE_AGENT_PROMPTS[role])
             with (
                 patch("src.agents.agent_team.load_api_tools", return_value=[]),
-                patch(
-                    "src.agents.agent_team.create_native_sql_tools", return_value=[]
-                ),
+                patch("src.agents.agent_team.create_native_sql_tools", return_value=[]),
             ):
-                hive = SimpleNamespace(
-                    name="read_hive_schema", agent_roles=list(get_args(AgentRole))
-                )
-                tools = AgentTeam._build_direct_tools(
-                    role, None, None, None, None, [], hive_tools=[hive]
-                )
-                self.assertTrue(
-                    {"read_gql_context", "read_hive_schema"}.issubset(
-                        {t.name for t in tools}
-                    )
-                )
+                hive = SimpleNamespace(name="read_hive_schema", agent_roles=list(get_args(AgentRole)))
+                tools = AgentTeam._build_direct_tools(role, None, None, None, None, [], hive_tools=[hive])
+                self.assertTrue({"read_gql_context", "read_hive_schema"}.issubset({t.name for t in tools}))
 
     def test_context_separates_schema_source_from_live_loaded_state(self):
         tool = create_gql_context_tools()[0]

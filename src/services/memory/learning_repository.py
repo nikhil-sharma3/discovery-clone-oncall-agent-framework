@@ -61,8 +61,7 @@ class LearningRepository(PostgresMemoryRepository):
         similarity = (1 - distance).label("similarity")
 
         logger.debug(
-            "[semantic_query] knowledge search: db=%s, query=%r, "
-            "threshold=%s, limit=%s",
+            "[semantic_query] knowledge search: db=%s, query=%r, threshold=%s, limit=%s",
             db_key,
             query,
             self.similarity_threshold,
@@ -108,9 +107,7 @@ class LearningRepository(PostgresMemoryRepository):
 
     def update_learning_status(self, memory_id: str, status: str) -> bool:
         if status not in _VALID_STATUSES:
-            raise ValueError(
-                f"Invalid status: {status}. Must be 'approved' or 'rejected'."
-            )
+            raise ValueError(f"Invalid status: {status}. Must be 'approved' or 'rejected'.")
 
         with self._transaction() as session:
             record = session.execute(
@@ -155,16 +152,9 @@ class LearningRepository(PostgresMemoryRepository):
             filters.append(AgentMemory.database_key == db_key)
 
         status_column = AgentMemory.metadata_json["status"].astext.label("status")
-        when_column = AgentMemory.metadata_json["when_to_use"].astext.label(
-            "when_to_use"
-        )
+        when_column = AgentMemory.metadata_json["when_to_use"].astext.label("when_to_use")
         with self._session() as session:
-            total = (
-                session.scalar(
-                    select(func.count()).select_from(AgentMemory).where(*filters)
-                )
-                or 0
-            )
+            total = session.scalar(select(func.count()).select_from(AgentMemory).where(*filters)) or 0
             rows = session.execute(
                 select(
                     AgentMemory.memory_id,

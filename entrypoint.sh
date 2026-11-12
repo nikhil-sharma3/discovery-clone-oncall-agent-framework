@@ -1,5 +1,9 @@
-#!/bin/bash
-set -e
+#!/bin/sh
+set -eu
 
-echo "[$(date -u '+%Y-%m-%d %H:%M:%S UTC')] Starting Core On-call Agent..."
-exec python -m src.app
+# Environment variables are supplied by the deployment (including Vault).
+# No .env creation or secret-file copying is needed inside the image.
+if [ "$#" -eq 0 ]; then
+    set -- python -m src.app
+fi
+exec "$@"

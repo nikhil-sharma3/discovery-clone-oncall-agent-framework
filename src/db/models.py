@@ -28,8 +28,10 @@ class TokenRateLimitRecord(Base):
 
     id = Column(BigInteger, primary_key=True, autoincrement=True)
     created_at = Column(
-        DateTime(timezone=True), nullable=False,
-        server_default="CURRENT_TIMESTAMP", index=True,
+        DateTime(timezone=True),
+        nullable=False,
+        server_default="CURRENT_TIMESTAMP",
+        index=True,
     )
     input_tokens = Column(Integer, nullable=False)
 
@@ -41,8 +43,10 @@ class QueryAuditLogRecord(Base):
 
     query_id = Column(UUID(as_uuid=True), primary_key=True)
     created_at = Column(
-        DateTime(timezone=True), nullable=False,
-        server_default="CURRENT_TIMESTAMP", index=True,
+        DateTime(timezone=True),
+        nullable=False,
+        server_default="CURRENT_TIMESTAMP",
+        index=True,
     )
     question = Column(String, nullable=False)
     response = Column(String)
@@ -61,9 +65,7 @@ class SchemaFileChecksum(Base):
     file_type = Column(String(50), nullable=False)  # 'ddl', 'playbook', 'description'
     file_path = Column(String, nullable=False)  # Full path to file
     checksum = Column(String(64), nullable=False)  # SHA256 hex
-    last_loaded = Column(
-        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
-    )
+    last_loaded = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
     __table_args__ = (
         Index("idx_schema_file_checksums_db", "database_key"),
@@ -79,9 +81,7 @@ class AgentMemory(Base):
     memory_id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
     database_key = Column(String(256), nullable=False)
     memory_type = Column(String(10), nullable=False)
-    context_type = Column(
-        String(50), nullable=False, default="general"
-    )
+    context_type = Column(String(50), nullable=False, default="general")
     embedding_query = Column(Vector(1024), nullable=True)  # General query semantics
     question = Column(String)
     tool_name = Column(String(256))
@@ -90,8 +90,10 @@ class AgentMemory(Base):
     success = Column(Boolean)
     metadata_json = Column(JSONB)
     created_at = Column(
-        DateTime(timezone=True), nullable=False,
-        server_default="CURRENT_TIMESTAMP", index=True,
+        DateTime(timezone=True),
+        nullable=False,
+        server_default="CURRENT_TIMESTAMP",
+        index=True,
     )
 
     __table_args__ = (
@@ -110,6 +112,7 @@ class QueryFeedback(Base):
     rating = Column(Boolean, nullable=False)  # True = thumbs up, False = thumbs down
     email = Column(String(256), nullable=True)
     created_at = Column(
-        DateTime(timezone=True), nullable=False,
+        DateTime(timezone=True),
+        nullable=False,
         server_default="CURRENT_TIMESTAMP",
     )

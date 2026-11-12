@@ -5,6 +5,7 @@ from src.api.app import create_app
 from src.config import Config
 from src.integrations.slack.client import SlackClient
 from src.log.logger import configure_logging
+from src.services.metrics import start_metrics_server
 
 configure_logging()
 logger = logging.getLogger(__name__)
@@ -29,13 +30,21 @@ def _start_with_slack(config: Config):
 
 def main():
     config = Config.load()
+    if config.metrics_port == config.api_port:
+        raise ValueError("METRICS_PORT must differ from API_PORT")
     logger.info("Starting Core On-call Agent")
 
+    metrics_server, metrics_thread = start_metrics_server(config.metrics_port)
+    logger.info("Prometheus metrics listening on port %d", config.metrics_port)
     try:
         _start_with_slack(config)
     except Exception as exc:
         logger.exception("Failed to start Core On-call Agent: %s", exc)
         raise
+    finally:
+        metrics_server.shutdown()
+        metrics_server.server_close()
+        metrics_thread.join(timeout=2)
 
 
 if __name__ == "__main__":

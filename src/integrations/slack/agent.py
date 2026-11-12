@@ -17,20 +17,16 @@ _CLARIFY_PREFIX = "clarify_"
 
 
 class SlackAgentMixin:
-    async def _run_agent_query(
-        self, query: str, *, agent_role: AgentRole | None = None
-    ) -> dict:
+    async def _run_agent_query(self, query: str, *, agent_role: AgentRole | None = None) -> dict:
         loop = asyncio.get_running_loop()
-        logger.info(
+        logger.debug(
             "[slack] agent query starting len=%d agent_role=%s",
             len(query),
             agent_role,
         )
         started = loop.time()
-        result = await asyncio.to_thread(
-            lambda: self.agent.process_query(query, agent_role=agent_role).to_dict()
-        )
-        logger.info(
+        result = await asyncio.to_thread(lambda: self.agent.process_query(query, agent_role=agent_role).to_dict())
+        logger.debug(
             "[slack] agent query completed in %dms tool_calls=%d status=%s",
             int((loop.time() - started) * 1000),
             len(result.get("tool_calls", [])),
@@ -80,14 +76,10 @@ class SlackAgentMixin:
         show_context_status: bool = False,
     ) -> None:
         create_token_tracker()
-        thread_history = await self._load_query_context(
-            channel_id, thread_ts, is_thread_reply
-        )
+        thread_history = await self._load_query_context(channel_id, thread_ts, is_thread_reply)
 
         if show_context_status:
-            context_tokens = self._estimate_thread_context_tokens(
-                query, thread_history, current_ts
-            )
+            context_tokens = self._estimate_thread_context_tokens(query, thread_history, current_ts)
             await self._set_assistant_status(
                 channel_id,
                 thread_ts,
@@ -193,7 +185,7 @@ class SlackAgentMixin:
             result=result,
             user_email=user_email,
         )
-        logger.info(
+        logger.debug(
             "[slack] clarification buttons posted channel=%s thread=%s id=%s",
             channel_id,
             thread_ts,
@@ -216,9 +208,7 @@ class SlackAgentMixin:
 
         pending = self._pending_clarifications.pop(clarification_id, None)
         if not pending:
-            logger.warning(
-                "[slack] clarification expired or unknown id=%s", clarification_id
-            )
+            logger.warning("[slack] clarification expired or unknown id=%s", clarification_id)
             await self._replace_clarification_message(
                 channel_id,
                 message_ts,
@@ -236,15 +226,11 @@ class SlackAgentMixin:
         query = pending["query"]
         thread_ts = pending["thread_ts"]
         reply_user_id = pending["user_id"] or user_id
-        user_email = pending.get("user_email") or await self._resolve_user_email(
-            reply_user_id
-        )
+        user_email = pending.get("user_email") or await self._resolve_user_email(reply_user_id)
 
         create_token_tracker()
         try:
-            result = await self._run_agent_query(
-                query, agent_role=cast(AgentRole, agent_role)
-            )
+            result = await self._run_agent_query(query, agent_role=cast(AgentRole, agent_role))
         except Exception:
             logger.exception(
                 "[slack] clarification follow-up failed id=%s agent_role=%s",
@@ -283,9 +269,7 @@ class SlackAgentMixin:
             user_email=user_email,
         )
 
-    async def _replace_clarification_message(
-        self, channel_id: str, message_ts: str, text: str
-    ) -> None:
+    async def _replace_clarification_message(self, channel_id: str, message_ts: str, text: str) -> None:
         if not channel_id or not message_ts:
             return
         try:
@@ -326,7 +310,7 @@ class SlackAgentMixin:
             text=response_text,
             user_id=user_id,
         )
-        logger.info(
+        logger.debug(
             "[slack] reply posted channel=%s thread=%s len=%d",
             channel_id,
             thread_ts,

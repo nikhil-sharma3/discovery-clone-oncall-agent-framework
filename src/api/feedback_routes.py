@@ -25,9 +25,7 @@ def register_feedback_routes(app: AgentFlask) -> None:
         email = request.headers.get("X-User-Email", "").strip() or None
         try:
             app.services.audit_log.record_feedback(query_id, rating, email)
-            return jsonify(
-                {"status": "ok", "query_id": query_id, "rating": rating}
-            ), 201
+            return jsonify({"status": "ok", "query_id": query_id, "rating": rating}), 201
         except Exception:
             logger.exception("[feedback] failed to record feedback")
             return jsonify({"error": "Failed to record feedback"}), 500

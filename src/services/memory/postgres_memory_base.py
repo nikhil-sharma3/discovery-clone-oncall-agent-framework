@@ -54,10 +54,7 @@ class PostgresMemoryRepository:
             return []
         embeddings = self.embedding_function(texts)
         if len(embeddings) != len(texts):
-            raise RuntimeError(
-                "Embedding result count mismatch: "
-                f"expected={len(texts)} actual={len(embeddings)}"
-            )
+            raise RuntimeError(f"Embedding result count mismatch: expected={len(texts)} actual={len(embeddings)}")
         return embeddings
 
     @staticmethod

@@ -53,31 +53,23 @@ class ApiClient:
         response = requests.get(
             f"{self.base_url}{path}",
             headers=headers,
-            params={
-                key: value for key, value in params.items() if value not in (None, "")
-            },
+            params={key: value for key, value in params.items() if value not in (None, "")},
             auth=self.auth,
             timeout=timeout if timeout is not None else _TIMEOUT_SECONDS,
             allow_redirects=False,
         )
         response.raise_for_status()
         if not 200 <= response.status_code < 300:
-            raise requests.HTTPError(
-                f"Unexpected HTTP status {response.status_code}", response=response
-            )
+            raise requests.HTTPError(f"Unexpected HTTP status {response.status_code}", response=response)
         if response_type == "text":
             return response.text
         content_type = response.headers.get("Content-Type", "")
         if "application/json" not in content_type:
-            raise ValueError(
-                f"Expected JSON response but got Content-Type: {content_type}"
-            )
+            raise ValueError(f"Expected JSON response but got Content-Type: {content_type}")
         try:
             return response.json()
         except requests.exceptions.JSONDecodeError as error:
-            raise ValueError(
-                f"Failed to parse JSON response. Content: {response.text[:500]}"
-            ) from error
+            raise ValueError(f"Failed to parse JSON response. Content: {response.text[:500]}") from error
 
 
 def build_api_tool(
@@ -89,18 +81,11 @@ def build_api_tool(
     params = definition.get("params", {})
     client = _get_client(definition, env_values, clients)
     response_type = definition.get("response_type", "json")
-    timeout_seconds = int(
-        definition.get("timeout_seconds")
-        or _DEFAULT_TIMEOUT_OVERRIDES.get(name)
-        or _TIMEOUT_SECONDS
-    )
+    timeout_seconds = int(definition.get("timeout_seconds") or _DEFAULT_TIMEOUT_OVERRIDES.get(name) or _TIMEOUT_SECONDS)
 
     def call(**kwargs: Any) -> str:
         if not client.base_url:
-            missing = (
-                definition.get("client", {}).get("base_url_config")
-                or "<no base_url_config in yaml>"
-            )
+            missing = definition.get("client", {}).get("base_url_config") or "<no base_url_config in yaml>"
             logger.warning("Tool %s has no base URL (missing %s)", name, missing)
             return (
                 f"Error: {name} service is not configured (missing env var {missing}). "
@@ -136,9 +121,7 @@ def build_api_tool(
             safe_result = _filter_response_fields(result, response_fields)
             return safe_result if response_type == "text" else fmt(safe_result)
         except Exception as error:
-            logger.warning(
-                "Tool %s failed while formatting its response: %s", name, error
-            )
+            logger.warning("Tool %s failed while formatting its response: %s", name, error)
             return f"Error: {error}"
 
     return ToolDef(
@@ -146,11 +129,7 @@ def build_api_tool(
         description=definition["description"],
         func=call,
         args_schema=_build_input_model(name, params),
-        agent_roles=[
-            str(value).strip().lower()
-            for value in definition.get("agent_roles", [])
-            if str(value).strip()
-        ],
+        agent_roles=[str(value).strip().lower() for value in definition.get("agent_roles", []) if str(value).strip()],
         authorizes_returned_urls=True,
     )
 
@@ -220,10 +199,7 @@ def _get_client(
     if not base_url and base_url_key:
         base_url = env_values.get(base_url_key) or os.getenv(base_url_key, "")
 
-    headers = {
-        key: _resolve_env_ref(value, env_values)
-        for key, value in client_spec.get("headers", {}).items()
-    }
+    headers = {key: _resolve_env_ref(value, env_values) for key, value in client_spec.get("headers", {}).items()}
     auth = None
     if client_spec.get("auth") == "basic":
         username_key = client_spec.get("auth_username_config", "")
@@ -266,9 +242,7 @@ def _build_input_model(name: str, params: dict[str, Any]) -> type[BaseModel]:
     return create_model(f"{name}_input", **fields)
 
 
-def _resolve_endpoint(
-    definition: dict[str, Any], values: dict[str, Any]
-) -> tuple[str, str | None]:
+def _resolve_endpoint(definition: dict[str, Any], values: dict[str, Any]) -> tuple[str, str | None]:
     endpoint_map = definition.get("endpoint_map")
     if endpoint_map:
         param = endpoint_map["param"]
@@ -277,9 +251,7 @@ def _resolve_endpoint(
         if endpoint:
             return endpoint, None
         valid = ", ".join(endpoint_map["values"])
-        return "", (
-            f"Error: invalid value '{value}' for '{param}'. Valid values: {valid}"
-        )
+        return "", (f"Error: invalid value '{value}' for '{param}'. Valid values: {valid}")
 
     endpoint = definition.get("endpoint", "")
     return (
@@ -308,9 +280,7 @@ def _build_query(mapping: dict[str, Any], values: dict[str, Any]) -> dict[str, s
     return query
 
 
-def _apply_time_defaults(
-    values: dict[str, Any], params: dict[str, Any]
-) -> dict[str, Any]:
+def _apply_time_defaults(values: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
     now = datetime.now(timezone.utc)
     result = dict(values)
     for name, definition in params.items():

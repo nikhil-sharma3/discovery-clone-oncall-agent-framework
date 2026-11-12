@@ -1,4 +1,5 @@
 """Compact old tool payloads without deleting calls, evidence or recent results."""
+
 from __future__ import annotations
 
 import json
@@ -13,9 +14,11 @@ def compact_model_input(data):
     if run is None or not hasattr(run, "request_state"):
         return data.model_data
     items = data.model_data.input
-    outputs = [(index, item) for index, item in enumerate(items)
-               if isinstance(item, dict) and item.get("type") == "function_call_output"
-               and isinstance(item.get("output"), str)]
+    outputs = [
+        (index, item)
+        for index, item in enumerate(items)
+        if isinstance(item, dict) and item.get("type") == "function_call_output" and isinstance(item.get("output"), str)
+    ]
     if sum(len(item["output"]) for _, item in outputs) <= 24_000:
         return data.model_data
     # Only agents with the cache reader can receive compacted result references.
@@ -32,9 +35,13 @@ def compact_model_input(data):
         if not key:
             continue
         cache[key] = output
-        excerpt = (f"[Older result excerpt; full evidence_id={key}. Retrieve exact content with "
-                   "read_investigation_evidence; omitted content is not absence.]\n"
-                   + output[:900] + "\n[… omitted …]\n" + output[-350:])
+        excerpt = (
+            f"[Older result excerpt; full evidence_id={key}. Retrieve exact content with "
+            "read_investigation_evidence; omitted content is not absence.]\n"
+            + output[:900]
+            + "\n[… omitted …]\n"
+            + output[-350:]
+        )
         compacted[index] = {**item, "output": excerpt}
         saved += len(output) - len(excerpt)
     if saved:
@@ -53,5 +60,13 @@ def evidence_slice(state: dict, evidence_id: str, pattern: str = "", offset: int
             return "No literal match in this cached result; this does not establish absence outside it."
         start = max(0, found - 400)
     end = min(len(output), start + 6000)
-    return json.dumps({"evidence_id": evidence_id, "offset": start, "next_offset": end if end < len(output) else None,
-                       "total_characters": len(output), "content": output[start:end]}, ensure_ascii=False)
+    return json.dumps(
+        {
+            "evidence_id": evidence_id,
+            "offset": start,
+            "next_offset": end if end < len(output) else None,
+            "total_characters": len(output),
+            "content": output[start:end],
+        },
+        ensure_ascii=False,
+    )

@@ -20,10 +20,17 @@ class DisabledRateLimiter:
     enabled = False
 
     def get_current_usage(self) -> dict:
-        return {"rate_limit_enabled": False, "storage_enabled": False,
-                "hourly_limit": 0, "tokens_used_this_hour": 0, "tokens_remaining": 0,
-                "percent_used": 0, "request_count_this_hour": 0,
-                "is_at_limit": False, "reset_in_seconds": 0}
+        return {
+            "rate_limit_enabled": False,
+            "storage_enabled": False,
+            "hourly_limit": 0,
+            "tokens_used_this_hour": 0,
+            "tokens_remaining": 0,
+            "percent_used": 0,
+            "request_count_this_hour": 0,
+            "is_at_limit": False,
+            "reset_in_seconds": 0,
+        }
 
     def can_accept_request(self, _input_tokens: int) -> tuple[bool, dict]:
         return True, self.get_current_usage()

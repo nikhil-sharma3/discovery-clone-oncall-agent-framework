@@ -21,9 +21,7 @@ class BifrostEmbeddingFunction:
         timeout_seconds: float = 60,
     ):
         if not base_url:
-            raise ValueError(
-                "BIFROST_EMBEDDING_BASE_URL is required for Bifrost embeddings"
-            )
+            raise ValueError("BIFROST_EMBEDDING_BASE_URL is required for Bifrost embeddings")
         if not api_key:
             raise ValueError("BIFROST_LLM_API_KEY is required for Bifrost embeddings")
         self.base_url = base_url.rstrip("/")
@@ -54,17 +52,11 @@ class BifrostEmbeddingFunction:
             timeout=self.timeout_seconds,
         )
         if not response.ok:
-            raise RuntimeError(
-                "Bifrost embedding request failed "
-                f"status={response.status_code} body={response.text[:1000]!r}"
-            )
+            raise RuntimeError(f"Bifrost embedding request failed status={response.status_code} body={response.text[:1000]!r}")
 
         embedding = self._extract_embedding(response.json())
         if len(embedding) != self.dimensions:
-            raise RuntimeError(
-                "Bifrost embedding dimension mismatch: "
-                f"expected={self.dimensions} actual={len(embedding)}"
-            )
+            raise RuntimeError(f"Bifrost embedding dimension mismatch: expected={self.dimensions} actual={len(embedding)}")
         return embedding
 
     def _build_payload(self, text: str) -> dict[str, str]:
@@ -77,11 +69,7 @@ class BifrostEmbeddingFunction:
             return [float(value) for value in embedding]
 
         embeddings = data.get("embeddings")
-        if (
-            isinstance(embeddings, list)
-            and embeddings
-            and isinstance(embeddings[0], list)
-        ):
+        if isinstance(embeddings, list) and embeddings and isinstance(embeddings[0], list):
             return [float(value) for value in embeddings[0]]
 
         data_items = data.get("data")

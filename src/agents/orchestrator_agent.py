@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from typing import Any
 
 from src.agents.agent_context import AgentContext, AgentRole
@@ -12,7 +13,9 @@ from src.agents.query_result import QueryResult
 from src.agents.research_policy import wants_external_documentation
 from src.config import Config
 from src.llm.progress import ProgressCallback, report_progress
+from src.services.audit.capture import compact_tool_calls
 from src.services.llm.token_tracker import get_token_tracker, token_tracker_scope
+from src.services.metrics import QUERY_IN_PROGRESS, record_query
 
 logger = logging.getLogger(__name__)
 
@@ -51,14 +54,36 @@ class OrchestratorAgent:
         When ``agent_role`` is set, automatic routing is skipped and that
         agent handles the query.
         """
-        with token_tracker_scope():
-            return self._process_query(
-                query,
-                agent_role=agent_role,
-                progress_callback=progress_callback,
-            )
+        with token_tracker_scope() as tracker:
+            before = tracker.get_totals()
+            started, result = time.monotonic(), None
+            QUERY_IN_PROGRESS.inc()
+            try:
+                result = self._process_query(query, agent_role=agent_role, progress_callback=progress_callback)
+                return result
+            finally:
+                usage = {
+                    key: max(0, value - before.get(key, 0))
+                    for key, value in tracker.get_totals().items()
+                    if key != "llm_requests"
+                }
+                QUERY_IN_PROGRESS.dec()
+                record_query(
+                    usage,
+                    int((result.get("collaboration", {}) if result else {}).get("rounds_used", 0)),
+                    "error" if result is None or result.get("error") else "success",
+                    time.monotonic() - started,
+                )
+                logger.info(
+                    "Investigation finished status=%s elapsed_ms=%d tokens_in=%d tokens_out=%d rounds=%d",
+                    "error" if result is None or result.get("error") else "success",
+                    (time.monotonic() - started) * 1000,
+                    usage.get("total_input_tokens", 0),
+                    usage.get("total_output_tokens", 0),
+                    (result.get("collaboration", {}) if result else {}).get("rounds_used", 0),
+                )
 
-    def _process_query(
+    def _process_query(  # noqa: C901
         self,
         query: str,
         *,
@@ -80,7 +105,7 @@ class OrchestratorAgent:
         )
 
         route_key = decision.route
-        logger.info(
+        logger.debug(
             "[orchestrator] routing to %s key=%s len=%d",
             type(agent).__name__,
             route_key,
@@ -125,9 +150,7 @@ class OrchestratorAgent:
                         )
                         if value
                     )
-                ctx.request_state["_mcp_tool_selection"] = (
-                    self._team.prepare_tool_selection(selection_query)
-                )
+                ctx.request_state["_mcp_tool_selection"] = self._team.prepare_tool_selection(selection_query)
                 report_progress(
                     progress_callback,
                     "tool_selection",
@@ -170,11 +193,13 @@ class OrchestratorAgent:
                     )
                     # Blocked/clarification/limit answers are not reusable resolved learnings.
                     question_type = ctx.request_state.get("_investigations", {}).get(ctx.agent_role, {}).get("question_type")
-                    if (ctx.verifications and ctx.verifications[-1].get("status") == "complete"
-                            and question_type == "incident"):
+                    if ctx.verifications and ctx.verifications[-1].get("status") == "complete" and question_type == "incident":
                         try:
                             self._team.schedule_learning_review(
-                                ctx.agent_role, ctx.query, accepted_draft, ctx.tool_calls_log,
+                                ctx.agent_role,
+                                ctx.query,
+                                accepted_draft,
+                                ctx.tool_calls_log,
                             )
                         except Exception as exc:
                             logger.warning("[orchestrator] learning review was not scheduled: %s", exc)
@@ -184,7 +209,7 @@ class OrchestratorAgent:
                         agent_info=agent_info,
                     )
 
-                logger.info(
+                logger.debug(
                     "[orchestrator] verify flagged gaps; scheduling correction %d/%d",
                     agent_run,
                     self._config.collaboration_max_rounds,
@@ -197,9 +222,7 @@ class OrchestratorAgent:
                 agent_info=agent_info,
             )
         except Exception as e:
-            report_progress(
-                progress_callback, "error", "The investigation hit an error"
-            )
+            report_progress(progress_callback, "error", "The investigation hit an error")
             logger.error("process_query error: %s", e, exc_info=True)
             result = self._build_result(
                 ctx,
@@ -227,9 +250,18 @@ class OrchestratorAgent:
         agent_info: dict[str, Any],
         error: bool = False,
     ) -> QueryResult:
+        audit_calls, audit_info = compact_tool_calls(ctx.tool_calls_log)
+        tracker = get_token_tracker()
+        if tracker:
+            audit_info.update(
+                llm_payload_chars=tracker.capture_used,
+                llm_payload_limit=tracker.capture_limit,
+                llm_payload_shortened=tracker.capture_shortened,
+            )
         result: dict = {
             "response": response_text,
-            "tool_calls": ctx.tool_calls_log,
+            "tool_calls": audit_calls,
+            "audit_capture": audit_info,
             "trace": ctx.request_state.get("trace", []),
             "token_usage": self._token_usage(),
             "rovo_mcp_calls": int(ctx.request_state.get("rovo_mcp_calls", 0) or 0),

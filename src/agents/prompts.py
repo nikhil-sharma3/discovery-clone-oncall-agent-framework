@@ -67,7 +67,8 @@ Reply only as JSON: {"is_correct": true/false,
 "next_investigations": ["specific tool read"], "summary": "brief assessment"}.
 """
 
-CORRECTION_TEMPLATE = """\
+CORRECTION_TEMPLATE = (
+    """\
 Follow up on the draft using available tools.
 Gaps:
 {issues}
@@ -75,7 +76,10 @@ Checks:
 {next_investigations}
 Verifier: {summary}
 Return an updated JSON draft; if a gap remains, state the evidence limit.
-""" + "\n" + ANSWER_STYLE
+"""
+    + "\n"
+    + ANSWER_STYLE
+)
 
 _TOOL_LIMITS_RE = re.compile(r"<tool_limits>.*?</tool_limits>\s*", re.DOTALL)
 
@@ -85,6 +89,4 @@ def strip_tool_limits(text: str) -> str:
         return text
     if not _TOOL_LIMITS_RE.search(text):
         return text
-    return _TOOL_LIMITS_RE.sub("", text).rstrip() + (
-        "\n" if text.endswith("\n") else ""
-    )
+    return _TOOL_LIMITS_RE.sub("", text).rstrip() + ("\n" if text.endswith("\n") else "")

@@ -15,7 +15,11 @@ from src.services.disabled_persistence import DisabledAuditLog, DisabledRateLimi
 
 class DatabaseDisabledTests(unittest.TestCase):
     def test_config_defaults_disable_db_even_with_leftover_credentials(self):
-        with patch.dict(os.environ, {"POSTGRES_HOST": "unreachable", "POSTGRES_PORT": "invalid", "NATIVE_SQL_HOST": "unreachable"}, clear=True):
+        with patch.dict(
+            os.environ,
+            {"POSTGRES_HOST": "unreachable", "POSTGRES_PORT": "invalid", "NATIVE_SQL_HOST": "unreachable"},
+            clear=True,
+        ):
             config = Config.load()
         self.assertFalse(config.database_enabled)
         self.assertIsNone(config.postgres)
@@ -36,12 +40,29 @@ class DatabaseDisabledTests(unittest.TestCase):
 
     def test_app_queries_and_streaming_work_with_all_persistence_constructors_forbidden(self):
         config = Config(databases=[], api_port=8080, postgres=PostgresConfig("unreachable", 5432, "test", "user", "unused"))
-        forbidden = ["create_postgres_engine", "get_session_factory", "BifrostEmbeddingFunction", "MemoryDbManager", "QueryAuditLog", "TokenRateLimiter"]
+        forbidden = [
+            "create_postgres_engine",
+            "get_session_factory",
+            "BifrostEmbeddingFunction",
+            "MemoryDbManager",
+            "QueryAuditLog",
+            "TokenRateLimiter",
+        ]
         with ExitStack() as stack:
-            mocks = [stack.enter_context(patch("src.api.app." + name, side_effect=AssertionError("must not initialize DB"))) for name in forbidden]
+            mocks = [
+                stack.enter_context(patch("src.api.app." + name, side_effect=AssertionError("must not initialize DB")))
+                for name in forbidden
+            ]
             stack.enter_context(patch("src.api.app.create_agents_provider", return_value=Mock()))
             agent = stack.enter_context(patch("src.api.app.OrchestratorAgent"))
-            agent.return_value.process_query.return_value = QueryResult({"response": "DB-free answer", "tool_calls": [], "trace": [], "token_usage": {"total_input_tokens": 12, "total_output_tokens": 0}})
+            agent.return_value.process_query.return_value = QueryResult(
+                {
+                    "response": "DB-free answer",
+                    "tool_calls": [],
+                    "trace": [],
+                    "token_usage": {"total_input_tokens": 12, "total_output_tokens": 0},
+                }
+            )
             app = create_app(config)
             app.testing = True
             client = app.test_client()
@@ -52,9 +73,13 @@ class DatabaseDisabledTests(unittest.TestCase):
             stream = client.post("/query/stream", json={"question": "followup"}, buffered=True)
             self.assertIn("DB-free answer", stream.get_data(as_text=True))
             self.assertFalse(client.get("/rate-limit/status").get_json()["enabled"])
-            for path, method, body in (("/learnings", "GET", None), ("/learnings", "POST", {}),
-                                       ("/learnings/example", "PATCH", {"status": "approved"}), ("/learnings/example", "DELETE", None),
-                                       ("/feedback", "POST", {"query_id": "test", "rating": True})):
+            for path, method, body in (
+                ("/learnings", "GET", None),
+                ("/learnings", "POST", {}),
+                ("/learnings/example", "PATCH", {"status": "approved"}),
+                ("/learnings/example", "DELETE", None),
+                ("/feedback", "POST", {"query_id": "test", "rating": True}),
+            ):
                 with self.subTest(path=path, method=method):
                     response = client.open(path, method=method, json=body)
                     self.assertEqual(response.status_code, 503)
@@ -65,8 +90,12 @@ class DatabaseDisabledTests(unittest.TestCase):
     def test_enabled_mode_requires_postgres_and_still_constructs_persistent_services(self):
         with self.assertRaisesRegex(ValueError, "POSTGRES_HOST"):
             create_app(Config(databases=[], api_port=8080, database_enabled=True))
-        config = Config(databases=[], api_port=8080, database_enabled=True,
-                        postgres=PostgresConfig("postgres", 5432, "test", "user", "unused"))
+        config = Config(
+            databases=[],
+            api_port=8080,
+            database_enabled=True,
+            postgres=PostgresConfig("postgres", 5432, "test", "user", "unused"),
+        )
         with ExitStack() as stack:
             engine = stack.enter_context(patch("src.api.app.create_postgres_engine"))
             stack.enter_context(patch("src.api.app.get_session_factory"))

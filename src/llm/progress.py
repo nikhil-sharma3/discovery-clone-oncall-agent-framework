@@ -10,9 +10,7 @@ logger = logging.getLogger(__name__)
 ProgressCallback = Callable[[dict[str, Any]], None]
 
 
-def report_progress(
-    callback: ProgressCallback | None, stage: str, message: str
-) -> None:
+def report_progress(callback: ProgressCallback | None, stage: str, message: str) -> None:
     if callback is None:
         return
     try:

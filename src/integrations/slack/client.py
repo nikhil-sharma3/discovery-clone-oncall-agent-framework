@@ -105,13 +105,9 @@ class SlackClient(
             logger.error("[slack] Socket Mode connection was not established")
         socket_mode.close()
 
-    def _on_socket_request(
-        self, client: BaseSocketModeClient, req: SocketModeRequest
-    ) -> None:
+    def _on_socket_request(self, client: BaseSocketModeClient, req: SocketModeRequest) -> None:
         try:
-            client.send_socket_mode_response(
-                SocketModeResponse(envelope_id=req.envelope_id)
-            )
+            client.send_socket_mode_response(SocketModeResponse(envelope_id=req.envelope_id))
         except Exception:
             logger.exception("[slack] failed to ack envelope=%s", req.envelope_id)
 

@@ -36,16 +36,12 @@ def build_tool_agent(
         model=model_id,
         tools=function_tools,
         output_type=str,
-        reasoning_effort=(
-            reasoning_effort
-            if reasoning_effort is not None
-            else config.llm.reasoning_effort
-        ),
+        reasoning_effort=(reasoning_effort if reasoning_effort is not None else config.llm.reasoning_effort),
     )
-    logger.info(
-        "Built agent name=%s model=%s tools=%s",
+    logger.debug(
+        "Built agent name=%s model=%s tool_count=%d",
         name,
         model_id,
-        [t.name for t in tools],
+        len(tools),
     )
     return agent

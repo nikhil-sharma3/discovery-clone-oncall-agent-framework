@@ -386,7 +386,7 @@
           ...call,
           input: compactAuditValue(call.input),
           ui_output_shortened: output.length > 1500,
-          original_output_chars: output.length,
+          original_output_chars: call.original_output_chars ?? output.length,
           provider_truncated: /results truncated|truncated by|maximum.*characters/i.test(output),
           output: output.length > 1500
             ? `${output.slice(0, 1500)}…[UI preview shortened; original ${output.length} chars; model input unchanged]`
@@ -399,11 +399,11 @@
         const promptIds = new Map();
         const compactRequests = (requests || []).map((request) => {
           const prompt = request.system_prompt;
-          const promptKey = prompt == null ? null : JSON.stringify(prompt);
-          let systemPromptRef = null;
+          const promptKey = prompt == null ? null : (request.system_prompt_ref || JSON.stringify(prompt));
+          let systemPromptRef = request.system_prompt_ref || null;
           if (promptKey !== null) {
             if (!promptIds.has(promptKey)) {
-              systemPromptRef = `prompt-${systemPrompts.length + 1}`;
+              systemPromptRef = systemPromptRef || `prompt-${systemPrompts.length + 1}`;
               promptIds.set(promptKey, systemPromptRef);
               systemPrompts.push({ id: systemPromptRef, text: compactAuditValue(prompt) });
             } else {
@@ -415,7 +415,8 @@
             ...metadata,
             system_prompt_ref: systemPromptRef,
             input_items: compactAuditValue(input_items),
-            tools_available: (tools_available || []).map((tool) => ({
+            tools_available_capture: Array.isArray(tools_available) ? undefined : compactAuditValue(tools_available),
+            tools_available: (Array.isArray(tools_available) ? tools_available : []).map((tool) => ({
               name: tool.name,
               description: compactAuditValue(tool.description),
               parameter_names: tool.parameter_names || Object.keys(tool.parameters?.properties || {}),
@@ -547,6 +548,9 @@
         const route = data.agent?.routed_agent || data.agent?.agent_key;
         if (route) addChip(`Route · ${route}`);
         const toolCalls = Array.isArray(data.tool_calls) ? data.tool_calls : [];
+        if (data.audit_capture?.tool_calls_total > toolCalls.length) {
+          addChip(`Audit preview · ${toolCalls.length}/${data.audit_capture.tool_calls_total} tool entries`);
+        }
         const agentCalls = toolCalls.filter(call => !call.internal);
         const providerCalls = toolCalls.filter(call => !call.dedup && (call.internal || /^(github_|sourcebot_|harness_|coralogix_|query_coralogix_|rovo_|search_atlassian$|search_jira$|search_confluence$)/.test(call.tool || "")));
         const cachedCalls = toolCalls.filter(call => call.dedup).length;
@@ -565,6 +569,7 @@
           tool_calls: (data.tool_calls || []).map(compactToolCall),
           trace: data.trace,
           prompts_and_requests: compactLlmRequests(data.token_usage?.llm_requests),
+          audit_capture: data.audit_capture,
           token_usage: tokenSummary,
           verifications: data.verifications,
           investigation: data.investigation,

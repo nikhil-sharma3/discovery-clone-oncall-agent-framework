@@ -18,8 +18,4 @@ class NativeSqlTrace:
     row_count: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            name: value
-            for name, value in vars(self).items()
-            if value is not None or name == "error"
-        }
+        return {name: value for name, value in vars(self).items() if value is not None or name == "error"}

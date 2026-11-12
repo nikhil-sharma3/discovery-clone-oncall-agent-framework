@@ -8,14 +8,13 @@ import json
 import logging
 import re
 import threading
-import time
 from typing import Any
 
 from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 
 from src.config import RemoteReadOnlyMcpConfig
-from src.services.metrics import track_tool_call
+from src.services.metrics import call_mcp, mcp_connection
 
 logger = logging.getLogger(__name__)
 
@@ -23,26 +22,79 @@ _MCP_DISCOVERY_TIMEOUT_SECONDS = 60
 _MCP_DISCOVERY_ATTEMPTS = 3
 
 _READ_PREFIXES = (
-    "get", "list", "search", "query", "read", "find", "describe", "fetch",
-    "lookup", "history", "inspect", "status", "whoami", "count", "aggregate",
-    "grep", "glob", "schema",
+    "get",
+    "list",
+    "search",
+    "query",
+    "read",
+    "find",
+    "describe",
+    "fetch",
+    "lookup",
+    "history",
+    "inspect",
+    "status",
+    "whoami",
+    "count",
+    "aggregate",
+    "grep",
+    "glob",
+    "schema",
 )
 _MUTATING_NAME_PARTS = {
-    "abort", "approve", "cancel", "configure", "create", "delete", "deploy",
-    "disable", "edit", "enable", "exec", "execute", "shell", "invoke", "merge", "modify",
-    "mute", "pause", "patch", "promote", "remove", "restart", "retry",
-    "rollback", "run", "set", "start", "stop", "submit", "trigger",
-    "unmute", "update", "write",
+    "abort",
+    "approve",
+    "cancel",
+    "configure",
+    "create",
+    "delete",
+    "deploy",
+    "disable",
+    "edit",
+    "enable",
+    "exec",
+    "execute",
+    "shell",
+    "invoke",
+    "merge",
+    "modify",
+    "mute",
+    "pause",
+    "patch",
+    "promote",
+    "remove",
+    "restart",
+    "retry",
+    "rollback",
+    "run",
+    "set",
+    "start",
+    "stop",
+    "submit",
+    "trigger",
+    "unmute",
+    "update",
+    "write",
 }
 
 # Audited domain readers in hotstar/eks-mcp-server. manage_resource is narrowed
 # to read in both the model schema and _validate_scope before every remote call.
 _EKS_DOMAIN_READS = {
-    "get_platform_architecture", "get_cluster_context", "trace_service_path",
-    "get_scaling_status", "get_karpenter_status", "find_metric_source",
-    "query_metrics", "diagnose_service", "inspect_workload",
-    "get_observability_config", "get_node_distribution", "manage_resource",
-    "count_resources", "list_resources", "filter_resources",
+    "get_platform_architecture",
+    "get_cluster_context",
+    "trace_service_path",
+    "get_scaling_status",
+    "get_karpenter_status",
+    "find_metric_source",
+    "query_metrics",
+    "diagnose_service",
+    "inspect_workload",
+    "get_observability_config",
+    "get_node_distribution",
+    "manage_resource",
+    "count_resources",
+    "list_resources",
+    "filter_resources",
 }
 
 
@@ -51,6 +103,7 @@ class ReadOnlyMcpClient:
 
     def __init__(self, config: RemoteReadOnlyMcpConfig):
         self.config = config
+        mcp_connection(config.server, False)
         self._session: ClientSession | None = None
         self._session_entered = False
         self._transport_cm = None
@@ -64,9 +117,7 @@ class ReadOnlyMcpClient:
         )
         self._thread.start()
         try:
-            asyncio.run_coroutine_threadsafe(self._connect(), self._loop).result(
-                timeout=_MCP_DISCOVERY_TIMEOUT_SECONDS
-            )
+            asyncio.run_coroutine_threadsafe(self._connect(), self._loop).result(timeout=_MCP_DISCOVERY_TIMEOUT_SECONDS)
             atexit.register(self.close)
         except Exception as exc:  # noqa: BLE001 - report unavailable optional MCP
             logger.error("[%s_mcp] connection failed: %r", config.server, exc)
@@ -124,33 +175,27 @@ class ReadOnlyMcpClient:
         await self._session.initialize()
         self._available_tools = list((await self._session.list_tools()).tools)
         discovered = [tool.name for tool in self._available_tools]
-        enabled = [
-            tool.name
-            for tool in self._available_tools
-            if self._approved_name(tool.name) is not None
-        ]
+        enabled = [tool.name for tool in self._available_tools if self._approved_name(tool.name) is not None]
+        mcp_connection(self.config.server, True, len(enabled))
         logger.info(
-            "[%s_mcp] connected discovered=%s approved_read_tools=%s",
+            "[%s_mcp] connected discovered=%d approved_read_tools=%d",
             self.config.server,
-            discovered,
-            enabled,
+            len(discovered),
+            len(enabled),
         )
 
     async def _reset_connection(self) -> None:
+        mcp_connection(self.config.server, False)
         if self._session is not None and self._session_entered:
             try:
                 await self._session.__aexit__(None, None, None)
             except Exception as exc:  # noqa: BLE001 - best-effort retry cleanup
-                logger.debug(
-                    "[%s_mcp] session cleanup failed: %r", self.config.server, exc
-                )
+                logger.debug("[%s_mcp] session cleanup failed: %r", self.config.server, exc)
         if self._transport_cm is not None and self._transport_entered:
             try:
                 await self._transport_cm.__aexit__(None, None, None)
             except Exception as exc:  # noqa: BLE001 - best-effort retry cleanup
-                logger.debug(
-                    "[%s_mcp] transport cleanup failed: %r", self.config.server, exc
-                )
+                logger.debug("[%s_mcp] transport cleanup failed: %r", self.config.server, exc)
         self._session = None
         self._session_entered = False
         self._transport_cm = None
@@ -158,15 +203,8 @@ class ReadOnlyMcpClient:
         self._available_tools = []
 
     def _approved_name(self, remote_name: str) -> str | None:
-        remote = _normalize_name(remote_name)
         canonical = _canonical_remote_name(self.config.server, remote_name)
         annotations = _tool_annotations(self._available_tools, remote_name)
-        configured_match = None
-        for configured in self.config.allowed_tools:
-            candidate = _normalize_name(configured)
-            if remote == candidate or remote.endswith("_" + candidate):
-                configured_match = candidate
-                break
         if self.config.server == "harness" and canonical == "diagnose":
             # Treat diagnose as read-only unless the server marks it destructive.
             if isinstance(annotations, dict):
@@ -175,11 +213,7 @@ class ReadOnlyMcpClient:
             else:
                 destructive = getattr(annotations, "destructiveHint", None) is True
                 read_only = getattr(annotations, "readOnlyHint", None)
-            return (
-                canonical
-                if not destructive and read_only is not False
-                else None
-            )
+            return canonical if not destructive and read_only is not False else None
         if is_read_only_tool_name(remote_name, self.config.server, annotations):
             return canonical
         return None
@@ -193,39 +227,21 @@ class ReadOnlyMcpClient:
     ) -> str:
         if self._approved_name(remote_name) is None:
             return f"Error: MCP tool {remote_name!r} is not approved as read-only"
-        scope_error = _validate_scope(
-            self.config.server, remote_name, arguments, allowed_repositories
-        )
+        scope_error = _validate_scope(self.config.server, remote_name, arguments, allowed_repositories)
         if scope_error:
             return f"Error: {scope_error}"
         if self._session is None:
             return f"Error: {self.config.server} MCP is not connected"
 
-        started = time.monotonic()
         try:
             result = asyncio.run_coroutine_threadsafe(
-                self._session.call_tool(remote_name, arguments=arguments), self._loop
+                call_mcp(self._session, remote_name, arguments, provider=self.config.server), self._loop
             ).result(timeout=60)
             text = _render_result(result)
-            track_tool_call(
-                f"{self.config.server}.{remote_name}",
-                "failure" if getattr(result, "isError", False) else "success",
-                time.monotonic() - started,
-            )
             return text
         except TimeoutError:
-            track_tool_call(
-                f"{self.config.server}.{remote_name}",
-                "failure",
-                time.monotonic() - started,
-            )
             return f"Error: {self.config.server} MCP call timed out (60s)"
         except Exception as exc:  # noqa: BLE001 - surface remote read errors
-            track_tool_call(
-                f"{self.config.server}.{remote_name}",
-                "failure",
-                time.monotonic() - started,
-            )
             logger.warning(
                 "[%s_mcp] tool call failed tool=%s: %s",
                 self.config.server,
@@ -238,9 +254,7 @@ class ReadOnlyMcpClient:
         if not self._loop.is_running():
             return
         try:
-            asyncio.run_coroutine_threadsafe(self._close(), self._loop).result(
-                timeout=5
-            )
+            asyncio.run_coroutine_threadsafe(self._close(), self._loop).result(timeout=5)
         except Exception as exc:  # noqa: BLE001 - best effort shutdown
             logger.debug("[%s_mcp] shutdown failed: %s", self.config.server, exc)
         self._loop.call_soon_threadsafe(self._loop.stop)
@@ -285,9 +299,7 @@ def _tool_annotations(available_tools: list[Any], remote_name: str) -> Any:
     return getattr(tool, "annotations", None)
 
 
-def is_read_only_tool_name(
-    name: str, server: str, annotations: Any = None
-) -> bool:
+def is_read_only_tool_name(name: str, server: str, annotations: Any = None) -> bool:
     if isinstance(annotations, dict):
         read_only_hint = annotations.get("readOnlyHint")
         destructive_hint = annotations.get("destructiveHint")
@@ -315,7 +327,7 @@ def is_read_only_tool_name(
     return words[0] in _READ_PREFIXES or canonical == "hd_schema"
 
 
-def _validate_scope(
+def _validate_scope(  # noqa: C901
     server: str,
     remote_name: str,
     arguments: dict[str, Any],
@@ -345,12 +357,16 @@ def _validate_scope(
         mandatory_project = bool(types & {"deploy", "deployment", "execution", "pipeline"})
         scoped_resources = bool(types & {"service", "environment", "infrastructure"})
         explicit_shared_scope = arguments.get("resource_scope") in {"account", "org"}
-        if canonical in {"search", "list", "get", "status"} and (mandatory_project or (scoped_resources and not explicit_shared_scope)):
+        if canonical in {"search", "list", "get", "status"} and (
+            mandatory_project or (scoped_resources and not explicit_shared_scope)
+        ):
             if not arguments.get("url") and not (arguments.get("org_id") and arguments.get("project_id")):
-                return ("Harness project scope is unresolved. Discover orgIdentifier, projectIdentifier "
-                        "and pipeline/service identifiers in hotstar/harness-ng-projects using repository_wiki_context, "
-                        "repository_search and repository_read_files, then retry with those IDs. "
-                        "Do not interpret this as an empty deployment result or ask the user for IDs before repository discovery.")
+                return (
+                    "Harness project scope is unresolved. Discover orgIdentifier, projectIdentifier "
+                    "and pipeline/service identifiers in hotstar/harness-ng-projects using repository_wiki_context, "
+                    "repository_search and repository_read_files, then retry with those IDs. "
+                    "Do not interpret this as an empty deployment result or ask the user for IDs before repository discovery."
+                )
         return None
 
     if server == "sourcebot":
@@ -360,10 +376,7 @@ def _validate_scope(
         normalized_repo = repo.removeprefix("github.com/").strip("/")
         parts = normalized_repo.split("/")
         slug = parts[-1]
-        owned_repo = (
-            slug in allowed_repositories
-            and (len(parts) == 1 or parts[-2] == "hotstar")
-        )
+        owned_repo = slug in allowed_repositories and (len(parts) == 1 or parts[-2] == "hotstar")
         if not owned_repo:
             if _is_file_read_tool(remote_name) and _is_external_metadata_path(arguments):
                 return None
@@ -376,27 +389,14 @@ def _validate_scope(
         normalized = _normalize_name(remote_name)
         if _canonical_remote_name(server, remote_name) == "get_me":
             return None
-        repo = str(
-            arguments.get("repo")
-            or arguments.get("repository")
-            or arguments.get("repository_name")
-            or ""
-        ).strip()
+        repo = str(arguments.get("repo") or arguments.get("repository") or arguments.get("repository_name") or "").strip()
         owner = str(arguments.get("owner", "")).strip()
         if repo or owner:
-            repo_path = (
-                repo.removeprefix("https://github.com/")
-                .removeprefix("github.com/")
-                .strip("/")
-            )
+            repo_path = repo.removeprefix("https://github.com/").removeprefix("github.com/").strip("/")
             repo_parts = repo_path.split("/") if repo_path else []
             slug = repo_parts[-1] if repo_parts else ""
-            inferred_owner = owner or (
-                repo_parts[-2] if len(repo_parts) > 1 else "hotstar"
-            )
-            repository_is_owned = (
-                inferred_owner == "hotstar" and slug in allowed_repositories
-            )
+            inferred_owner = owner or (repo_parts[-2] if len(repo_parts) > 1 else "hotstar")
+            repository_is_owned = inferred_owner == "hotstar" and slug in allowed_repositories
             if repository_is_owned:
                 return None
             if _is_repository_metadata_tool(normalized):
@@ -405,17 +405,21 @@ def _validate_scope(
                 return None
             return "GitHub access is restricted to configured team-owned repositories"
 
-        query = str(
-            arguments.get("query")
-            or arguments.get("q")
-            or arguments.get("search_query")
-            or ""
-        )
+        query = str(arguments.get("query") or arguments.get("q") or arguments.get("search_query") or "")
         if "search" in normalized or "query" in normalized:
             scopes = re.findall(r"(?:^|\s)repo:([^\s]+)", query)
-            if (len(scopes) != 1 or not scopes[0].startswith("hotstar/")
-                    or re.search(r"(?:\bNOT\s+|-)repo:", query, re.IGNORECASE)):
-                return "GitHub search requires exactly one positive repo:hotstar/<repo> qualifier. Retry with a separate scoped query per relevant team repository; org:hotstar and NOT repo: exclusions do not establish scope."
+            if (
+                len(scopes) != 1
+                or not scopes[0].startswith("hotstar/")
+                or re.search(r"(?:\bNOT\s+|-)repo:", query, re.IGNORECASE)
+            ):
+                return (
+                    "GitHub search requires exactly one positive "
+                    "repo:hotstar/<repo> qualifier. Retry with a "
+                    "separate scoped query per relevant team "
+                    "repository; org:hotstar and NOT repo: "
+                    "exclusions do not establish scope."
+                )
             slug = scopes[0].split("/", 1)[1]
             if slug not in allowed_repositories:
                 return f"GitHub repository {scopes[0]!r} is outside the configured team repository scope"
@@ -426,18 +430,27 @@ def _validate_scope(
 
 
 _EXTERNAL_METADATA_FILES = {
-    "readme", "readme.md", "readme.rst", "codeowners", "owners", "maintainers",
-    "go.mod", "cargo.toml", "package.json", "pyproject.toml", "setup.py",
-    "requirements.txt", "pom.xml", "build.gradle", "build.gradle.kts",
+    "readme",
+    "readme.md",
+    "readme.rst",
+    "codeowners",
+    "owners",
+    "maintainers",
+    "go.mod",
+    "cargo.toml",
+    "package.json",
+    "pyproject.toml",
+    "setup.py",
+    "requirements.txt",
+    "pom.xml",
+    "build.gradle",
+    "build.gradle.kts",
 }
 
 
 def _is_repository_metadata_tool(name: str) -> bool:
     normalized = _normalize_name(name)
-    return any(
-        part in normalized
-        for part in ("get_repository", "repository_info", "repo_info")
-    )
+    return any(part in normalized for part in ("get_repository", "repository_info", "repo_info"))
 
 
 def _is_file_read_tool(name: str) -> bool:
@@ -446,17 +459,12 @@ def _is_file_read_tool(name: str) -> bool:
 
 
 def _is_external_metadata_path(arguments: dict[str, Any]) -> bool:
-    path = str(
-        arguments.get("path")
-        or arguments.get("file_path")
-        or arguments.get("file")
-        or ""
-    )
+    path = str(arguments.get("path") or arguments.get("file_path") or arguments.get("file") or "")
     normalized_path = path.replace("\\", "/").strip("/")
     return "/" not in normalized_path and normalized_path.lower() in _EXTERNAL_METADATA_FILES
 
 
-def _render_result(result: Any) -> str:
+def _render_result(result: Any) -> str:  # noqa: C901
     pieces: list[str] = []
     structured = getattr(result, "structuredContent", None)
     if structured is not None:

@@ -30,7 +30,7 @@ _KNOWLEDGE_ROLE_PROMPT = (
     "When approved-memory search/save tools are absent, skip that disabled source "
     "and use the available repository/documentation tools. "
     "Focus on approved learnings and documentation. For code/config or flag-key "
-    "tasks, use GitHub-backed repository tools first, with Sourcebot fallback; do not substitute Atlassian. "
+    "tasks, use cache-aware repository tools first, with GitHub/Sourcebot fallback; do not substitute Atlassian. "
     "For repository-specific documentation, use repository_wiki_context for routed "
     "LLM Wiki pages before Atlassian. For a localized question with a known code "
     "path/symbol, skip wiki and read source. Missing or unmatched routing means "
@@ -92,10 +92,10 @@ class KnowledgeAgent:
             reasoning_effort=config.llm.reasoning_effort or "medium",
             tool_selection_scope=f"knowledge:{agent_role}",
         )
-        logger.info(
-            "✅ KnowledgeAgent initialized (model=%s, tools=%s)",
+        logger.debug(
+            "KnowledgeAgent initialized (model=%s, tool_count=%d)",
             config.llm.knowledge_model_id,
-            [t.name for t in tools],
+            len(tools),
         )
 
     def as_tool(self, **kwargs: Any) -> Any:

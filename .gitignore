@@ -9,6 +9,11 @@ dist/
 build/
 
 # Package and cache files
+repository-cache/
+.repository-cache/
+.coverage
+coverage.xml
+htmlcov/
 .vanna/
 .llama_index/
 .dspy_cache/

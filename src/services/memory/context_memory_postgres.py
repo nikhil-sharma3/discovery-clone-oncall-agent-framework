@@ -19,9 +19,7 @@ class ContextMemoryPostgres(PostgresMemoryRepository):
         db_key: str,
         context_type: str,
     ) -> int:
-        embeddings = self._embed_many(
-            [embed_text for _content, embed_text in entries]
-        )
+        embeddings = self._embed_many([embed_text for _content, embed_text in entries])
         records = [
             AgentMemory(
                 database_key=db_key,
@@ -35,9 +33,7 @@ class ContextMemoryPostgres(PostgresMemoryRepository):
 
         with self._transaction() as session:
             lock_key = f"context-memory:{db_key}:{context_type}"
-            session.execute(
-                select(func.pg_advisory_xact_lock(func.hashtext(lock_key)))
-            )
+            session.execute(select(func.pg_advisory_xact_lock(func.hashtext(lock_key))))
             session.execute(
                 delete(AgentMemory).where(
                     AgentMemory.database_key == db_key,
@@ -60,8 +56,7 @@ class ContextMemoryPostgres(PostgresMemoryRepository):
         distance = AgentMemory.embedding_query.cosine_distance(embedding)
 
         logger.debug(
-            "[semantic_query] context search: db=%s, query=%r, "
-            "context_type=%s, threshold=%s, limit=%s",
+            "[semantic_query] context search: db=%s, query=%r, context_type=%s, threshold=%s, limit=%s",
             db_key,
             query,
             context_type,

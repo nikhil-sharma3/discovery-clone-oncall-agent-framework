@@ -20,7 +20,7 @@ class _HealthCheckFilter(logging.Filter):
         return "/healthz" not in msg and "/healthy" not in msg
 
 
-def setup_middleware(app: AgentFlask) -> None:
+def setup_middleware(app: AgentFlask) -> None:  # noqa: C901
     logging.getLogger("werkzeug").addFilter(_HealthCheckFilter())
 
     services = getattr(app, "services", None)
@@ -51,10 +51,7 @@ def setup_middleware(app: AgentFlask) -> None:
                 )
                 return jsonify(
                     {
-                        "response": (
-                            "I'm receiving too many requests right now. "
-                            "Please try again in a few minutes."
-                        ),
+                        "response": ("I'm receiving too many requests right now. Please try again in a few minutes."),
                         "rate_limited": True,
                         "token_usage": usage,
                     }

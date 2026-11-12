@@ -66,17 +66,23 @@ class ServiceAgent:
     def collate(self, ctx: AgentContext, draft: str) -> str:
         """CORE owns final synthesis; collation cannot launch more investigation."""
         output = run_agent(
-            self._agent.clone(tools=[], instructions=(
-                "You are CORE, collating the supplied team findings. Preserve facts, "
-                "citations, evidence scope and material unresolved checks. Add no claims "
-                "or research. Return concise Markdown in JSON {\"draft\": \"...\"}."
-            )),
+            self._agent.clone(
+                tools=[],
+                instructions=(
+                    "You are CORE, collating the supplied team findings. Preserve facts, "
+                    "citations, evidence scope and material unresolved checks. Add no claims "
+                    'or research. Return concise Markdown in JSON {"draft": "..."}.'
+                ),
+            ),
             f"Original user question:\n{ctx.query}\n\nTeam findings:\n{draft}\n\n"
             + self._format_tool_log(ctx.tool_calls_log)
-            + "\nEvidence checklist:\n" + investigation_summary(ctx.request_state)
-            + ("\nApply only these evidence-supported corrections: "
-               + json.dumps(ctx.verifications[-1].get("issues", []))
-               if ctx.verifications and ctx.verifications[-1].get("correction_only") else "")
+            + "\nEvidence checklist:\n"
+            + investigation_summary(ctx.request_state)
+            + (
+                "\nApply only these evidence-supported corrections: " + json.dumps(ctx.verifications[-1].get("issues", []))
+                if ctx.verifications and ctx.verifications[-1].get("correction_only")
+                else ""
+            )
             + "\nCollate a concise final draft from these findings and evidence. "
             "Preserve supported conclusions, citations and material blockers. "
             "Do not add claims, expand scope, or request more investigation. "
@@ -95,15 +101,10 @@ class ServiceAgent:
             parts.append(
                 "Approved learnings already available in this request "
                 "(do not fetch their full content again):\n"
-                + "\n".join(
-                    f"- {title} (id={learning_id})"
-                    for learning_id, title in known_learnings.items()
-                )
+                + "\n".join(f"- {title} (id={learning_id})" for learning_id, title in known_learnings.items())
             )
         last_verdict = ctx.verifications[-1] if ctx.verifications else None
-        verifier_rejected = bool(
-            last_verdict and not last_verdict.get("is_correct", True)
-        )
+        verifier_rejected = bool(last_verdict and not last_verdict.get("is_correct", True))
 
         if verifier_rejected and ctx.draft:
             parts.append(
@@ -126,9 +127,8 @@ class ServiceAgent:
             parts.append(f"Previous draft:\n{ctx.draft}")
             parts.append(
                 "Correct the draft using the existing evidence; no new tool calls are needed."
-                if not last_verdict.get("next_investigations") else
-                "Investigate only the named verification gaps using available tools, "
-                "then return an updated draft JSON."
+                if not last_verdict.get("next_investigations")
+                else "Investigate only the named verification gaps using available tools, then return an updated draft JSON."
             )
             return "\n\n".join(parts)
 
@@ -146,10 +146,7 @@ class ServiceAgent:
                 f"next={last_verdict.get('next_investigations')}\n"
                 f"summary={last_verdict.get('summary')}"
             )
-        parts.append(
-            "Investigate using the available tools and return a final "
-            'draft JSON ({"draft": ...}).'
-        )
+        parts.append('Investigate using the available tools and return a final draft JSON ({"draft": ...}).')
         return "\n\n".join(parts)
 
     @staticmethod
@@ -174,8 +171,9 @@ class ServiceAgent:
 
     def run(self, ctx: AgentContext) -> str:
         verdict = ctx.verifications[-1] if ctx.verifications else None
-        correction_only = bool(ctx.draft and verdict and not verdict.get("is_correct", True)
-                               and not verdict.get("next_investigations"))
+        correction_only = bool(
+            ctx.draft and verdict and not verdict.get("is_correct", True) and not verdict.get("next_investigations")
+        )
         try:
             output = run_agent(
                 self._agent.clone(tools=[]) if correction_only else self._agent,
@@ -183,10 +181,7 @@ class ServiceAgent:
                 request_state=ctx.request_state,
                 tool_calls_log=ctx.tool_calls_log,
                 progress_callback=ctx.progress_callback,
-                max_turns=(
-                    1 if correction_only else
-                    self.config.agent_max_turns
-                ),
+                max_turns=(1 if correction_only else self.config.agent_max_turns),
             )
         except (MaxTurnsExceeded, ModelBehaviorError) as error:
             logger.warning("[%s] investigation interrupted (%s); synthesizing gathered evidence", self._agent_key, error)
@@ -196,7 +191,7 @@ class ServiceAgent:
                     self.build_user_message(ctx)
                     + "\nInvestigation turn budget reached. Make no further tool calls. "
                     + "Return the supported partial findings for EVERY investigated service and name "
-                    + "unresolved gaps. Return JSON {\"draft\": \"...\"}.",
+                    + 'unresolved gaps. Return JSON {"draft": "..."}.',
                     request_state=ctx.request_state,
                     tool_calls_log=ctx.tool_calls_log,
                     progress_callback=ctx.progress_callback,

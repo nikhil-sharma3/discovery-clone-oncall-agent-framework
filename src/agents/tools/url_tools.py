@@ -31,10 +31,7 @@ _REDACT_PARAMS = {
     "mac",
     "mac1",
 }
-_TRUNCATION_NOTICE = (
-    "\n\n[... truncated: response exceeded {per_url} chars, "
-    "showing first {per_url} of {total} chars ...]"
-)
+_TRUNCATION_NOTICE = "\n\n[... truncated: response exceeded {per_url} chars, showing first {per_url} of {total} chars ...]"
 
 
 class FetchUrlsInput(BaseModel):
@@ -66,9 +63,7 @@ def _redact_url(url: str) -> str:
         return url
     query = urlencode(
         [
-            (key, f"{value[:4]}…({len(value)}c)")
-            if key.lower() in _REDACT_PARAMS and value
-            else (key, value)
+            (key, f"{value[:4]}…({len(value)}c)") if key.lower() in _REDACT_PARAMS and value else (key, value)
             for key, value in parse_qsl(parts.query, keep_blank_values=True)
         ]
     )
@@ -109,8 +104,7 @@ def _validate_url(url: str, authorized_urls: set[str]) -> str | None:
         return f"invalid HTTP(S) URL: {url}"
     if canonical not in authorized_urls:
         return (
-            "URL is not authorized for this request because it was not returned "
-            f"by a successful mapped API-tool call: {url}"
+            f"URL is not authorized for this request because it was not returned by a successful mapped API-tool call: {url}"
         )
     return None
 
@@ -219,8 +213,6 @@ def create_url_tools() -> list:
             ),
             func=_fetch_urls,
             args_schema=FetchUrlsInput,
-            agent_roles=[
-                "pcomp", "gql_router", "layout_service", "auth_services", "deployment", "launchdarkly", "core"
-            ],
+            agent_roles=["pcomp", "gql_router", "layout_service", "auth_services", "deployment", "launchdarkly", "core"],
         ),
     ]

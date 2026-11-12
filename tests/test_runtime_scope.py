@@ -21,14 +21,20 @@ class ScopeTests(unittest.IsolatedAsyncioTestCase):
         current_request_context.reset(self.token)
 
     async def resolve(self, **changes):
-        arguments = dict(environment="QA", targets=[{"provider": "eks", "target": "qa-cluster"}],
-                         basis="user", source_excerpt="deployment in QA", reason="Inventory maps QA to qa-cluster.")
+        arguments = dict(
+            environment="QA",
+            targets=[{"provider": "eks", "target": "qa-cluster"}],
+            basis="user",
+            source_excerpt="deployment in QA",
+            reason="Inventory maps QA to qa-cluster.",
+        )
         arguments.update(changes)
         return await to_function_tool(create_runtime_scope_tools()[0]).on_invoke_tool(self.ctx, json.dumps(arguments))
 
     async def test_unresolved_scope_blocks_actual_provider_execution(self):
         class ClusterInput(BaseModel):
             cluster_name: str
+
         invoke = Mock(return_value="live image")
         sdk_tool = to_function_tool(ToolDef("eks_filter_resources", "Read", invoke, ClusterInput))
         result = await sdk_tool.on_invoke_tool(self.ctx, '{"cluster_name":"qa-cluster"}')
@@ -43,11 +49,17 @@ class ScopeTests(unittest.IsolatedAsyncioTestCase):
         state = self.run.request_state
         self.assertIsNone(runtime_scope_error("eks_filter_resources", {"cluster_name": "qa-cluster"}, state))
         self.assertIsNotNone(runtime_scope_error("eks_filter_resources", {"cluster_name": "prod-cluster"}, state))
-        self.assertIsNotNone(runtime_scope_error("ld_get_flag", {"project": "seceng-gateway-prod", "environment": "prod"}, state))
+        self.assertIsNotNone(
+            runtime_scope_error("ld_get_flag", {"project": "seceng-gateway-prod", "environment": "prod"}, state)
+        )
 
     async def test_code_and_catalog_discovery_do_not_require_runtime_scope(self):
-        for name, arguments in [("repository_search", {"repo": "auth"}), ("ld_list_environments", {"project": "seceng-gateway-prod"}),
-                                ("eks_list_clusters", {}), ("ld_list_flags", {"project": "seceng-gateway-prod"})]:
+        for name, arguments in [
+            ("repository_search", {"repo": "auth"}),
+            ("ld_list_environments", {"project": "seceng-gateway-prod"}),
+            ("eks_list_clusters", {}),
+            ("ld_list_flags", {"project": "seceng-gateway-prod"}),
+        ]:
             self.assertIsNone(runtime_scope_error(name, arguments, self.run.request_state))
 
     async def test_fabricated_scope_source_is_rejected(self):
@@ -57,11 +69,22 @@ class ScopeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_existing_evidence_can_resolve_scope_and_explicit_comparison_can_span_targets(self):
         self.run.tool_calls_log.append({"tool": "read_incident", "output": "Affected region: production EU"})
-        await self.resolve(environment="production EU", basis="evidence", source_excerpt="Affected region: production EU",
-                           targets=[{"provider": "launchdarkly", "target": "seceng-gateway-prod/prod-eu"}])
-        self.assertIsNone(runtime_scope_error("ld_get_flag", {"project": "seceng-gateway-prod", "environment": "prod-eu"}, self.run.request_state))
+        await self.resolve(
+            environment="production EU",
+            basis="evidence",
+            source_excerpt="Affected region: production EU",
+            targets=[{"provider": "launchdarkly", "target": "seceng-gateway-prod/prod-eu"}],
+        )
+        self.assertIsNone(
+            runtime_scope_error(
+                "ld_get_flag", {"project": "seceng-gateway-prod", "environment": "prod-eu"}, self.run.request_state
+            )
+        )
         self.run.request_state["query"] = "Compare deployments across QA and production"
-        await self.resolve(environment="QA and production", source_excerpt="across QA and production", targets=[
-            {"provider": "eks", "target": "qa-cluster"}, {"provider": "eks", "target": "prod-cluster"}])
+        await self.resolve(
+            environment="QA and production",
+            source_excerpt="across QA and production",
+            targets=[{"provider": "eks", "target": "qa-cluster"}, {"provider": "eks", "target": "prod-cluster"}],
+        )
         for target in ("qa-cluster", "prod-cluster"):
             self.assertIsNone(runtime_scope_error("eks_filter_resources", {"cluster_name": target}, self.run.request_state))

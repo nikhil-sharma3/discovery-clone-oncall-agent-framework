@@ -37,9 +37,7 @@ class ToolMemoryPostgres(PostgresMemoryRepository):
 
         with self._transaction() as session:
             lock_key = f"tool-memory:{db_key}:{tool_name}"
-            session.execute(
-                select(func.pg_advisory_xact_lock(func.hashtext(lock_key)))
-            )
+            session.execute(select(func.pg_advisory_xact_lock(func.hashtext(lock_key))))
             duplicate = session.execute(
                 select(AgentMemory.memory_id)
                 .where(
@@ -54,8 +52,7 @@ class ToolMemoryPostgres(PostgresMemoryRepository):
             ).first()
             if duplicate:
                 logger.debug(
-                    "[agent_memory_pg] skipped similar tool memory: "
-                    "db=%s, tool=%s",
+                    "[agent_memory_pg] skipped similar tool memory: db=%s, tool=%s",
                     db_key,
                     tool_name,
                 )
@@ -81,11 +78,7 @@ class ToolMemoryPostgres(PostgresMemoryRepository):
         similarity_threshold: float | None = None,
         tool_name_filter: str | None = None,
     ) -> list[ToolMemorySearchResult]:
-        threshold = (
-            self.similarity_threshold
-            if similarity_threshold is None
-            else similarity_threshold
-        )
+        threshold = self.similarity_threshold if similarity_threshold is None else similarity_threshold
         limit = self._bounded_limit(limit)
         embedding = self._embed_one(question)
         distance = AgentMemory.embedding_query.cosine_distance(embedding)
@@ -100,8 +93,7 @@ class ToolMemoryPostgres(PostgresMemoryRepository):
             filters.append(AgentMemory.tool_name == tool_name_filter)
 
         logger.debug(
-            "[semantic_query] tool search: db=%s, question=%r, "
-            "threshold=%s, limit=%s, tool_filter=%s",
+            "[semantic_query] tool search: db=%s, question=%r, threshold=%s, limit=%s, tool_filter=%s",
             db_key,
             question,
             threshold,
@@ -110,10 +102,7 @@ class ToolMemoryPostgres(PostgresMemoryRepository):
         )
         with self._session() as session:
             rows = session.execute(
-                select(AgentMemory.args_json, similarity)
-                .where(*filters)
-                .order_by(distance)
-                .limit(limit)
+                select(AgentMemory.args_json, similarity).where(*filters).order_by(distance).limit(limit)
             ).all()
 
         results = [

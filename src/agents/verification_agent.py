@@ -37,7 +37,8 @@ _TEAM_AGENTS = (
     "layout_service",
     "auth_services",
     "deployment",
-    "launchdarkly", "core",
+    "launchdarkly",
+    "core",
 )
 
 
@@ -58,7 +59,7 @@ class VerificationAgent:
             tools=tools or [],
             reasoning_effort=llm.reasoning_effort or "high",
         )
-        logger.info(
+        logger.debug(
             "✅ VerificationAgent initialized (model=%s)",
             llm.verification_model_id,
         )
@@ -66,12 +67,11 @@ class VerificationAgent:
     def verify(self, ctx: AgentContext, draft: str) -> str | None:
         state = ctx.request_state
         remaining = max(0, self._maximum - state.get("collaboration_rounds_used", 0))
-        correction_only = bool(
-            ctx.verifications and ctx.verifications[-1].get("correction_only")
-        )
+        correction_only = bool(ctx.verifications and ctx.verifications[-1].get("correction_only"))
         gap = completion_gap(ctx)
-        verdict = (gap if gap and gap["status"] == "continue" else
-                   self._run_critic(ctx, draft, 0 if correction_only else remaining))
+        verdict = (
+            gap if gap and gap["status"] == "continue" else self._run_critic(ctx, draft, 0 if correction_only else remaining)
+        )
         if gap and gap["status"] in {"blocked", "needs_clarification"} and verdict.get("is_correct"):
             verdict = {**verdict, "is_correct": False, "status": gap["status"], "blocker": gap["blocker"]}
         if gap and gap["status"] in {"blocked", "needs_clarification"} and verdict.get("next_investigations"):
@@ -79,11 +79,7 @@ class VerificationAgent:
         verdict["correction_audit"] = correction_only
         ctx.verifications.append(verdict)
         status = verdict.get("status")
-        if (
-            verdict["is_correct"]
-            and status in (None, "complete")
-            and not verdict.get("next_investigations")
-        ):
+        if verdict["is_correct"] and status in (None, "complete") and not verdict.get("next_investigations"):
             verdict["stop_reason"] = "evidence_sufficient"
             record_stop(
                 state,
@@ -121,11 +117,7 @@ class VerificationAgent:
                 "No available check was identified to resolve the remaining evidence gap.",
             )
 
-        key = (
-            normalized_question(" ".join(sorted(checks)))
-            + ":"
-            + evidence_fingerprint(ctx.tool_calls_log)
-        )
+        key = normalized_question(" ".join(sorted(checks))) + ":" + evidence_fingerprint(ctx.tool_calls_log)
         previous = state.setdefault("_verification_checks", set())
         if key in previous:
             return self._stop(
@@ -145,29 +137,19 @@ class VerificationAgent:
                 "The collaboration round limit was reached before the remaining evidence gap could be resolved.",
             )
         previous.add(key)
-        state["verify_followups_requested"] = (
-            state.get("verify_followups_requested", 0) + 1
-        )
+        state["verify_followups_requested"] = state.get("verify_followups_requested", 0) + 1
         verdict["followup_round"] = state["collaboration_rounds_used"]
         return None
 
     @staticmethod
-    def _stop(
-        ctx: AgentContext, draft: str, verdict: dict, reason: str, blocker: str
-    ) -> str:
+    def _stop(ctx: AgentContext, draft: str, verdict: dict, reason: str, blocker: str) -> str:
         verdict["stop_reason"] = reason
         verdict["blocker"] = blocker
         verdict["next_investigations"] = []
         record_stop(ctx.request_state, reason, blocker)
-        return (
-            draft
-            if blocker.casefold() in draft.casefold()
-            else draft + "\n\n" + blocker
-        )
+        return draft if blocker.casefold() in draft.casefold() else draft + "\n\n" + blocker
 
-    def _run_critic(
-        self, ctx: AgentContext, draft: str, followups_remaining: int
-    ) -> dict[str, Any]:
+    def _run_critic(self, ctx: AgentContext, draft: str, followups_remaining: int) -> dict[str, Any]:
         message = build_verification_message(
             query=ctx.query,
             agent_role=ctx.agent_role,
@@ -183,8 +165,9 @@ class VerificationAgent:
             ),
             followups_remaining=followups_remaining,
             maximum_followups=self._maximum,
-            tool_context=(shared_evidence(ctx.tool_calls_log)
-                          + "\n\nEvidence checklist:\n" + investigation_summary(ctx.request_state)),
+            tool_context=(
+                shared_evidence(ctx.tool_calls_log) + "\n\nEvidence checklist:\n" + investigation_summary(ctx.request_state)
+            ),
             draft=draft,
         )
         try:
@@ -221,10 +204,7 @@ class VerificationAgent:
         lines = []
         blocked = blocked_mcp_tools or set()
         for tool in tools:
-            if (
-                is_external_documentation_tool(str(tool.get("name") or ""))
-                and not allow_documentation
-            ):
+            if is_external_documentation_tool(str(tool.get("name") or "")) and not allow_documentation:
                 continue
             if tool.get("name") in blocked:
                 continue
@@ -237,8 +217,6 @@ class VerificationAgent:
             schema = tool.get("args_schema") or {}
             properties = schema.get("properties") or {}
             required = set(schema.get("required") or [])
-            arguments = ", ".join(
-                f"{name}{'*' if name in required else ''}" for name in properties
-            )
+            arguments = ", ".join(f"{name}{'*' if name in required else ''}" for name in properties)
             lines.append(f"- {tool.get('name')}({arguments})")
         return "\n".join(lines)

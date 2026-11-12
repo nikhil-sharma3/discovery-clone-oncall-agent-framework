@@ -94,10 +94,7 @@ class NativeSqlBackend:
             if outcome:
                 sql, explanation = outcome
                 if trace.memory_search:
-                    explanation = (
-                        "Generated using similar-query memory "
-                        f"(similarity: {best_similarity:.2f})"
-                    )
+                    explanation = f"Generated using similar-query memory (similarity: {best_similarity:.2f})"
                 logger.info(
                     "[NATIVE SQL] llm_calls=%d repair_attempts=%d",
                     trace.llm_calls,
@@ -144,9 +141,7 @@ class NativeSqlBackend:
         self,
         trace: NativeSqlTrace,
     ) -> tuple[str, str, dict]:
-        if trace.error and (
-            is_schema_refusal_sql(trace.error) or is_missing_table_error(trace.error)
-        ):
+        if trace.error and (is_schema_refusal_sql(trace.error) or is_missing_table_error(trace.error)):
             message = trace.error
             logger.info(
                 "[native_sql] stopping after schema/table miss for db=%s: %s",

@@ -3,6 +3,8 @@
 import logging
 
 from src.db.models import QueryAuditLogRecord, QueryFeedback
+from src.services.audit.capture import compact_tool_calls
+from src.services.llm.token_tracker import capture_debug_value
 
 logger = logging.getLogger(__name__)
 
@@ -24,16 +26,22 @@ class QueryAuditLog:
     ) -> dict:
         session = self.session_factory()
         try:
-            cache_creation_input_tokens = int(
-                token_usage.get("total_cache_creation_input_tokens", 0) or 0
-            )
-            cache_read_input_tokens = int(
-                token_usage.get("total_cache_read_input_tokens", 0) or 0
-            )
+            cache_creation_input_tokens = int(token_usage.get("total_cache_creation_input_tokens", 0) or 0)
+            cache_read_input_tokens = int(token_usage.get("total_cache_read_input_tokens", 0) or 0)
+            requests = token_usage.get("llm_requests", []) or []
+            selected = requests if len(requests) <= 100 else requests[:50] + requests[-50:]
+            summaries = [
+                {key: call.get(key) for key in ("service", "model", "response_id", "raw_usage", "status")} for call in selected
+            ]
+            compact_calls, audit_info = compact_tool_calls(tool_calls or [])
             metadata = {
-                "llm_requests": token_usage.get("llm_requests", []),
-                "tool_calls": tool_calls or [],
-                "verifications": verifications or [],
+                "llm_requests": summaries,
+                "llm_requests_total": len(requests),
+                "total_input_tokens": int(token_usage.get("total_input_tokens", 0) or 0),
+                "total_output_tokens": int(token_usage.get("total_output_tokens", 0) or 0),
+                "tool_calls": compact_calls,
+                "audit_capture": audit_info,
+                "verifications": capture_debug_value(verifications or [], 8192),
                 "total_cache_creation_input_tokens": cache_creation_input_tokens,
                 "total_cache_read_input_tokens": cache_read_input_tokens,
             }
@@ -81,17 +89,14 @@ class QueryAuditLog:
             )
             session.add(feedback)
             session.commit()
-            logger.info(
-                "[audit_log] feedback recorded query_id=%s rating=%s email=%s",
+            logger.debug(
+                "[audit_log] feedback recorded query_id=%s rating=%s",
                 query_id,
                 rating,
-                email,
             )
         except Exception:
             session.rollback()
-            logger.exception(
-                "[audit_log] failed to record feedback for query_id=%s", query_id
-            )
+            logger.exception("[audit_log] failed to record feedback for query_id=%s", query_id)
             raise
         finally:
             session.close()

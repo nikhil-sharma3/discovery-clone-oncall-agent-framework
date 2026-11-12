@@ -7,11 +7,7 @@ from datetime import datetime, timezone
 class SlackFormattingMixin:
     @staticmethod
     def _prepend_slack_response_format(query: str) -> str:
-        return (
-            "Reply concisely in Slack mrkdwn, without tables. Preserve source links "
-            "and material limitations.\n\n"
-            f"{query}"
-        )
+        return f"Reply concisely in Slack mrkdwn, without tables. Preserve source links and material limitations.\n\n{query}"
 
     @staticmethod
     def _prepend_current_time(query: str, event_ts: str) -> str:
@@ -28,20 +24,12 @@ class SlackFormattingMixin:
 
     def _format_response(self, result: dict) -> str:
         if result.get("status") == "needs_clarification":
-            return (
-                result.get("question")
-                or result.get("response")
-                or "Which agent should handle this?"
-            )
+            return result.get("question") or result.get("response") or "Which agent should handle this?"
         return self._markdown_to_mrkdwn(result.get("response", "No response"))
 
     @staticmethod
     def _clarification_blocks(result: dict, clarification_id: str) -> list[dict]:
-        question = (
-            result.get("question")
-            or result.get("response")
-            or "Which agent should handle this?"
-        )
+        question = result.get("question") or result.get("response") or "Which agent should handle this?"
         options = result.get("options") or [
             {"key": "core", "label": "CORE"},
         ]

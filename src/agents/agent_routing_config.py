@@ -32,9 +32,9 @@ AGENT_CATALOG: dict[AgentRole, str] = {
         "(seceng-gateway-enrich-service), Gateway Enforce Builder "
         "(seceng-gateway-enforce-builder-service), Token Enforcer (um-token-enforcer), "
         "and the Auth Gateway diagnostic/test backend (seceng-gateway-dummy-service): "
-    "token validation/refresh/expiry, Passport/JWT, Envoy/Ambassador gRPC auth, "
-    "proxystate and selective enrichment, cohort/segment/geo enrichers, "
-    "Cuckoo filters, CRL/rate limits, partner validation, and force-block/force-refresh flows."
+        "token validation/refresh/expiry, Passport/JWT, Envoy/Ambassador gRPC auth, "
+        "proxystate and selective enrichment, cohort/segment/geo enrichers, "
+        "Cuckoo filters, CRL/rate limits, partner validation, and force-block/force-refresh flows."
     ),
     "deployment": (
         "Deployment agent: current deployed commits/images, Kubernetes workloads, "
@@ -53,7 +53,7 @@ AGENT_CATALOG: dict[AgentRole, str] = {
         "and the authentication/token services, including Deployment. CORE can delegate to the focused "
         "service agents, assess their evidence, and loop back for targeted follow-up "
         "until the root cause is clear or the bounded investigation budget ends."
-    )
+    ),
 }
 
 DEFAULT_ROUTE: AgentRole = "core"
@@ -62,11 +62,11 @@ LOW_CONFIDENCE_THRESHOLD = 0.55
 
 _SERVICE_AGENT_GUIDELINES = (
     "LaunchDarkly project access is restricted to these owner-approved service mappings:\n"
-    + project_guidance() + "\nUse the mapped project directly. Do not enumerate the organization "
+    + project_guidance()
+    + "\nUse the mapped project directly. Do not enumerate the organization "
     "or substitute similarly named projects, including seceng-iauth-prod. Environment "
     "keys remain discoverable within the mapped project.\n"
-    +
-    "For current LaunchDarkly rules/values, consult delegate_to_launchdarkly or use "
+    + "For current LaunchDarkly rules/values, consult delegate_to_launchdarkly or use "
     "the read-only ld_* tools directly. Identify the flag key and evaluation context "
     "from code; discover exact LD project/environment keys. Do not treat a flag's "
     "on state as proof it serves every platform/user, or control-plane config as "
@@ -153,8 +153,11 @@ _SERVICE_AGENT_GUIDELINES = (
     "establish live config values. Prefer repository_search for discovery and "
     "repository_read_files for batched targeted code reads. "
     "Use literal patterns to jump to config keys instead of paging through imports. "
-    "The reader caches full GitHub files, so all ranges reuse that download. "
-    "The search uses GitHub first and handles Sourcebot fallback automatically. Do not list repository roots "
+    "The reader caches full files, so all ranges reuse that evidence. "
+    "Repository tools use the shared local Git cache first, then GitHub MCP and Sourcebot fallback. "
+    "HEAD pins each repository's default-branch commit for this investigation; reuse it across agents. "
+    "For deployed-version questions pass the resolved commit as ref for reads/search/wiki. "
+    "Historical revisions never switch the shared checkout. Do not list repository roots "
     "when search already returned exact paths. Once the requested facts have "
     "supporting evidence, answer; investigate further only for a named unresolved question.\n"
     "Reuse evidence already gathered. Batch independent reads; after a truncated grep, "
@@ -172,7 +175,7 @@ _SERVICE_AGENT_GUIDELINES = (
     "of searching only for the displayed value in callers. Report checked-in behavior "
     "with its scope; 'config-dependent' alone is not an answer when the repository "
     "contains the relevant definitions.\n"
-    "For code, configuration, or flag-key questions, search GitHub first (Sourcebot fallback) "
+    "For code, configuration, or flag-key questions, use the cache-aware repository tools "
     "across the owning repositories; do not send these to Knowledge or Atlassian. "
     "If source tools are unavailable, report that instead of substituting Rovo. "
     "Use Knowledge/Rovo for documentation, runbooks, ownership, or history. For "
@@ -203,7 +206,7 @@ _SERVICE_AGENT_GUIDELINES = (
     "For PR reviews, inspect the diff and report actionable line-level findings. "
     "For a rerouted issue, preserve prior evidence and identify the owner and "
     "unresolved question.\n"
-    "Return concise Markdown inside a JSON draft for verification: {\"draft\": \"...\"}. Use bound tools "
+    'Return concise Markdown inside a JSON draft for verification: {"draft": "..."}. Use bound tools '
     "directly; do not return tool-call JSON.\n"
 ) + ANSWER_STYLE
 
@@ -230,13 +233,15 @@ SERVICE_AGENT_PROMPTS: dict[AgentRole, str] = {
     "gql_router": (
         "You are the GQL Router agent for hs-core-rust-gql-gateway, the team's Apollo Router fork.\n\n"
         + Path(__file__).with_name("context").joinpath("gql_router.md").read_text(encoding="utf-8")
-        + "\n\n" + _SERVICE_AGENT_GUIDELINES
+        + "\n\n"
+        + _SERVICE_AGENT_GUIDELINES
     ),
     "layout_service": (
         "Layout scope includes Layout Service, LS Nginx and its Retool workflows, "
         "queries, and page/widget/space configuration.\n\n"
         + Path(__file__).with_name("context").joinpath("layout_service.md").read_text(encoding="utf-8")
-        + "\n\n" + _SERVICE_AGENT_GUIDELINES
+        + "\n\n"
+        + _SERVICE_AGENT_GUIDELINES
     ),
     "auth_services": (
         "You are the authentication services agent for Backend Foundations, "
@@ -253,11 +258,13 @@ SERVICE_AGENT_PROMPTS: dict[AgentRole, str] = {
         "state with EKS MCP; use Harness for pipeline execution/history and repository "
         "tools to resolve workload names, image-to-commit mapping and intended configuration.\n\n"
         + Path(__file__).with_name("context").joinpath("deployment.md").read_text(encoding="utf-8")
-        + "\n\n" + _SERVICE_AGENT_GUIDELINES
+        + "\n\n"
+        + _SERVICE_AGENT_GUIDELINES
     ),
     "launchdarkly": (
         Path(__file__).with_name("context").joinpath("launchdarkly.md").read_text(encoding="utf-8")
-        + "\n\n" + _SERVICE_AGENT_GUIDELINES
+        + "\n\n"
+        + _SERVICE_AGENT_GUIDELINES
     ),
     "core": (
         "You are CORE, the Backend Foundations coordinator. "
@@ -272,9 +279,8 @@ SERVICE_AGENT_PROMPTS: dict[AgentRole, str] = {
         "collaboration budget. If further calls cannot help, explain the blocker. "
         "Synthesize confirmed "
         "evidence, hypotheses, and remaining "
-        "gaps. Do not expose internal coordination.\n\n"
-        + _SERVICE_AGENT_GUIDELINES
-    )
+        "gaps. Do not expose internal coordination.\n\n" + _SERVICE_AGENT_GUIDELINES
+    ),
 }
 
 ROUTING_PROMPT = (

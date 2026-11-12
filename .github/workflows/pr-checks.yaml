@@ -2,9 +2,17 @@ name: pr-checks
 
 on:
   pull_request:
-    types: [opened, reopened, edited]
+    types: [opened, reopened, synchronize, edited, ready_for_review]
     branches: 
       - 'master'
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: framework-pr-validation-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 jobs:
   pr-checks:
@@ -12,4 +20,45 @@ jobs:
     with:
       PYTHON_VERSION: '3.13'
       PR_VALIDATION: true
-      PRE_TEST_SCRIPT: 'pip install -r requirements.txt --user'
+      PRE_TEST_SCRIPT: 'python -m pip install -r requirements.txt'
+      CUSTOM_UNIT_TEST_SCRIPT: 'coverage run --source=src -m pytest -q tests/ && coverage xml'
+      SKIP_UNIT_TESTS: false
+      SKIP_FMT_TESTS: false
+
+  container-build:
+    name: Container build
+    runs-on: hs-releng-action-runner-ci
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      DOCKER_CONFIG: /tmp/core-agent-docker-${{ github.run_id }}-${{ github.run_attempt }}
+      LOCAL_IMAGE: core-oncall-agent-framework:pr-${{ github.run_id }}-${{ github.run_attempt }}
+      BASE_IMAGE_REGISTRY: 084690408984.dkr.ecr.us-east-1.amazonaws.com
+    steps:
+      - name: Checkout PR revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Authenticate for approved base-image pulls
+        shell: bash
+        run: |
+          mkdir -p "$DOCKER_CONFIG"
+          aws ecr get-login-password --region us-east-1 |
+            docker login --username AWS --password-stdin "$BASE_IMAGE_REGISTRY"
+
+      - name: Build production Dockerfile without publishing
+        shell: bash
+        run: docker build --pull --file Dockerfile --tag "$LOCAL_IMAGE" .
+
+      - name: Check runtime imports
+        shell: bash
+        run: docker run --rm --entrypoint python "$LOCAL_IMAGE" -c 'import src.app'
+
+      - name: Clean temporary image and registry credentials
+        if: always()
+        shell: bash
+        run: |
+          docker image rm --force "$LOCAL_IMAGE" || true
+          rm -rf "$DOCKER_CONFIG"

@@ -22,9 +22,5 @@ def extract_sql_from_response(response: str) -> str:
     match = _SQL_FENCE_RE.search(response)
     sql = (match.group(1) if match else response).strip()
     if is_schema_refusal_sql(sql):
-        return next(
-            line.strip()
-            for line in sql.splitlines()
-            if _SCHEMA_REFUSAL_RE.search(line)
-        )
+        return next(line.strip() for line in sql.splitlines() if _SCHEMA_REFUSAL_RE.search(line))
     return sql if not sql or sql.endswith(";") else f"{sql};"

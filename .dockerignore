@@ -6,3 +6,17 @@
 .local-certs
 __pycache__
 *.pyc
+env.sh
+venv/
+logs/
+query_audit/
+test_output/
+reports/
+.vscode/
+.idea/
+.DS_Store
+repository-cache/
+.repository-cache/
+.coverage
+coverage.xml
+htmlcov/

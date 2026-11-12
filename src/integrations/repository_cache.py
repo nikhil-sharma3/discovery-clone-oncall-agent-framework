@@ -1,0 +1,384 @@
+"""Shared read-only Git objects; investigations pin commits, never switch checkouts."""
+
+from __future__ import annotations
+
+import fcntl
+import fnmatch
+import logging
+import os
+import re
+import subprocess
+import tempfile
+import threading
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+from src.services.metrics import repository_counts, repository_refresh
+
+logger = logging.getLogger(__name__)
+
+APPROVED_REPOSITORIES = (
+    "kube-grafana",
+    "hs-core-config-store",
+    "hs-core-proto-schemas",
+    "hs-core-page-compositor",
+    "hs-core-layout-service",
+    "um-token-enforcer",
+    "hs-core-ui-models-go",
+    "hs-core-widget-binder-query",
+    "hs-core-api-go",
+    "hs-core-error-lib",
+    "hs-core-compositor-binder-common",
+    "hs-core-layout-service-protos",
+    "hs-core-layout-service-nginx",
+    "um-token-validator",
+    "hs-core-rust-gql-gateway",
+    "hs-core-state-machine",
+    "hs-k8s-app-inventory",
+    "hs-core-apis-panic-framework",
+    "hs-core-commons",
+    "seceng-gateway-enrich-service",
+    "seceng-gateway-dummy-service",
+    "harness-ng-projects",
+    "retool-applications",
+    "hs-core-client-prefetch-protos",
+    "seceng-gateway-enforce-builder-service",
+    "hs-core-tracer-service",
+    "hs-core-layout-rule-engine",
+    "hs-core-layout-rule-generator",
+)
+
+
+class RepositoryCacheError(ValueError):
+    pass
+
+
+class RepositoryFileNotFound(RepositoryCacheError):
+    pass
+
+
+class RepositoryCache:
+    def __init__(self, root: str, token: str = "", refresh_seconds: int = 300, *, read_only: bool = True):
+        self.root = Path(root).expanduser().resolve()
+        self.read_only = read_only
+        if not read_only:
+            self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self._token = token
+        self.refresh_seconds = refresh_seconds
+        self._stop = threading.Event()
+        self._worker: threading.Thread | None = None
+
+    def _repo(self, repo: str) -> Path:
+        if repo not in APPROVED_REPOSITORIES:
+            raise RepositoryCacheError("Repository is outside the approved Hotstar cache registry.")
+        path = self.root / (repo + ".git")
+        if path.is_symlink():
+            raise RepositoryCacheError("Repository cache must not be a symbolic link.")
+        return path
+
+    @contextmanager
+    def _locked(self, repo: str):
+        if self.read_only:
+            raise RepositoryCacheError(
+                "Investigation cache is strictly read-only; only the internal refresh worker can update it."
+            )
+        # flock coordinates workers across processes as well as concurrent agents.
+        self._repo(repo)
+        with (self.root / (repo + ".lock")).open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock, fcntl.LOCK_UN)
+
+    def _run(self, repo: str, *args: str, network: bool = False, allowed_codes=(0,)) -> bytes:  # noqa: C901
+        # No investigation can checkout/reset/stash/merge or move refs directly.
+        # After initial bare creation, fetch is the only Git mutation permitted.
+        if not args or args[0] not in {
+            "init",
+            "fetch",
+            "ls-remote",
+            "rev-parse",
+            "cat-file",
+            "show",
+            "ls-tree",
+            "grep",
+            "diff",
+        }:
+            raise RepositoryCacheError("Only fetch and read-only Git commands are permitted in the shared cache.")
+        if self.read_only and (network or args[0] in {"init", "fetch", "ls-remote"}):
+            raise RepositoryCacheError(
+                "Investigation cache is strictly read-only; network fetches belong to the internal refresh worker."
+            )
+        path = self._repo(repo)
+        if args[0] == "init" and (path / "HEAD").exists():
+            raise RepositoryCacheError("An existing shared repository cannot be reinitialized.")
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env.pop("GITHUB_PAT", None)
+        env.update(GIT_TERMINAL_PROMPT="0", GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
+        if self.read_only:
+            env["GIT_OPTIONAL_LOCKS"] = "0"
+        ca = os.environ.get("REQUESTS_CA_BUNDLE")
+        if ca:
+            env["GIT_SSL_CAINFO"] = ca
+        command = [
+            "git",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "credential.helper=",
+            "-c",
+            "gc.auto=0",
+            "-c",
+            "maintenance.auto=false",
+            "-c",
+            "protocol.file.allow=never",
+            "--git-dir=" + str(path),
+            *args,
+        ]
+        # The askpass program contains no credentials; PAT exists only in the
+        # network subprocess environment, never URL, argv, logs or Git config.
+        with tempfile.TemporaryDirectory(prefix="repository-auth-") as temp:
+            if network:
+                helper = Path(temp) / "askpass"
+                helper.write_text(
+                    (
+                        '#!/bin/sh\ncase "$1" in *Username*) printf '
+                        '"%s\\n" x-access-token ;; *) printf "%s\\n" '
+                        '"$GITHUB_PAT" ;; esac\n'
+                    )
+                )
+                helper.chmod(0o700)
+                env.update(GIT_ASKPASS=str(helper), GITHUB_PAT=self._token)
+            try:
+                # Spool output to disk so broad grep results cannot exhaust RAM.
+                with tempfile.TemporaryFile() as output:
+                    result = subprocess.run(
+                        command, env=env, stdout=output, stderr=subprocess.PIPE, timeout=180 if network else 30, check=False
+                    )
+                    if result.returncode not in allowed_codes:
+                        # Git stderr may contain credentials or response headers.
+                        raise RepositoryCacheError(
+                            f"Git {args[0]} failed for hotstar/{repo} (exit {result.returncode}). "
+                            "Check repository access/connectivity."
+                        )
+                    output.seek(0)
+                    data = output.read(2_000_001)
+                    if len(data) > 2_000_000:
+                        raise RepositoryCacheError("Repository result exceeds 2 MB; narrow the file or search path.")
+                    return data
+            except (subprocess.TimeoutExpired, OSError) as error:
+                raise RepositoryCacheError(f"Git {args[0]} could not complete for hotstar/{repo}.") from error
+
+    def _url(self, repo: str) -> str:
+        return f"https://github.com/hotstar/{repo}.git"
+
+    def _initialize(self, repo: str):
+        path = self._repo(repo)
+        if not (path / "HEAD").exists():
+            self._run(repo, "init", "--bare", str(path))
+
+    def refresh(self, repo: str, *, force: bool = False) -> str:
+        with self._locked(repo):
+            self._initialize(repo)
+            marker = self._repo(repo) / "cache-refreshed"
+            if not force and marker.exists() and time.time() - marker.stat().st_mtime < self.refresh_seconds:
+                return self._commit(repo, "refs/cache/default")
+            with repository_refresh("fetch" if marker.exists() else "clone"):
+                advertised = self._run(repo, "ls-remote", "--symref", self._url(repo), "HEAD", network=True).decode()
+                match = re.search(r"^ref: (refs/heads/[^\s]+)\s+HEAD$", advertised, re.MULTILINE)
+                if not match:
+                    raise RepositoryCacheError(f"Default branch could not be resolved for hotstar/{repo}.")
+                self._run(
+                    repo,
+                    "fetch",
+                    "--no-tags",
+                    "--depth=1",
+                    self._url(repo),
+                    "+" + match[1] + ":refs/cache/default",
+                    "+" + match[1] + ":refs/remotes/origin/" + match[1].removeprefix("refs/heads/"),
+                    network=True,
+                )
+                commit = self._commit(repo, "refs/cache/default")
+                # Automatic GC is disabled; old objects survive without manually
+                # moving or creating refs on behalf of an investigation.
+                marker.write_text(match[1] + "\n")
+                return commit
+
+    def _commit(self, repo: str, ref: str) -> str:
+        commit = self._run(repo, "rev-parse", "--verify", ref + "^{commit}").decode().strip()
+        if not re.fullmatch("[0-9a-f]{40}", commit):
+            raise RepositoryCacheError("Invalid resolved commit.")
+        return commit
+
+    def resolve(self, repo: str, ref: str = "HEAD") -> str:  # noqa: C901
+        if self.read_only:
+            if ref == "HEAD":
+                return self._commit(repo, "refs/cache/default")
+            if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_./-]{0,199}", ref) or ".." in ref:
+                raise RepositoryCacheError("Use HEAD, a commit SHA, or an exact branch/tag name.")
+            candidates = (
+                [ref]
+                if re.fullmatch("[0-9a-fA-F]{7,40}", ref) or ref.startswith(("refs/heads/", "refs/tags/"))
+                else [
+                    "refs/remotes/origin/" + ref,
+                    "refs/heads/" + ref,
+                    "refs/tags/" + ref,
+                ]
+            )
+            for candidate in candidates:
+                try:
+                    return self._commit(repo, candidate)
+                except RepositoryCacheError:
+                    continue
+            raise RepositoryCacheError("Revision is not cached; use remote readers. Investigation cache cannot fetch it.")
+        if ref == "HEAD":
+            return self.refresh(repo)
+        if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_./-]{0,199}", ref) or ".." in ref or "@{" in ref:
+            raise RepositoryCacheError("Use HEAD, a commit SHA, or an exact branch/tag name.")
+        with self._locked(repo):
+            self._initialize(repo)
+            if re.fullmatch("[0-9a-fA-F]{7,40}", ref):
+                try:
+                    return self._commit(repo, ref)
+                except RepositoryCacheError:
+                    if len(ref) != 40:
+                        raise RepositoryCacheError(
+                            "Uncached historical revisions require the full 40-character commit SHA."
+                        ) from None
+            candidates = (
+                [ref]
+                if ref.startswith(("refs/heads/", "refs/tags/"))
+                else ([ref] if re.fullmatch("[0-9a-fA-F]{40}", ref) else ["refs/heads/" + ref, "refs/tags/" + ref])
+            )
+            for candidate in candidates:
+                try:
+                    self._run(repo, "fetch", "--no-tags", "--depth=1", self._url(repo), candidate, network=True)
+                    commit = self._commit(repo, "FETCH_HEAD")
+                    return commit
+                except RepositoryCacheError:
+                    continue
+            raise RepositoryCacheError(f"Revision could not be fetched for hotstar/{repo}.")
+
+    @staticmethod
+    def validate_path(path: str, *, allow_empty: bool = False):
+        if (
+            (not path and not allow_empty)
+            or path.startswith("/")
+            or any(p in {".", "..", ".git"} for p in path.split("/"))
+            or "\\" in path
+            or "\x00" in path
+        ):
+            raise RepositoryCacheError("Use a safe repository-relative path.")
+
+    def read_file(self, repo: str, commit: str, path: str) -> tuple[str, str]:
+        self.validate_path(path)
+        entry = self._run(repo, "ls-tree", "-z", commit, "--", ":(literal)" + path)
+        if not entry or not entry.startswith((b"100644 ", b"100755 ")):
+            raise RepositoryFileNotFound(f"No regular text file at {path} in commit {commit}.")
+        spec = commit + ":" + path
+        if int(self._run(repo, "cat-file", "-s", spec)) > 2_000_000:
+            raise RepositoryCacheError("File exceeds the 2 MB text evidence limit.")
+        body = self._run(repo, "show", spec)
+        if b"\x00" in body:
+            raise RepositoryCacheError("Binary files are not code evidence.")
+        try:
+            text = body.decode("utf-8")
+        except UnicodeError as error:
+            raise RepositoryCacheError("File is not UTF-8 text.") from error
+        blob = self._run(repo, "rev-parse", spec).decode().strip()
+        return text, blob
+
+    def search(self, repo: str, commit: str, query: str, path: str = "") -> str:
+        self.validate_path(path, allow_empty=True)
+        paths = [":(literal)" + path] if path else []
+        # Exclude wiki pages from ordinary implementation searches.
+        if not path.startswith("wiki"):
+            paths.extend([":(exclude)wiki/**", ":(exclude)**/wiki/**"])
+        raw = self._run(repo, "grep", "-n", "-I", "-i", "-F", "-e", query, commit, "--", *paths, allowed_codes=(0, 1)).decode(
+            "utf-8", errors="replace"
+        )
+        lines = raw.splitlines()
+        shown = [line[:600] for line in lines[:35]]
+        return (
+            f"Local Git cache: hotstar/{repo}; commit: {commit}\n"
+            + ("\n".join(shown) if shown else "No literal matches in this revision and path.")
+            + (f"\nShowing 35 of {len(lines)} matching lines; narrow the path or term." if len(lines) > 35 else "")
+        )
+
+    def list_files(self, repo: str, commit: str, path: str = "", pattern: str = "", offset: int = 0, limit: int = 100) -> dict:
+        self.validate_path(path, allow_empty=True)
+        if offset < 0 or not 1 <= limit <= 100:
+            raise RepositoryCacheError("Use a nonnegative offset and a limit between 1 and 100.")
+        paths = ["--", ":(literal)" + path] if path else []
+        raw = self._run(repo, "ls-tree", "-r", "-z", "--name-only", commit, *paths)
+        files = [name.decode("utf-8", errors="replace") for name in raw.split(b"\x00") if name]
+        if pattern:
+            files = [name for name in files if fnmatch.fnmatchcase(name, pattern)]
+        selected = files[offset : offset + limit]
+        return {
+            "repo": "hotstar/" + repo,
+            "commit": commit,
+            "files": selected,
+            "total_matches": len(files),
+            "next_offset": offset + limit if offset + limit < len(files) else None,
+        }
+
+    def diff(self, repo: str, base: str, head: str, path: str = "") -> str:
+        self.validate_path(path, allow_empty=True)
+        paths = [":(literal)" + path] if path else []
+        raw = self._run(
+            repo,
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-renames",
+            "--no-color",
+            "--unified=3",
+            base,
+            head,
+            "--",
+            *paths,
+        ).decode("utf-8", errors="replace")
+        return (
+            f"Repo: hotstar/{repo}\nBase commit: {base}\nHead commit: {head}\n"
+            + (raw[:12000] or "No differences in this scope.")
+            + ("\nDiff shortened; narrow path to inspect the remaining changes." if len(raw) > 12000 else "")
+        )
+
+    def start(self):  # noqa: C901
+        if self.read_only:
+            raise RepositoryCacheError("Only the internal refresh worker may start repository refreshes.")
+        if self._worker is not None:
+            return
+        ready_repos = {repo for repo in APPROVED_REPOSITORIES if (self._repo(repo) / "cache-refreshed").exists()}
+        repository_counts(len(ready_repos), len(APPROVED_REPOSITORIES))
+
+        def refresh_all():
+            while not self._stop.is_set():
+                ready = 0
+                for repo in APPROVED_REPOSITORIES:
+                    if self._stop.is_set():
+                        return
+                    try:
+                        self.refresh(repo)
+                        ready += 1
+                        ready_repos.add(repo)
+                        repository_counts(len(ready_repos), len(APPROVED_REPOSITORIES))
+                    except RepositoryCacheError as error:
+                        try:
+                            self._commit(repo, "refs/cache/default")
+                            ready_repos.add(repo)
+                        except RepositoryCacheError:
+                            ready_repos.discard(repo)
+                        repository_counts(len(ready_repos), len(APPROVED_REPOSITORIES))
+                        logger.warning("Repository cache refresh: %s", error)
+                logger.debug("Repository cache refresh complete: %d/%d repositories ready", ready, len(APPROVED_REPOSITORIES))
+                self._stop.wait(self.refresh_seconds)
+
+        self._worker = threading.Thread(target=refresh_all, name="repository-cache", daemon=True)
+        self._worker.start()
+
+    def close(self):
+        self._stop.set()

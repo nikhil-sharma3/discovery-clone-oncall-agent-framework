@@ -1,4 +1,5 @@
 """A shared research spending stop, independent of the disabled hourly limiter."""
+
 from agents.exceptions import MaxTurnsExceeded
 
 from src.llm.run_context import current_request_context

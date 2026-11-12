@@ -1,0 +1,8 @@
+[flake8]
+exclude = .git,.venv,venv,.repository-cache,repository-cache,.local-certs,__pycache__,build,dist,htmlcov
+max-line-length = 127
+max-complexity = 10
+# Keep compatibility with the repository's automated formatter.
+extend-ignore = E203,W503
+# Preserve exact multiline LLM prompt text; ordinary source still has a 127-column limit.
+per-file-ignores = src/services/core/native_sql_prompts.py:E501

@@ -31,16 +31,21 @@ def create_gql_context_tools() -> list[ToolDef]:
             "snapshots are version-sensitive; this is not current loaded-schema or runtime proof."
         ]
         for topic in dict.fromkeys(topics):
-            sections.append(
-                f"Topic: {topic}\n"
-                + (_ROOT / f"{topic}.md").read_text(encoding="utf-8")
-            )
+            sections.append(f"Topic: {topic}\n" + (_ROOT / f"{topic}.md").read_text(encoding="utf-8"))
         return "\n\n---\n\n".join(sections)
 
     return [
         ToolDef(
             name="read_gql_context",
-            description="Read selected GQL architecture references: query_flow, hive_schema, configuration, custom_plugins, resilience_metrics, deployment, debugging. Covers PComp/binder boundaries, Hive, file config, custom CB/cache and sidecar/standalone modes without an upstream Rust code tour.",
+            description=(
+                "Read selected GQL architecture references: "
+                "query_flow, hive_schema, configuration, "
+                "custom_plugins, resilience_metrics, "
+                "deployment, debugging. Covers PComp/binder "
+                "boundaries, Hive, file config, custom "
+                "CB/cache and sidecar/standalone modes "
+                "without an upstream Rust code tour."
+            ),
             args_schema=GqlContextArgs,
             func=read_gql_context,
             agent_roles=list(get_args(AgentRole)),

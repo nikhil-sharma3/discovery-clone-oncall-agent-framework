@@ -11,9 +11,7 @@ from src.agents.tools.remote_mcp_tools import (
     _model_from_json_schema,
 )
 
-_SERVICE_AGENT_ROLES = [
-    "pcomp", "gql_router", "layout_service", "auth_services", "deployment", "launchdarkly", "core"
-]
+_SERVICE_AGENT_ROLES = ["pcomp", "gql_router", "layout_service", "auth_services", "deployment", "launchdarkly", "core"]
 logger = logging.getLogger(__name__)
 
 
@@ -78,7 +76,7 @@ class CoralogixPromqlRangeInput(BaseModel):
     limit: int = Field(default=100, ge=1, le=200)
 
 
-def create_coralogix_tools(client) -> list[ToolDef]:
+def create_coralogix_tools(client) -> list[ToolDef]:  # noqa: C901
     if not client:
         return []
     env_label = client.config.environment
@@ -108,9 +106,7 @@ def create_coralogix_tools(client) -> list[ToolDef]:
     for remote_name, remote_tool in client.discovered_read_tools.items():
         input_schema = getattr(remote_tool, "inputSchema", None) or {}
         try:
-            args_schema = _model_from_json_schema(
-                f"Coralogix{env_label.title()}{len(tools)}Args", input_schema
-            )
+            args_schema = _model_from_json_schema(f"Coralogix{env_label.title()}{len(tools)}Args", input_schema)
         except (RecursionError, TypeError, ValueError) as exc:
             logger.warning(
                 "[coralogix_%s_mcp] skipping unsupported tool schema tool=%s: %s",
@@ -123,14 +119,10 @@ def create_coralogix_tools(client) -> list[ToolDef]:
         if any(tool.name == tool_name for tool in tools):
             digest = hashlib.sha256(remote_name.encode()).hexdigest()[:8]
             tool_name = f"{tool_name[:55]}_{digest}"
-        remote_description = str(
-            getattr(remote_tool, "description", "") or ""
-        ).strip()[:1000]
+        remote_description = str(getattr(remote_tool, "description", "") or "").strip()[:1000]
 
         def invoke(_remote_name=remote_name, **arguments):
-            arguments = {
-                key: value for key, value in arguments.items() if value is not None
-            }
+            arguments = {key: value for key, value in arguments.items() if value is not None}
             return client.call_discovered_tool(_remote_name, arguments)
 
         description = (

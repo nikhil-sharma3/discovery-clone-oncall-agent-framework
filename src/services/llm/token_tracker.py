@@ -6,16 +6,16 @@ The per-request shape mirrors the SDK's ``raw_usage`` response so callers can
 read the canonical token breakdown without our app duplicating it.
 """
 
+import hashlib
 import json
+import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from typing import Any, Optional
 
-_token_tracker_ctx: ContextVar[Optional["TokenTracker"]] = ContextVar(
-    "token_tracker", default=None
-)
-_MAX_AUDIT_CAPTURE_CHARS = 250_000
+_token_tracker_ctx: ContextVar[Optional["TokenTracker"]] = ContextVar("token_tracker", default=None)
+_MAX_AUDIT_CAPTURE_CHARS = 8_192
 
 
 def _jsonable(value: Any) -> Any:
@@ -34,18 +34,22 @@ def _jsonable(value: Any) -> Any:
     return str(value)
 
 
-def capture_debug_value(value: Any) -> Any:
+def capture_debug_value(value: Any, limit: int = _MAX_AUDIT_CAPTURE_CHARS) -> Any:
     if value is None:
         return None
     normalized = _jsonable(value)
     serialized = json.dumps(normalized, ensure_ascii=False, default=str)
-    if len(serialized) <= _MAX_AUDIT_CAPTURE_CHARS:
+    if len(serialized) <= limit:
         return normalized
-    return {
+    captured = {
         "truncated": True,
         "original_chars": len(serialized),
-        "excerpt": serialized[:_MAX_AUDIT_CAPTURE_CHARS],
+        "excerpt": serialized[: max(0, limit - 128)],
     }
+    # JSON escapes inside the excerpt can otherwise exceed the intended budget.
+    while len(json.dumps(captured, ensure_ascii=False)) > limit and captured["excerpt"]:
+        captured["excerpt"] = captured["excerpt"][: len(captured["excerpt"]) // 2]
+    return captured
 
 
 def _cache_write_tokens(raw_usage: dict[str, Any] | None) -> int:
@@ -75,6 +79,39 @@ class TokenTracker:
 
     def __init__(self):
         self.llm_requests: list[dict[str, Any]] = []
+        mode = os.getenv("AUDIT_CAPTURE_MODE", "compact").lower()
+        self.capture_mode = mode if mode in {"compact", "full", "off"} else "compact"
+        try:
+            self.capture_limit = max(4096, min(1_048_576, int(os.getenv("AUDIT_MAX_CAPTURE_CHARS", "65536"))))
+        except ValueError:
+            self.capture_limit = 65_536
+        self.capture_used = 0
+        self.capture_shortened = False
+        self._prompts: dict[str, str] = {}
+        self._catalogs: dict[str, str] = {}
+
+    def capture(self, value: Any) -> Any:
+        if value is None or self.capture_mode == "off":
+            return None
+        remaining = self.capture_limit - self.capture_used
+        if remaining < 128:
+            self.capture_shortened = True
+            return None
+        captured = capture_debug_value(value, min(remaining, 32768 if self.capture_mode == "full" else 8192))
+        self.capture_used += len(json.dumps(captured, ensure_ascii=False, default=str))
+        self.capture_shortened |= isinstance(captured, dict) and captured.get("truncated") is True
+        return captured
+
+    def _once(self, value: Any, catalog: dict[str, str], prefix: str) -> tuple[str | None, Any]:
+        if value is None or self.capture_mode == "off":
+            return None, None
+        serialized = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
+        key = hashlib.sha256(serialized.encode()).hexdigest()
+        if key in catalog:
+            return catalog[key], None
+        ref = f"{prefix}-{len(catalog) + 1}"
+        catalog[key] = ref
+        return ref, self.capture(value)
 
     def track_request(
         self,
@@ -92,32 +129,34 @@ class TokenTracker:
         status: str = "completed",
         error: str | None = None,
     ) -> None:
-        self.llm_requests.append({
-            "service": service,
-            "model": model,
-            "response_id": response_id,
-            "raw_usage": raw_usage,
-            "tools_called": list(tools_called or []),
-            "response_text": capture_debug_value(response_text or ""),
-            "system_prompt": capture_debug_value(system_prompt),
-            "input_items": capture_debug_value(input_items),
-            "input_items_mode": input_items_mode,
-            "tools_available": capture_debug_value(tools_available or []),
-            "status": status,
-            "error": capture_debug_value(error),
-        })
+        prompt_ref, prompt = self._once(system_prompt, self._prompts, "prompt")
+        tools_ref, tools = self._once(tools_available, self._catalogs, "tools")
+        self.llm_requests.append(
+            {
+                "service": service,
+                "model": model,
+                "response_id": response_id,
+                "raw_usage": raw_usage,
+                "tools_called": list(tools_called or []),
+                "response_text": self.capture(response_text or ""),
+                "system_prompt": prompt,
+                "system_prompt_ref": prompt_ref,
+                "input_items": self.capture(input_items),
+                "input_items_mode": input_items_mode,
+                "tools_available": tools,
+                "tools_available_ref": tools_ref,
+                "status": status,
+                "error": capture_debug_value(error, 512),
+            }
+        )
 
     def get_totals(self) -> dict[str, Any]:
         requests = list(self.llm_requests)
         return {
             "total_input_tokens": sum(_input_tokens(r["raw_usage"]) for r in requests),
             "total_output_tokens": sum(_output_tokens(r["raw_usage"]) for r in requests),
-            "total_cache_creation_input_tokens": sum(
-                _cache_write_tokens(r["raw_usage"]) for r in requests
-            ),
-            "total_cache_read_input_tokens": sum(
-                _cache_read_tokens(r["raw_usage"]) for r in requests
-            ),
+            "total_cache_creation_input_tokens": sum(_cache_write_tokens(r["raw_usage"]) for r in requests),
+            "total_cache_read_input_tokens": sum(_cache_read_tokens(r["raw_usage"]) for r in requests),
             "llm_requests": requests,
         }
 

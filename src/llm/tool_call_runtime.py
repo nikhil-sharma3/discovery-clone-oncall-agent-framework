@@ -12,11 +12,10 @@ from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 from agents import RunContextWrapper
-
-from src.agents.tools.tool_def import ToolDef
 from src.agents.tool_selection import is_discovered_mcp_tool, mcp_provider_for_tool
-from src.llm.run_context import AgentRunContext, current_request_context
+from src.agents.tools.tool_def import ToolDef
 from src.llm.progress import report_progress
+from src.llm.run_context import AgentRunContext, current_request_context
 from src.services.metrics import track_tool_call
 
 logger = logging.getLogger(__name__)
@@ -24,7 +23,22 @@ logger = logging.getLogger(__name__)
 QuotaMap = dict[str, tuple[int, str, str]]
 
 _DEDUPABLE_TOOLS = frozenset(
-    {"search_knowledge", "search_atlassian", "search_jira", "search_confluence", "read_auth_context", "read_pcomp_context", "read_layout_context", "read_gql_context", "read_hive_schema", "ld_list_projects", "ld_list_environments", "ld_list_flags", "ld_get_flag", "ld_get_segment"}
+    {
+        "search_knowledge",
+        "search_atlassian",
+        "search_jira",
+        "search_confluence",
+        "read_auth_context",
+        "read_pcomp_context",
+        "read_layout_context",
+        "read_gql_context",
+        "read_hive_schema",
+        "ld_list_projects",
+        "ld_list_environments",
+        "ld_list_flags",
+        "ld_get_flag",
+        "ld_get_segment",
+    }
 )
 _LEARNING_ID_RE = re.compile(r"(?m)^learning_id:\s*(\S+)\s*$")
 _LEARNING_TITLE_RE = re.compile(r"(?m)^##\s+(.+?)\s*$")
@@ -40,9 +54,7 @@ def _cache_key(tool_name: str, arguments: dict[str, Any]) -> str:
 
 
 def _known_learning_notice(learnings: dict[str, str]) -> str:
-    items = "\n".join(
-        f"- {title} (id={learning_id})" for learning_id, title in learnings.items()
-    )
+    items = "\n".join(f"- {title} (id={learning_id})" for learning_id, title in learnings.items())
     return (
         "These approved learnings are already available to the top-level "
         "agent; their full content is not resent:\n"
@@ -116,7 +128,9 @@ def _dedup_result(
 
     normalized = {k: v for k, v in arguments.items() if v is not None}
     if tool.name.startswith("sourcebot_") and "repo" in normalized:
-        normalized["repo"] = str(normalized["repo"]).removeprefix("https://").removeprefix("github.com/").removeprefix("hotstar/")
+        normalized["repo"] = (
+            str(normalized["repo"]).removeprefix("https://").removeprefix("github.com/").removeprefix("hotstar/")
+        )
     key = _cache_key(tool.name, normalized)
     shared_cache = state.setdefault("_read_tool_cache", {})
     cached = shared_cache.get(key)
@@ -140,7 +154,7 @@ def _dedup_result(
             "use the response you already have.)"
         )
     )
-    logger.info("[tool] %s dedup_hit key=%s prev_len=%d", tool.name, key, len(cached))
+    logger.debug("[tool] %s dedup_hit key=%s prev_len=%d", tool.name, key, len(cached))
     tool_log.append(
         {
             "tool": tool.name,
@@ -164,7 +178,7 @@ def _consume_quota(tool_name: str, quotas: QuotaMap | None, state: dict) -> str 
     return None
 
 
-async def invoke_tool(
+async def invoke_tool(  # noqa: C901
     ctx: RunContextWrapper[AgentRunContext],
     tool: ToolDef,
     arguments: dict[str, Any],
@@ -210,9 +224,7 @@ async def invoke_tool(
 
     status = (
         "failure"
-        if result_lower.startswith(
-            ("error:", "tool error(", "mcp tool reported an error", "tool execution failed")
-        )
+        if result_lower.startswith(("error:", "tool error(", "mcp tool reported an error", "tool execution failed"))
         else "success"
     )
     track_tool_call(tool.name, status, time.monotonic() - started)
@@ -225,7 +237,7 @@ async def invoke_tool(
     if quotas and tool.name in quotas:
         maximum, key, label = quotas[tool.name]
         quota_info = f" {label}={state.get(key, 0)}/{maximum}"
-    logger.info("[tool] %s output_len=%d%s", tool.name, len(result), quota_info)
+    logger.debug("[tool] %s output_len=%d%s", tool.name, len(result), quota_info)
     report_progress(
         request_context.progress_callback,
         "tool",

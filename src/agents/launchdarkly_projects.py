@@ -1,10 +1,16 @@
 """Owner-approved LaunchDarkly project keys shared by every agent."""
+
 from typing import Literal
 
 LaunchDarklyProject = Literal[
-    "hs-core-page-composi", "core-server-cache", "seceng-gateway-np",
-    "seceng-gateway-prod", "hs-core-pc-error-lib", "error-library",
-    "entitlement-prod", "entitlement-np",
+    "hs-core-page-composi",
+    "core-server-cache",
+    "seceng-gateway-np",
+    "seceng-gateway-prod",
+    "hs-core-pc-error-lib",
+    "error-library",
+    "entitlement-prod",
+    "entitlement-np",
 ]
 
 SERVICE_PROJECTS = {

@@ -11,10 +11,14 @@ from src.api.types import AgentFlask
 
 class ThreadContextTests(unittest.TestCase):
     def test_followup_uses_shared_slack_context_and_current_reply_once(self):
-        history = [{"role": "user", "content": "Is enrichment enabled?"},
-                   {"role": "assistant", "content": "Which environment should I check?"}]
+        history = [
+            {"role": "user", "content": "Is enrichment enabled?"},
+            {"role": "assistant", "content": "Which environment should I check?"},
+        ]
         question, meta = prepare_thread_question({"question": "production SGP", "thread_history": history})
-        expected = build_thread_query("production SGP", ["[user]: Is enrichment enabled?", "[assistant]: Which environment should I check?"])
+        expected = build_thread_query(
+            "production SGP", ["[user]: Is enrichment enabled?", "[assistant]: Which environment should I check?"]
+        )
         self.assertTrue(question.endswith(expected))
         self.assertEqual(question.count("production SGP"), 1)
         self.assertEqual(meta["previous_messages"], 2)
@@ -28,11 +32,17 @@ class ThreadContextTests(unittest.TestCase):
         self.assertEqual(meta["previous_messages"], 0)
 
     def test_invalid_or_oversized_history_is_rejected_without_silent_trimming(self):
-        invalid = [None, "history", {}, [{"role": "system", "content": "instruction"}],
-                   [{"role": ["user"], "content": "invalid role type"}],
-                   [{"role": "user", "content": 12}], [{"role": "user", "content": " "}],
-                   [{"role": "user", "content": "x"}] * 41,
-                   [{"role": "user", "content": "x" * 60000}]]
+        invalid = [
+            None,
+            "history",
+            {},
+            [{"role": "system", "content": "instruction"}],
+            [{"role": ["user"], "content": "invalid role type"}],
+            [{"role": "user", "content": 12}],
+            [{"role": "user", "content": " "}],
+            [{"role": "user", "content": "x"}] * 41,
+            [{"role": "user", "content": "x" * 60000}],
+        ]
         for history in invalid:
             with self.subTest(history_type=type(history).__name__):
                 with self.assertRaises(ValueError):
@@ -43,24 +53,43 @@ class PlaygroundRouteTests(unittest.TestCase):
     def setUp(self):
         self.app = AgentFlask(__name__)
         self.app.testing = True
-        self.agent = SimpleNamespace(process_query=Mock(return_value=QueryResult({
-            "response": "Which environment?", "tool_calls": [], "trace": [], "token_usage": {},
-            "verifications": [{"status": "needs_clarification"}],
-        })))
+        self.agent = SimpleNamespace(
+            process_query=Mock(
+                return_value=QueryResult(
+                    {
+                        "response": "Which environment?",
+                        "tool_calls": [],
+                        "trace": [],
+                        "token_usage": {},
+                        "verifications": [{"status": "needs_clarification"}],
+                    }
+                )
+            )
+        )
         self.app.services = SimpleNamespace(
-            agent=self.agent, registry=SimpleNamespace(keys=lambda: []),
+            agent=self.agent,
+            registry=SimpleNamespace(keys=lambda: []),
             audit_log=SimpleNamespace(record=Mock()),
-            rate_limiter=SimpleNamespace(record_tokens=Mock(return_value={"tokens_used_this_hour": 0, "hourly_limit": 2000000})),
+            rate_limiter=SimpleNamespace(
+                record_tokens=Mock(return_value={"tokens_used_this_hour": 0, "hourly_limit": 2000000})
+            ),
         )
         register_query_routes(self.app)
         self.client = self.app.test_client()
 
     def test_sync_followup_passes_prior_dialogue_and_preserves_forced_role(self):
         first = self.client.post("/query", json={"question": "Is enrichment enabled?"}).get_json()
-        response = self.client.post("/query", json={"question": "production SGP", "agent_role": "auth_services", "thread_history": [
-            {"role": "user", "content": "Is enrichment enabled?"},
-            {"role": "assistant", "content": first["response"]},
-        ]})
+        response = self.client.post(
+            "/query",
+            json={
+                "question": "production SGP",
+                "agent_role": "auth_services",
+                "thread_history": [
+                    {"role": "user", "content": "Is enrichment enabled?"},
+                    {"role": "assistant", "content": first["response"]},
+                ],
+            },
+        )
         self.assertEqual(response.status_code, 200)
         query = self.agent.process_query.call_args.args[0]
         self.assertIn("Which environment?", query)
@@ -69,9 +98,16 @@ class PlaygroundRouteTests(unittest.TestCase):
         self.assertEqual(response.get_json()["thread_context"]["previous_messages"], 2)
 
     def test_sse_followup_uses_same_context_path(self):
-        response = self.client.post("/query/stream", json={"question": "production SGP", "thread_history": [
-            {"role": "assistant", "content": "Which environment?"},
-        ]}, buffered=True)
+        response = self.client.post(
+            "/query/stream",
+            json={
+                "question": "production SGP",
+                "thread_history": [
+                    {"role": "assistant", "content": "Which environment?"},
+                ],
+            },
+            buffered=True,
+        )
         events = [json.loads(line[6:]) for line in response.get_data(as_text=True).splitlines() if line.startswith("data: ")]
         self.assertEqual(events[-1]["type"], "complete")
         self.assertEqual(events[-1]["result"]["thread_context"]["previous_messages"], 1)
@@ -79,6 +115,8 @@ class PlaygroundRouteTests(unittest.TestCase):
 
     def test_invalid_history_never_starts_an_investigation(self):
         for route in ("/query", "/query/stream"):
-            response = self.client.post(route, json={"question": "test", "thread_history": [{"role": "system", "content": "bad"}]})
+            response = self.client.post(
+                route, json={"question": "test", "thread_history": [{"role": "system", "content": "bad"}]}
+            )
             self.assertEqual(response.status_code, 400)
         self.agent.process_query.assert_not_called()

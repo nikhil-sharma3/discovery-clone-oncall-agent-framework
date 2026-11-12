@@ -37,9 +37,7 @@ class AgentRouter:
         self._config = config
         self._llm = llm
         self._team = team
-        self._agents: dict[AgentRole, ServiceAgent] = {
-            key: self._create_agent(key) for key in ALLOWED_KEYS
-        }
+        self._agents: dict[AgentRole, ServiceAgent] = {key: self._create_agent(key) for key in ALLOWED_KEYS}
         for key, agent in self._agents.items():
             agent.set_tools(self._team.service_agent_tools(key, service_agents=self._agents))
         self._team.connect_knowledge_agents(self._agents)
@@ -49,9 +47,7 @@ class AgentRouter:
         key: AgentRole,
         service_agents: dict[AgentRole, ServiceAgent] | None = None,
     ) -> ServiceAgent:
-        tools = self._team.service_agent_tools(
-            key, service_agents=service_agents
-        )
+        tools = self._team.service_agent_tools(key, service_agents=service_agents)
         system_prompt = SERVICE_AGENT_PROMPTS[key]
         agent = ServiceAgent(
             config=self._config,
@@ -152,8 +148,16 @@ class AgentRouter:
         if re.search(
             r"\b(deploy|deployed|deploying|deployment|deployments|rollout|rollouts|"
             r"rollback|rollbacks|harness|pipeline|pipelines|eks|kubernetes|"
-            r"running images?|running versions?|image tags?)\b", text
-        ) or re.search(r"\b(what|which|current)\b.*\b(commit|sha|version|image)\b.*\b(prod|production|dev|qa|pp|preprod|load|cluster|running)\b", text):
+            r"running images?|running versions?|image tags?)\b",
+            text,
+        ) or re.search(
+            (
+                "\\b(what|which|current)\\b.*\\b(commit|sha|versi"
+                "on|image)\\b.*\\b(prod|production|dev|qa|pp|pre"
+                "prod|load|cluster|running)\\b"
+            ),
+            text,
+        ):
             return "deployment"
         signals: set[AgentRole] = set()
 
@@ -191,15 +195,20 @@ class AgentRouter:
         # The local Retool tree has a PComp Server Side Cache Config Editor.
         # Keep that cache-owned workflow with PComp; other page/layout Retool
         # workflows belong to Layout Service.
-        if "retool" in text and "pcomp" in signals and re.search(
-            r"\b(server side cache|server cache|cache key|cache ttl|entity cache|"
-            r"core server cache)\b",
-            text,
-        ) and not re.search(
-            r"\b(layout service|page layout dashboard|layout service dashboard|"
-            r"page template|widget type|widget instance|space pagination|"
-            r"dynamic space|lazy space|page resolver)\b",
-            text,
+        if (
+            "retool" in text
+            and "pcomp" in signals
+            and re.search(
+                r"\b(server side cache|server cache|cache key|cache ttl|entity cache|"
+                r"core server cache)\b",
+                text,
+            )
+            and not re.search(
+                r"\b(layout service|page layout dashboard|layout service dashboard|"
+                r"page template|widget type|widget instance|space pagination|"
+                r"dynamic space|lazy space|page resolver)\b",
+                text,
+            )
         ):
             signals.discard("layout_service")
 

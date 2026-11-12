@@ -44,9 +44,7 @@ class HiveSchemaTests(unittest.TestCase):
 
     def test_get_is_authenticated_read_only_cached_and_no_redirects(self):
         client = self.client()
-        with patch(
-            "src.integrations.hive_schema_client.requests.get", return_value=response()
-        ) as get:
+        with patch("src.integrations.hive_schema_client.requests.get", return_value=response()) as get:
             first = client.get("dev")
             self.assertIs(first, client.get("dev"))
         get.assert_called_once_with(
@@ -62,12 +60,8 @@ class HiveSchemaTests(unittest.TestCase):
         self.assertNotIn(TOKEN, repr(HiveCdnTarget(URL, TOKEN)))
 
     def test_environment_credentials_do_not_cross_targets(self):
-        client = HiveSchemaClient(
-            {"dev": HiveCdnTarget(URL, "dev-key"), "qa": HiveCdnTarget(URL, "qa-key")}
-        )
-        with patch(
-            "src.integrations.hive_schema_client.requests.get", return_value=response()
-        ) as get:
+        client = HiveSchemaClient({"dev": HiveCdnTarget(URL, "dev-key"), "qa": HiveCdnTarget(URL, "qa-key")})
+        with patch("src.integrations.hive_schema_client.requests.get", return_value=response()) as get:
             client.get("dev")
             client.get("qa")
         self.assertEqual(
@@ -143,13 +137,9 @@ class HiveSchemaTests(unittest.TestCase):
 
     def test_schema_tool_returns_targeted_evidence_not_full_schema(self):
         tool = create_hive_schema_tools(self.client())[0]
-        with patch(
-            "src.integrations.hive_schema_client.requests.get", return_value=response()
-        ):
+        with patch("src.integrations.hive_schema_client.requests.get", return_value=response()):
             overview = tool.invoke({"environment": "dev"})
-            match = tool.invoke(
-                {"environment": "dev", "query": "content(id", "max_lines": 4}
-            )
+            match = tool.invoke({"environment": "dev", "query": "content(id", "max_lines": 4})
             exact = tool.invoke({"environment": "dev", "start_line": 7, "max_lines": 1})
         self.assertIn("cdds", overview)
         self.assertIn("SHA256:", match)
@@ -165,9 +155,7 @@ class HiveSchemaTests(unittest.TestCase):
             tool.invoke({"environment": "dev", "max_lines": 1000})
 
     def test_urls_and_tokens_load_from_environment(self):
-        with patch.dict(
-            os.environ, {"HIVE_CDN_DEV": TOKEN, "HIVE_CDN_DEV_URL": URL}, clear=True
-        ):
+        with patch.dict(os.environ, {"HIVE_CDN_DEV": TOKEN, "HIVE_CDN_DEV_URL": URL}, clear=True):
             config = Config.load()
         self.assertEqual(config.hive_cdn["dev"].url, URL)
         self.assertEqual(config.hive_cdn["dev"].token, TOKEN)

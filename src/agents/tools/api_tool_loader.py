@@ -38,11 +38,7 @@ def load_api_tools(agent_role: str | None = None) -> list[ToolDef]:
     tools: list[ToolDef] = []
 
     for definition in spec.get("tools", []):
-        agent_roles = {
-            str(value).strip().lower()
-            for value in definition.get("agent_roles", [])
-            if str(value).strip()
-        }
+        agent_roles = {str(value).strip().lower() for value in definition.get("agent_roles", []) if str(value).strip()}
         if agent_role and agent_role.lower() not in agent_roles:
             continue
         try:

@@ -19,12 +19,18 @@ services:
       start_period: 5s
 
   agent:
+    image: localhost/core-oncall-agent-framework:local
     build:
       context: .
       dockerfile: Dockerfile.local
     environment:
       ENVIRONMENT: local
       API_PORT: 8080
+      METRICS_PORT: ${METRICS_PORT:-9090}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LOG_PROMPTS: ${LOG_PROMPTS:-false}
+      AUDIT_CAPTURE_MODE: ${AUDIT_CAPTURE_MODE:-compact}
+      AUDIT_MAX_CAPTURE_CHARS: ${AUDIT_MAX_CAPTURE_CHARS:-65536}
       DATABASE_ENABLED: ${DATABASE_ENABLED:-false}
       POSTGRES_HOST: postgres
       POSTGRES_PORT: 5432
@@ -43,6 +49,10 @@ services:
       BIFROST_ROVO_MCP_CONFLUENCE_BASE_URL: ${BIFROST_ROVO_MCP_CONFLUENCE_BASE_URL:-https://origin-bifrost-llm-proxy.cmd.hotstar-prod.com/mcp}
       BIFROST_REMOTE_MCP_BASE_URL: ${BIFROST_REMOTE_MCP_BASE_URL:-https://bifrost-llm-proxy-alb-0.cmd.hotstar-prod.com/mcp}
       BIFROST_GITHUB_MCP_API_KEY: ${BIFROST_GITHUB_MCP_API_KEY:-}
+      GITHUB_PAT: ${GITHUB_PAT:-}
+      REPOSITORY_CACHE_ENABLED: ${REPOSITORY_CACHE_ENABLED:-true}
+      REPOSITORY_CACHE_DIR: /app/repository-cache
+      REPOSITORY_CACHE_REFRESH_SECONDS: ${REPOSITORY_CACHE_REFRESH_SECONDS:-300}
       BIFROST_GITHUB_MCP_BASE_URL: ${BIFROST_GITHUB_MCP_BASE_URL:-}
       BIFROST_GITHUB_MCP_API_KEY_HEADER: ${BIFROST_GITHUB_MCP_API_KEY_HEADER:-x-bf-vk}
       BIFROST_GITHUB_MCP_ALLOWED_TOOLS: ${BIFROST_GITHUB_MCP_ALLOWED_TOOLS:-}
@@ -99,15 +109,18 @@ services:
       COLLABORATION_MAX_ROUNDS: ${COLLABORATION_MAX_ROUNDS:-3}
     ports:
       - "127.0.0.1:8080:8080"
+      - "127.0.0.1:${METRICS_PUBLISHED_PORT:-${METRICS_PORT:-9090}}:${METRICS_PORT:-9090}"
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/healthz', timeout=5)"]
+      test: ["CMD", "python", "-m", "src.healthcheck"]
       interval: 15s
       timeout: 7s
       retries: 5
-      start_period: 30s
+      start_period: 90s
 
     volumes:
-      - ./.local-certs:/app/.local-certs:ro,Z
+      - ./.local-certs:/app/.local-certs:ro,z
+      - repository-cache:/app/repository-cache
 
 volumes:
   postgres-data:
+  repository-cache:

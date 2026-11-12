@@ -24,11 +24,7 @@ def _render_learning(
         metadata.append(f"category: {learning['category']}")
     if similarity is not None:
         metadata.append(f"similarity: {similarity:.2f}")
-    return (
-        f"## {learning.get('title') or '(untitled learning)'}\n"
-        + "\n".join(metadata)
-        + f"\n\n{body}"
-    )
+    return f"## {learning.get('title') or '(untitled learning)'}\n" + "\n".join(metadata) + f"\n\n{body}"
 
 
 def search_vector(
@@ -133,21 +129,14 @@ def search_agentic(
         return f"No relevant learnings selected. {reason}"
 
     by_id = {candidate["memory_id"]: candidate for candidate in candidates}
-    selected = [
-        by_id[memory_id] for memory_id in picked_ids[:limit] if memory_id in by_id
-    ]
+    selected = [by_id[memory_id] for memory_id in picked_ids[:limit] if memory_id in by_id]
     if not selected:
         return f"No relevant learnings selected. {reason}"
-    return "\n\n---\n\n".join(
-        _render_learning(learning, learning["content"][:_FULL_CONTENT_CHARS])
-        for learning in selected
-    )
+    return "\n\n---\n\n".join(_render_learning(learning, learning["content"][:_FULL_CONTENT_CHARS]) for learning in selected)
 
 
 def _render_fallback(summaries: list[dict], limit: int) -> str:
-    return "\n\n---\n\n".join(
-        _render_learning(summary, summary["summary"]) for summary in summaries[:limit]
-    )
+    return "\n\n---\n\n".join(_render_learning(summary, summary["summary"]) for summary in summaries[:limit])
 
 
 def decisive_empty_message() -> str:

@@ -74,9 +74,7 @@ class _AsyncRunner:
                 raise RuntimeError("AsyncRunner background loop failed to start")
 
     @staticmethod
-    def _run_loop_forever(
-        loop: asyncio.AbstractEventLoop, ready: threading.Event
-    ) -> None:
+    def _run_loop_forever(loop: asyncio.AbstractEventLoop, ready: threading.Event) -> None:
         asyncio.set_event_loop(loop)
         ready.set()
         try:

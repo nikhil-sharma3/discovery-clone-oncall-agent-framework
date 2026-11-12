@@ -12,7 +12,21 @@ _PROMPT_DEBUG_LOGGERS = (
 # External libraries whose INFO/DEBUG chatter isn't useful at our log level.
 _QUIET_LOGGERS = (
     "werkzeug",
+    "httpx",
+    "httpcore",
+    "openai",
+    "mcp",
+    "slack_sdk",
+    "urllib3",
 )
+
+
+class BoundedFormatter(logging.Formatter):
+    def format(self, record: logging.LogRecord) -> str:
+        message = super().format(record)
+        if len(message) <= 8192:
+            return message
+        return message[:4096] + "\n[log entry shortened]\n" + message[-4000:]
 
 
 def configure_logging() -> None:
@@ -28,6 +42,9 @@ def configure_logging() -> None:
         level=getattr(logging, log_level),
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     )
+    logging.getLogger().setLevel(getattr(logging, log_level))
+    for handler in logging.getLogger().handlers:
+        handler.setFormatter(BoundedFormatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s"))
 
     for name in _QUIET_LOGGERS:
-        logging.getLogger(name).setLevel(logging.ERROR)
+        logging.getLogger(name).setLevel(logging.ERROR if name == "werkzeug" else logging.WARNING)

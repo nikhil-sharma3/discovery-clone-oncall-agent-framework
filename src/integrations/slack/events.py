@@ -17,9 +17,7 @@ class SlackEventsMixin:
             # Slack does not require an unrelated LD SDK key to start replying.
             ld = self.services.launchdarkly
             channels = ld.get_enabled_channel_ids() if ld.enabled else ["*"]
-        return isinstance(channels, list) and (
-            "*" in channels or channel_id in channels
-        )
+        return isinstance(channels, list) and ("*" in channels or channel_id in channels)
 
     def _claim_message(self, channel_id: str, timestamp: str) -> bool:
         now = time.monotonic()
@@ -37,7 +35,7 @@ class SlackEventsMixin:
     async def _handle_event(self, req: SocketModeRequest) -> None:
         event = (req.payload or {}).get("event", {})
         event_type = event.get("type", "")
-        logger.info("[slack] events_api event_type=%s", event_type)
+        logger.debug("[slack] events_api event_type=%s", event_type)
 
         if event_type == "assistant_thread_started":
             await self._handle_assistant_thread_started(event)
@@ -56,7 +54,7 @@ class SlackEventsMixin:
         if not all((channel_id, current_ts, user_id)):
             return
         if not self._channel_enabled(channel_id):
-            logger.info("[slack] channel disabled channel=%s", channel_id)
+            logger.debug("[slack] channel disabled channel=%s", channel_id)
             return
         bot_id = await self._get_bot_user_id()
         if not bot_id:

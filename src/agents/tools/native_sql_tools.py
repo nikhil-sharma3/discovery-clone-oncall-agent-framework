@@ -23,10 +23,7 @@ def _render_result(sql: str, explanation: str, trace: dict[str, Any]) -> str:
             + " | ".join(["---"] * len(columns))
             + "\n"
         )
-        result += "".join(
-            " | ".join(str(value) for value in row) + "\n"
-            for row in (trace.get("rows") or [])
-        )
+        result += "".join(" | ".join(str(value) for value in row) + "\n" for row in (trace.get("rows") or []))
         result += "\n"
     else:
         result += "## Query Results\nNo rows returned.\n\n"
@@ -58,10 +55,7 @@ def create_native_sql_tools(
     valid_dbs = list(databases)
     if not valid_dbs:
         return []
-    db_descriptions = ", ".join(
-        f"{key} ({database.db_config.description})"
-        for key, database in databases.items()
-    )
+    db_descriptions = ", ".join(f"{key} ({database.db_config.description})" for key, database in databases.items())
 
     backends = {}
     for db_key, database in databases.items():
@@ -80,12 +74,8 @@ def create_native_sql_tools(
             logger.warning("NativeSqlBackend warmup failed for db=%s: %s", db_key, exc)
 
     class RunNativeSqlInput(BaseModel):
-        db_key: str = Field(
-            description=f"Database to query. Must be one of: {valid_dbs}"
-        )
-        question: str = Field(
-            description="Natural language question to answer with SQL"
-        )
+        db_key: str = Field(description=f"Database to query. Must be one of: {valid_dbs}")
+        question: str = Field(description="Natural language question to answer with SQL")
 
     def run_native_sql(db_key: str, question: str) -> str:
         if db_key not in valid_dbs:
@@ -98,11 +88,7 @@ def create_native_sql_tools(
             return f"Error: Failed to generate SQL. {error_msg}"
         return _render_result(sql, explanation, trace)
 
-    tool_agent_roles = sorted(
-        set().union(
-            *(database.db_config.agent_roles or [] for database in databases.values())
-        )
-    )
+    tool_agent_roles = sorted(set().union(*(database.db_config.agent_roles or [] for database in databases.values())))
 
     return [
         ToolDef(

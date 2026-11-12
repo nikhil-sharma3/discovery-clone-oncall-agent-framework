@@ -31,11 +31,7 @@ class TokenRateLimiter:
     @staticmethod
     def _cleanup_old_records(session: Session, cutoff_time: datetime) -> None:
         """Delete expired rows as part of an existing write transaction."""
-        session.execute(
-            delete(TokenRateLimitRecord).where(
-                TokenRateLimitRecord.created_at <= cutoff_time
-            )
-        )
+        session.execute(delete(TokenRateLimitRecord).where(TokenRateLimitRecord.created_at <= cutoff_time))
 
     def _get_current_usage(self, session: Session, now: datetime) -> Dict:
         cutoff_time = now - timedelta(hours=1)
@@ -44,9 +40,7 @@ class TokenRateLimiter:
             select(
                 func.sum(TokenRateLimitRecord.input_tokens).label("tokens_used"),
                 func.count(TokenRateLimitRecord.id).label("record_count"),
-                func.min(TokenRateLimitRecord.created_at).label(
-                    "oldest_timestamp"
-                ),
+                func.min(TokenRateLimitRecord.created_at).label("oldest_timestamp"),
             ).where(TokenRateLimitRecord.created_at > cutoff_time)
         ).one()
 
@@ -104,9 +98,7 @@ class TokenRateLimiter:
                 session.commit()
             except Exception:
                 session.rollback()
-                logger.exception(
-                    "[token_rate_limit] failed to record tokens=%d", input_tokens
-                )
+                logger.exception("[token_rate_limit] failed to record tokens=%d", input_tokens)
                 raise
 
         logger.info(

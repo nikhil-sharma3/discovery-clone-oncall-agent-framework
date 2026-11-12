@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import atexit
 import logging
 from typing import Any
 
@@ -39,6 +40,7 @@ from src.integrations.coralogix_mcp_client import CoralogixMcpClient
 from src.integrations.hive_schema_client import HiveSchemaClient
 from src.integrations.launchdarkly_read_client import ReadOnlyLaunchDarklyClient
 from src.integrations.read_only_mcp_client import ReadOnlyMcpClient
+from src.integrations.repository_cache import RepositoryCache
 from src.integrations.rovo_mcp_client import RovoMcpClient
 from src.llm.agent_audit_hooks import LLMUsageAuditHooks
 from src.llm.tool_call_runtime import QuotaMap
@@ -47,13 +49,26 @@ from src.llm.tool_to_function import to_function_tool
 logger = logging.getLogger(__name__)
 
 AGENT_ROLES: tuple[AgentRole, ...] = (
-    "pcomp", "gql_router", "layout_service", "auth_services", "deployment", "launchdarkly", "core"
+    "pcomp",
+    "gql_router",
+    "layout_service",
+    "auth_services",
+    "deployment",
+    "launchdarkly",
+    "core",
 )
 _DIRECT_TOOL_QUOTAS: QuotaMap = {
     "run_native_sql": (20, "db_calls", "DB"),
     "fetch_urls": (5, "url_fetches", "URL fetches"),
 }
-_NON_EVIDENCE_TOOLS = {"get_current_time", "epoch_to_time", "time_to_epoch", "update_investigation", "read_investigation_evidence", "resolve_runtime_scope"}
+_NON_EVIDENCE_TOOLS = {
+    "get_current_time",
+    "epoch_to_time",
+    "time_to_epoch",
+    "update_investigation",
+    "read_investigation_evidence",
+    "resolve_runtime_scope",
+}
 
 
 def _quotas_for() -> QuotaMap:
@@ -72,31 +87,30 @@ class AgentTeam:
     ):
         self._config = config
         self._memory_enabled = memory_db is not None
-        self._hive_tools = create_hive_schema_tools(HiveSchemaClient(
-            config.hive_cdn, ca_bundle=config.hive_cdn_ca_bundle
-        ))
+        self._repository_cache = None
+        self._repository_sync = None
+        if config.repository_cache_enabled:
+            self._repository_cache = RepositoryCache(config.repository_cache_dir, read_only=True)
+            if config.github_pat:
+                self._repository_sync = RepositoryCache(
+                    config.repository_cache_dir,
+                    config.github_pat,
+                    config.repository_cache_refresh_seconds,
+                    read_only=False,
+                )
+                self._repository_sync.start()
+                atexit.register(self._repository_sync.close)
+        self._hive_tools = create_hive_schema_tools(HiveSchemaClient(config.hive_cdn, ca_bundle=config.hive_cdn_ca_bundle))
         self._ld_tools = create_launchdarkly_tools(ReadOnlyLaunchDarklyClient(config.launchdarkly_service_token))
         rovo_mcp = RovoMcpClient(config.rovo_mcp) if config.rovo_mcp else None
-        nonprod_coralogix_config = (
-            config.coralogix_nonprod_mcp or config.coralogix_mcp
-        )
+        nonprod_coralogix_config = config.coralogix_nonprod_mcp or config.coralogix_mcp
         coralogix_clients = {
-            "nonprod": (
-                CoralogixMcpClient(nonprod_coralogix_config)
-                if nonprod_coralogix_config
-                else None
-            ),
-            "prod": (
-                CoralogixMcpClient(config.coralogix_prod_mcp)
-                if config.coralogix_prod_mcp
-                else None
-            ),
+            "nonprod": (CoralogixMcpClient(nonprod_coralogix_config) if nonprod_coralogix_config else None),
+            "prod": (CoralogixMcpClient(config.coralogix_prod_mcp) if config.coralogix_prod_mcp else None),
         }
         remote_mcp_clients = {
             "github": ReadOnlyMcpClient(config.github_mcp) if config.github_mcp else None,
-            "sourcebot": ReadOnlyMcpClient(config.sourcebot_mcp)
-            if config.sourcebot_mcp
-            else None,
+            "sourcebot": ReadOnlyMcpClient(config.sourcebot_mcp) if config.sourcebot_mcp else None,
             "harness": ReadOnlyMcpClient(config.harness_mcp) if config.harness_mcp else None,
             "eks": ReadOnlyMcpClient(config.eks_mcp) if config.eks_mcp else None,
         }
@@ -106,14 +120,10 @@ class AgentTeam:
                 for environment_client in coralogix_clients.values()
                 for tool in create_coralogix_tools(environment_client)
             ),
-            *(
-                tool
-                for client in remote_mcp_clients.values()
-                for tool in create_remote_mcp_tools(client)
-            ),
+            *(tool for client in remote_mcp_clients.values() for tool in create_remote_mcp_tools(client)),
             *create_search_tools(rovo_mcp),
         ]
-        self._mcp_tool_defs.extend(create_repository_tools(self._mcp_tool_defs))
+        self._mcp_tool_defs.extend(create_repository_tools(self._mcp_tool_defs, self._repository_cache))
         self._mcp_tool_defs.extend(create_runtime_scope_tools())
         self._mcp_tool_defs.extend(create_investigation_tools())
         self._knowledge = {
@@ -153,8 +163,7 @@ class AgentTeam:
         self.verification = VerificationAgent(
             config=config,
             tool_catalog={
-                agent_role: [tool.to_info() for tool in tool_defs]
-                for agent_role, tool_defs in self._direct_tool_defs.items()
+                agent_role: [tool.to_info() for tool in tool_defs] for agent_role, tool_defs in self._direct_tool_defs.items()
             },
             tools=[
                 to_function_tool(tool, tool_selection_scope="verification")
@@ -162,19 +171,21 @@ class AgentTeam:
             ],
         )
         self.formatting = ResponseFormatter()
+        logger.info(
+            "Agent team ready roles=%d shared_tools=%d repository_cache=%s",
+            len(AGENT_ROLES),
+            len(self._mcp_tool_defs),
+            self._repository_cache is not None,
+        )
 
     def prepare_tool_selection(self, query: str) -> dict[str, set[str]]:
         """Prefilter startup-discovered MCP tools by role and query text."""
         selection: dict[str, set[str]] = {}
         for role, tool_defs in self._direct_tool_defs.items():
             selection_query = f"{query} deployment running image commit" if role == "deployment" else query
-            selection[role] = select_mcp_tool_names(
-                selection_query, [tool.name for tool in tool_defs]
-            )
+            selection[role] = select_mcp_tool_names(selection_query, [tool.name for tool in tool_defs])
             knowledge_names = [tool.name for tool in self._mcp_tool_defs]
-            selection[f"knowledge:{role}"] = select_mcp_tool_names(
-                query, knowledge_names
-            )
+            selection[f"knowledge:{role}"] = select_mcp_tool_names(query, knowledge_names)
             logger.info(
                 "[mcp_tool_filter] role=%s direct=%d/%d knowledge=%d/%d",
                 role,
@@ -183,9 +194,7 @@ class AgentTeam:
                 len(selection[f"knowledge:{role}"]),
                 sum(is_discovered_mcp_tool(name) for name in knowledge_names),
             )
-        selection["verification"] = select_mcp_tool_names(
-            query, [tool.name for tool in self._mcp_tool_defs]
-        )
+        selection["verification"] = select_mcp_tool_names(query, [tool.name for tool in self._mcp_tool_defs])
         return selection
 
     @staticmethod
@@ -207,9 +216,7 @@ class AgentTeam:
             *create_gql_context_tools(),
             *(hive_tools or []),
             *(launchdarkly_tools or []),
-            *create_native_sql_tools(
-                registry, llm, memory_db, config, agent_role=agent_role
-            ),
+            *create_native_sql_tools(registry, llm, memory_db, config, agent_role=agent_role),
             *api_tools,
             *mcp_tool_defs,
             *create_time_tools(),
@@ -224,33 +231,38 @@ class AgentTeam:
         service_agents: dict[AgentRole, Any] | None = None,
     ) -> list:
         knowledge_tool = self._knowledge[agent_role].as_tool(
-                tool_name="delegate_to_knowledge",
-                is_enabled=lambda ctx, _agent: documentation_enabled(ctx.context.request_state),
-                tool_description=(
-                    "Use Knowledge only for approved learnings, documentation, "
-                    "runbooks, or ownership. Do not use it for code, configuration, "
-                    "flag-key, or deployment lookups; use Sourcebot/GitHub/Harness. "
-                    "If those direct tools are unavailable, report that instead of "
-                    "substituting an Atlassian search."
-                ),
-                max_turns=self._config.agent_max_turns,
-                hooks=LLMUsageAuditHooks(),
-            )
-        tools = [guarded_delegation(
-            knowledge_tool, target="knowledge", maximum=self._config.collaboration_max_rounds
-        ), *self._direct_tools[agent_role]]
+            tool_name="delegate_to_knowledge",
+            is_enabled=lambda ctx, _agent: documentation_enabled(ctx.context.request_state),
+            tool_description=(
+                "Use Knowledge only for approved learnings, documentation, "
+                "runbooks, or ownership. Do not use it for code, configuration, "
+                "flag-key, or deployment lookups; use Sourcebot/GitHub/Harness. "
+                "If those direct tools are unavailable, report that instead of "
+                "substituting an Atlassian search."
+            ),
+            max_turns=self._config.agent_max_turns,
+            hooks=LLMUsageAuditHooks(),
+        )
+        tools = [
+            guarded_delegation(knowledge_tool, target="knowledge", maximum=self._config.collaboration_max_rounds),
+            *self._direct_tools[agent_role],
+        ]
         if service_agents:
             tools.extend(
-                guarded_delegation(agent.as_tool(
-                    tool_name=f"delegate_to_{key}",
-                    tool_description=(
-                        f"Ask the {key.replace('_', ' ')} service agent to investigate "
-                        "a focused question or follow-up. Include relevant evidence "
-                        "and the precise unresolved point. The agent returns "
-                        "findings and evidence gaps. Any agent can consult teammates; "
-                        "reuse existing findings and ask only about unresolved work."
+                guarded_delegation(
+                    agent.as_tool(
+                        tool_name=f"delegate_to_{key}",
+                        tool_description=(
+                            f"Ask the {key.replace('_', ' ')} service agent to investigate "
+                            "a focused question or follow-up. Include relevant evidence "
+                            "and the precise unresolved point. The agent returns "
+                            "findings and evidence gaps. Any agent can consult teammates; "
+                            "reuse existing findings and ask only about unresolved work."
+                        ),
                     ),
-                ), target=key, maximum=self._config.collaboration_max_rounds)
+                    target=key,
+                    maximum=self._config.collaboration_max_rounds,
+                )
                 for key, agent in service_agents.items()
                 if key != agent_role
             )
@@ -260,15 +272,22 @@ class AgentTeam:
         """Knowledge can consult the same team, without a separate delegation tree."""
         for role, knowledge in self._knowledge.items():
             knowledge.agent.tools.extend(
-                tool for tool in self.service_agent_tools(role, service_agents=service_agents)
+                tool
+                for tool in self.service_agent_tools(role, service_agents=service_agents)
                 if tool.name.startswith("delegate_to_") and tool.name != "delegate_to_knowledge"
             )
             # Include the originating role as well: Knowledge is a different agent.
             own = service_agents[role]
-            knowledge.agent.tools.append(guarded_delegation(
-                own.as_tool(tool_name=f"delegate_to_{role}", tool_description=f"Ask the {role} agent a focused unresolved question."),
-                target=role, maximum=self._config.collaboration_max_rounds,
-            ))
+            knowledge.agent.tools.append(
+                guarded_delegation(
+                    own.as_tool(
+                        tool_name=f"delegate_to_{role}",
+                        tool_description=f"Ask the {role} agent a focused unresolved question.",
+                    ),
+                    target=role,
+                    maximum=self._config.collaboration_max_rounds,
+                )
+            )
 
     def schedule_learning_review(
         self,
@@ -279,11 +298,7 @@ class AgentTeam:
     ) -> None:
         if not self._memory_enabled:
             return
-        evidence_tools = {
-            tool.name
-            for tool in self._direct_tool_defs[agent_role]
-            if tool.name not in _NON_EVIDENCE_TOOLS
-        }
+        evidence_tools = {tool.name for tool in self._direct_tool_defs[agent_role] if tool.name not in _NON_EVIDENCE_TOOLS}
         schedule_background_learning_review(
             knowledge_agent=self._knowledge[agent_role].agent,
             agent_role=agent_role,

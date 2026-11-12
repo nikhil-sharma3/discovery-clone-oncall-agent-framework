@@ -11,9 +11,7 @@ from src.agents.tools.tool_def import ToolDef
 from src.services.memory.agent_memory_postgres import KNOWLEDGE_DB_KEY
 
 logger = logging.getLogger(__name__)
-_SERVICE_AGENT_ROLES = [
-    "pcomp", "gql_router", "layout_service", "auth_services", "deployment", "launchdarkly", "core"
-]
+_SERVICE_AGENT_ROLES = ["pcomp", "gql_router", "layout_service", "auth_services", "deployment", "launchdarkly", "core"]
 
 
 class SearchKnowledgeInput(BaseModel):
@@ -21,25 +19,21 @@ class SearchKnowledgeInput(BaseModel):
         description="List of 2-4 varied search queries based on the service, symptom, and diagnostic question."
     )
     limit: int = Field(default=5, description="Maximum number of results to return")
-    db_key: str = Field(
-        default="", description="Optional database-key filter. Empty = no filter."
-    )
+    db_key: str = Field(default="", description="Optional database-key filter. Empty = no filter.")
 
 
 class SaveLearningInput(BaseModel):
-    title: str = Field(
-        description="Short, descriptive title for this learning (e.g. 'How to debug overdelivery')"
-    )
+    title: str = Field(description="Short, descriptive title for this learning (e.g. 'How to debug overdelivery')")
     when_to_use: str = Field(
         default="",
-        description="Short description of when to apply this reusable service or platform finding. This is used for search matching.",
+        description=(
+            "Short description of when to apply this reusable service or platform finding. This is used for search matching."
+        ),
     )
-    content: str = Field(
-        description="Full learning content — root cause, debugging steps, key findings, resolution"
-    )
+    content: str = Field(description="Full learning content — root cause, debugging steps, key findings, resolution")
 
 
-def create_knowledge_tools(
+def create_knowledge_tools(  # noqa: C901
     memory_db: Any,
     llm: Any = None,
     mode: str = "vector",

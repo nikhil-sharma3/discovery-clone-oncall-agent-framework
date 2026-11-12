@@ -23,9 +23,10 @@ def _pagination() -> tuple[int, int] | None:
         return None
 
 
-def register_learning_routes(app: AgentFlask) -> None:
+def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
     memory_db = app.services.memory_db_manager.get()
     if memory_db is None:
+
         def unavailable(**_params):
             return jsonify({"error": "Database is disabled; learning storage and approval are unavailable."}), 503
 
@@ -60,10 +61,7 @@ def register_learning_routes(app: AgentFlask) -> None:
                     "when_to_use": when_to_use,
                     "category": _CATEGORY,
                     "status": "pending",
-                    "message": (
-                        "Learning created as pending. "
-                        "Use PATCH /learnings/<id> to approve."
-                    ),
+                    "message": ("Learning created as pending. Use PATCH /learnings/<id> to approve."),
                 }
             ), 201
         except Exception:
@@ -75,9 +73,7 @@ def register_learning_routes(app: AgentFlask) -> None:
         status = request.args.get("status", "").strip() or None
         db_key = request.args.get("db_key", "").strip() or None
         if status and status not in _LIST_STATUSES:
-            return jsonify(
-                {"error": "status must be 'pending', 'approved', or 'rejected'"}
-            ), 400
+            return jsonify({"error": "status must be 'pending', 'approved', or 'rejected'"}), 400
         pagination = _pagination()
         if pagination is None:
             return jsonify({"error": "limit and offset must be integers"}), 400

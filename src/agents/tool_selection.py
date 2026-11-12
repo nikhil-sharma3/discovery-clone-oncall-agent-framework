@@ -16,37 +16,137 @@ _MCP_PREFIXES = (
 )
 
 _CODE_TERMS = {
-    "bug", "code", "config", "configuration", "debug", "debugging", "error",
-    "enrichment", "failure", "feature", "flag", "flags", "implementation", "issue", "missing",
-    "not", "proxy", "repository", "repo", "source", "state", "why",
-    "github", "commit", "commits", "sha", "branch", "tag", "pr", "pull", "review", "diff",
+    "bug",
+    "code",
+    "config",
+    "configuration",
+    "debug",
+    "debugging",
+    "error",
+    "enrichment",
+    "failure",
+    "feature",
+    "flag",
+    "flags",
+    "implementation",
+    "issue",
+    "missing",
+    "not",
+    "proxy",
+    "repository",
+    "repo",
+    "source",
+    "state",
+    "why",
+    "github",
+    "commit",
+    "commits",
+    "sha",
+    "branch",
+    "tag",
+    "pr",
+    "pull",
+    "review",
+    "diff",
 }
 _DEPLOY_TERMS = {
-    "artifact", "cluster", "deploy", "deployed", "deployment", "execution",
-    "harness", "k8s", "pipeline", "platform", "pod", "release", "rollout",
-    "running", "version",
+    "artifact",
+    "cluster",
+    "deploy",
+    "deployed",
+    "deployment",
+    "execution",
+    "harness",
+    "k8s",
+    "pipeline",
+    "platform",
+    "pod",
+    "release",
+    "rollout",
+    "running",
+    "version",
 }
 _PIPELINE_TERMS = {
-    "harness", "pipeline", "pipelines", "execution", "executions", "history",
-    "provenance", "inputset", "approval", "approvals",
+    "harness",
+    "pipeline",
+    "pipelines",
+    "execution",
+    "executions",
+    "history",
+    "provenance",
+    "inputset",
+    "approval",
+    "approvals",
 }
 _LOG_TERMS = {
-    "exception", "error", "failure", "failed", "log", "logs", "missing", "panic",
-    "request", "trace", "timeout", "unavailable",
+    "exception",
+    "error",
+    "failure",
+    "failed",
+    "log",
+    "logs",
+    "missing",
+    "panic",
+    "request",
+    "trace",
+    "timeout",
+    "unavailable",
 }
 _EKS_TERMS = {
-    "eks", "k8s", "kubernetes", "cluster", "clusters", "namespace", "namespaces",
-    "pod", "pods", "deployment", "deployments", "deployed", "rollout", "running",
-    "container", "containers", "image", "images", "replica", "replicas", "scaling",
-    "oom", "oomkilled", "crashloopbackoff", "pending", "node", "nodes", "ingress",
+    "eks",
+    "k8s",
+    "kubernetes",
+    "cluster",
+    "clusters",
+    "namespace",
+    "namespaces",
+    "pod",
+    "pods",
+    "deployment",
+    "deployments",
+    "deployed",
+    "rollout",
+    "running",
+    "container",
+    "containers",
+    "image",
+    "images",
+    "replica",
+    "replicas",
+    "scaling",
+    "oom",
+    "oomkilled",
+    "crashloopbackoff",
+    "pending",
+    "node",
+    "nodes",
+    "ingress",
 }
 _METRIC_TERMS = {
-    "cpu", "dashboard", "error-rate", "latency", "memory", "metric", "metrics",
-    "p50", "p95", "p99", "promql", "rate", "throughput", "traffic",
+    "cpu",
+    "dashboard",
+    "error-rate",
+    "latency",
+    "memory",
+    "metric",
+    "metrics",
+    "p50",
+    "p95",
+    "p99",
+    "promql",
+    "rate",
+    "throughput",
+    "traffic",
 }
 _DOC_TERMS = {
-    "architecture", "confluence", "docs", "documentation", "jira", "knowledge",
-    "runbook", "wiki",
+    "architecture",
+    "confluence",
+    "docs",
+    "documentation",
+    "jira",
+    "knowledge",
+    "runbook",
+    "wiki",
 }
 
 
@@ -61,7 +161,7 @@ def mcp_provider_for_tool(name: str) -> str | None:
     return None
 
 
-def select_mcp_tool_names(query: str, names: list[str]) -> set[str]:
+def select_mcp_tool_names(query: str, names: list[str]) -> set[str]:  # noqa: C901
     """Choose a small MCP schema set using only the query and tool names.
 
     Discovery remains a startup operation. This selector only decides which of the
@@ -76,7 +176,8 @@ def select_mcp_tool_names(query: str, names: list[str]) -> set[str]:
     # from positive questions such as "why is the deployment not running?".
     clauses = re.split(r"[\n;]|(?<=[.!?])\s+", query)
     positive_query = " ".join(
-        clause for clause in clauses
+        clause
+        for clause in clauses
         if not re.search(r"\b(?:not requested|out of scope|not needed)\b", clause, re.I)
         and not re.match(r"\s*(?:do not|don't|no need to|without)\b", clause, re.I)
     )
@@ -87,11 +188,7 @@ def select_mcp_tool_names(query: str, names: list[str]) -> set[str]:
     # On-call questions default to source inspection. Explicit task terms add the
     # operational surfaces likely to provide the next useful evidence.
     other_intent_terms = _DEPLOY_TERMS | _LOG_TERMS | _METRIC_TERMS | _DOC_TERMS | _EKS_TERMS
-    if (
-        not words
-        or words & _CODE_TERMS
-        or not words & other_intent_terms
-    ):
+    if not words or words & _CODE_TERMS or not words & other_intent_terms:
         providers.update(("github", "sourcebot"))
     if words & _DEPLOY_TERMS:
         providers.add("github")
@@ -117,22 +214,30 @@ def select_mcp_tool_names(query: str, names: list[str]) -> set[str]:
         # Route ordinary file work through the cache-aware MCP wrappers. Raw
         # tools remain registered and may be exposed when explicitly requested.
         selected.difference_update(
-            name for name in ("sourcebot_grep", "sourcebot_read_file", "github_get_file_contents")
-            if name not in query.lower()
+            name for name in ("sourcebot_grep", "sourcebot_read_file", "github_get_file_contents") if name not in query.lower()
         )
     return selected
 
 
-def _select_provider_tools(
-    provider: str, names: list[str], words: set[str]
-) -> set[str]:
+def _select_provider_tools(provider: str, names: list[str], words: set[str]) -> set[str]:
     if provider == "github":
         if words & {"login", "authenticate", "authentication", "permission", "permissions"}:
             preferred = ("get_me", "get_file_contents")
         elif words & {"pr", "pull", "review", "diff"}:
             preferred = ("pull_request_read", "get_file_contents", "search_pull_requests")
-        elif words & {"deploy", "deployed", "deployment", "version", "artifact",
-                       "release", "commit", "commits", "sha", "branch", "tag"}:
+        elif words & {
+            "deploy",
+            "deployed",
+            "deployment",
+            "version",
+            "artifact",
+            "release",
+            "commit",
+            "commits",
+            "sha",
+            "branch",
+            "tag",
+        }:
             preferred = ("get_commit", "get_file_contents", "list_commits")
         else:
             preferred = ("search_code", "get_file_contents")
@@ -151,32 +256,49 @@ def _select_provider_tools(
         return {name for name in names if name.startswith(provider + "_")}
     if provider == "coralogix_logs":
         preferred = (
-            "query_coralogix_", "query_dataprime", "query_logs", "search_logs",
+            "query_coralogix_",
+            "query_dataprime",
+            "query_logs",
+            "search_logs",
             "get_datetime",
         )
         return _ranked(
             names,
-            lambda name: name.startswith(("coralogix_", "query_coralogix_"))
-            and any(term in name for term in ("logs", "dataprime", "datetime")),
+            lambda name: (
+                name.startswith(("coralogix_", "query_coralogix_"))
+                and any(term in name for term in ("logs", "dataprime", "datetime"))
+            ),
             preferred,
             3,
         )
     if provider == "coralogix_metrics":
         preferred = (
-            "query_coralogix_", "promql", "search_relevant_metrics", "get_metric_labels",
-            "get_metric_label_values", "search_dashboard", "search_labels",
+            "query_coralogix_",
+            "promql",
+            "search_relevant_metrics",
+            "get_metric_labels",
+            "get_metric_label_values",
+            "search_dashboard",
+            "search_labels",
         )
         return _ranked(
             names,
-            lambda name: name.startswith(("coralogix_", "query_coralogix_"))
-            and any(term in name for term in ("promql", "metric", "dashboard", "labels")),
+            lambda name: (
+                name.startswith(("coralogix_", "query_coralogix_"))
+                and any(term in name for term in ("promql", "metric", "dashboard", "labels"))
+            ),
             preferred,
             4,
         )
     if provider == "rovo":
         preferred = (
-            "search", "get_confluence_page", "get_jira_issue", "read", "list",
-            "confluence", "jira",
+            "search",
+            "get_confluence_page",
+            "get_jira_issue",
+            "read",
+            "list",
+            "confluence",
+            "jira",
         )
         return _ranked(names, lambda name: name.startswith("rovo_"), preferred, 4)
     return set()

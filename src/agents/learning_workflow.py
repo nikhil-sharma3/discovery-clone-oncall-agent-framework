@@ -22,9 +22,7 @@ _NO_LEARNING_MARKERS = (
 )
 
 
-def _successful_evidence(
-    tool_calls: list[dict], evidence_tools: set[str]
-) -> list[dict]:
+def _successful_evidence(tool_calls: list[dict], evidence_tools: set[str]) -> list[dict]:
     evidence = []
     for call in tool_calls:
         if call.get("tool") not in evidence_tools:

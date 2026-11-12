@@ -29,7 +29,7 @@ def is_missing_table_error(error: str | None) -> bool:
     )
 
 
-def execute_with_repair(
+def execute_with_repair(  # noqa: C901
     sql_executor: SQLExecutor | None,
     repair_generator: RepairGenerator,
     memory_db: AgentMemoryPostgres | None,
@@ -104,9 +104,7 @@ def execute_with_repair(
         if is_schema_refusal_sql(sql):
             trace.error = sql
             return None
-        if normalize_sql_for_comparison(sql) == normalize_sql_for_comparison(
-            previous_sql
-        ):
+        if normalize_sql_for_comparison(sql) == normalize_sql_for_comparison(previous_sql):
             trace.error = last_error
             logger.warning("[native_sql] aborting repair after identical SQL")
             return None

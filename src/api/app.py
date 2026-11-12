@@ -41,9 +41,12 @@ def create_app(config: Config) -> AgentFlask:
     if config.database_enabled:
         assert config.postgres is not None
         engine = create_postgres_engine(
-            host=config.postgres.host, port=config.postgres.port,
-            database=config.postgres.database, user=config.postgres.user,
-            password=config.postgres.password, ssl_mode=config.postgres.ssl_mode,
+            host=config.postgres.host,
+            port=config.postgres.port,
+            database=config.postgres.database,
+            user=config.postgres.user,
+            password=config.postgres.password,
+            ssl_mode=config.postgres.ssl_mode,
         )
         session_factory = get_session_factory(engine)
         embedding_fn = BifrostEmbeddingFunction(
@@ -60,14 +63,22 @@ def create_app(config: Config) -> AgentFlask:
         )
         audit_log = QueryAuditLog(session_factory)
         rate_limiter = TokenRateLimiter(
-            session_factory, launchdarkly_service=launchdarkly_service,
+            session_factory,
+            launchdarkly_service=launchdarkly_service,
             enabled=config.token_rate_limit_enabled,
         )
     else:
         memory_db_manager = DisabledMemoryManager()
         audit_log = DisabledAuditLog()
         rate_limiter = DisabledRateLimiter()
-        logger.info("Database disabled: no connections, embeddings, persistent audit, learning or hourly limiter; request token budgets remain active")
+        logger.info(
+            (
+                "Database disabled: no connections, "
+                "embeddings, persistent audit, learning or "
+                "hourly limiter; request token budgets remain "
+                "active"
+            )
+        )
     memory_db = memory_db_manager.get()
     registry = DBRegistry(config=config)
     agent = OrchestratorAgent(
@@ -93,7 +104,5 @@ def create_app(config: Config) -> AgentFlask:
 
     register_routes(app)
 
-    logger.info(
-        "✅ API initialized with %d endpoints", len(app.url_map._rules_by_endpoint)
-    )
+    logger.info("✅ API initialized with %d endpoints", len(app.url_map._rules_by_endpoint))
     return app

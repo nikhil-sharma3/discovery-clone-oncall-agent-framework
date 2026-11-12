@@ -16,7 +16,7 @@ from src.llm.tool_call_runtime import QuotaMap, invoke_tool
 __all__ = ["QuotaMap", "to_function_tool"]
 
 
-def to_function_tool(
+def to_function_tool(  # noqa: C901
     tool: ToolDef,
     *,
     quotas: QuotaMap | None = None,
@@ -27,7 +27,9 @@ def to_function_tool(
         arguments_json: str,
     ) -> str:
         if is_external_documentation_tool(tool.name) and not documentation_enabled(ctx.context.request_state):
-            return "Error: External documentation research was not requested. Use repository evidence for code/config questions."
+            return (
+                "Error: External documentation research was not requested. Use repository evidence for code/config questions."
+            )
         try:
             arguments = json.loads(arguments_json)
         except (json.JSONDecodeError, TypeError) as exc:

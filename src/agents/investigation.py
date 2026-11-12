@@ -1,4 +1,5 @@
 """Small request-scoped evidence checklist, not a second planning model."""
+
 from __future__ import annotations
 
 import json
@@ -49,13 +50,14 @@ def requested_evidence(query: str) -> str | None:
 
 
 def successful_calls(calls: list[dict]) -> list[dict]:
-    return [call for call in calls if not call.get("internal") and not call.get("dedup")
-            and not failed_call(call)]
+    return [call for call in calls if not call.get("internal") and not call.get("dedup") and not failed_call(call)]
 
 
 def failed_call(call: dict) -> bool:
     output = str(call.get("output", "")).lstrip().lower()
-    return output.startswith(("error", "tool error", "mcp tool reported an error", "tool execution failed", "authentication required"))
+    return output.startswith(
+        ("error", "tool error", "mcp tool reported an error", "tool execution failed", "authentication required")
+    )
 
 
 def investigation_summary(state: dict) -> str:
@@ -66,9 +68,14 @@ def completion_gap(ctx) -> dict | None:
     """A code-only answer cannot complete a clearly live-state question."""
     state = ctx.request_state
     if state.get("_research_budget_exhausted"):
-        return {"is_correct": False, "status": "blocked", "blocker": "Research budget reached; the remaining checks are unresolved.",
-                "issues": ["Only partial findings are established."], "next_investigations": [],
-                "summary": "Preserve supported findings without further research."}
+        return {
+            "is_correct": False,
+            "status": "blocked",
+            "blocker": "Research budget reached; the remaining checks are unresolved.",
+            "issues": ["Only partial findings are established."],
+            "next_investigations": [],
+            "summary": "Preserve supported findings without further research.",
+        }
     ledger = state.get("_investigations", {}).get(ctx.agent_role, {})
     expected = requested_evidence(ctx.query) or ledger.get("question_type")
     calls = successful_calls(ctx.tool_calls_log)
@@ -79,14 +86,24 @@ def completion_gap(ctx) -> dict | None:
         blocked = [item for item in unresolved if item["status"] == "blocked"]
         if len(clarification) + len(blocked) == len(unresolved):
             status = "needs_clarification" if clarification else "blocked"
-            return {"is_correct": False, "status": status,
-                    "blocker": "; ".join(item["finding"] or item["question"] for item in unresolved),
-                    "issues": [item["question"] for item in unresolved], "next_investigations": [],
-                    "summary": "The original question has unresolved material checks."}
-        return {"is_correct": False, "status": "continue", "blocker": "",
+            return {
+                "is_correct": False,
+                "status": status,
+                "blocker": "; ".join(item["finding"] or item["question"] for item in unresolved),
                 "issues": [item["question"] for item in unresolved],
-                "next_investigations": [item["next_check"] or item["question"] for item in unresolved if item["status"] == "open"][:2],
-                "summary": "Resolve only these material checks; reuse the existing evidence."}
+                "next_investigations": [],
+                "summary": "The original question has unresolved material checks.",
+            }
+        return {
+            "is_correct": False,
+            "status": "continue",
+            "blocker": "",
+            "issues": [item["question"] for item in unresolved],
+            "next_investigations": [item["next_check"] or item["question"] for item in unresolved if item["status"] == "open"][
+                :2
+            ],
+            "summary": "Resolve only these material checks; reuse the existing evidence.",
+        }
     live = {
         "current_configuration": any(
             call.get("tool") in {"ld_get_flag", "read_hive_schema"}
@@ -103,13 +120,32 @@ def completion_gap(ctx) -> dict | None:
     }
     if expected in live and not live[expected]:
         # No credentials/source failure has been established merely by skipping a tool.
-        return {"is_correct": False, "status": "continue", "blocker": "",
-                "issues": [f"The question requires {expected.replace('_', ' ')} evidence; repository defaults alone do not answer it."],
-                "next_investigations": [
-                    "Use the available live configuration tools for the code-discovered override keys. Discover exact project/environment mappings first. If scope remains ambiguous, mark needs_clarification and ask which environment; do not scan unrelated targets."
-                    if expected == "current_configuration" else
-                    "Read the relevant live EKS workload/image for the requested target; resolve its mapping from existing inventory evidence first."
-                ], "summary": "Current-state evidence was not gathered; an unattempted source is not unavailable."}
+        return {
+            "is_correct": False,
+            "status": "continue",
+            "blocker": "",
+            "issues": [
+                f"The question requires {expected.replace('_', ' ')} evidence; repository defaults alone do not answer it."
+            ],
+            "next_investigations": [
+                (
+                    "Use the available live configuration tools "
+                    "for the code-discovered override keys. "
+                    "Discover exact project/environment mappings "
+                    "first. If scope remains ambiguous, mark "
+                    "needs_clarification and ask which "
+                    "environment; do not scan unrelated targets."
+                )
+                if expected == "current_configuration"
+                else (
+                    "Read the relevant live EKS workload/image "
+                    "for the requested target; resolve its "
+                    "mapping from existing inventory evidence "
+                    "first."
+                )
+            ],
+            "summary": "Current-state evidence was not gathered; an unattempted source is not unavailable.",
+        }
     return None
 
 
@@ -126,11 +162,21 @@ def create_investigation_tools() -> list[ToolDef]:
             if item["status"] == "checked" and (not item["evidence_tools"] or not set(item["evidence_tools"]) <= names):
                 return f"Error: checked item {item['id']} must cite successful tools already used in this investigation."
             if item["status"] in {"blocked", "needs_clarification"} and not item["finding"]:
-                return "Error: explain the specific access/source blocker or the clarification needed. An unattempted source is not unavailable."
+                return (
+                    "Error: explain the specific access/source "
+                    "blocker or the clarification needed. An "
+                    "unattempted source is not unavailable."
+                )
             if item["status"] == "blocked" and (
-                not item["evidence_tools"] or not any(name in failed or name not in available for name in item["evidence_tools"])
+                not item["evidence_tools"]
+                or not any(name in failed or name not in available for name in item["evidence_tools"])
             ):
-                return "Error: a source blocker must identify a failed tool or a tool absent from the available catalog. An unattempted available tool is not blocked."
+                return (
+                    "Error: a source blocker must identify a "
+                    "failed tool or a tool absent from the "
+                    "available catalog. An unattempted available "
+                    "tool is not blocked."
+                )
         role = run.active_agents[-1] if run.active_agents else run.request_state.get("agent_role", "core")
         ledger = run.request_state.setdefault("_investigations", {})
         previous = {item["id"]: item for item in ledger.get(role, {}).get("checks", [])}
@@ -141,14 +187,37 @@ def create_investigation_tools() -> list[ToolDef]:
         return json.dumps(ledger[role], ensure_ascii=False)
 
     roles = ["core", "pcomp", "auth_services", "layout_service", "gql_router", "deployment", "launchdarkly"]
-    return [ToolDef(
-        name="update_investigation",
-        description="Track 2–6 material evidence checks for your task. Start with open checks; update the same IDs as evidence arrives or a dependency/override is discovered. Do not drop an unresolved check. Checked items cite successful tool names; blocked/needs_clarification explain the precise gap. This is shared state, not another research step.",
-        func=update, args_schema=InvestigationInput,
-        agent_roles=roles,
-    ), ToolDef(
-        name="read_investigation_evidence",
-        description="Read exact cached evidence from an older-result excerpt by evidence_id, literal pattern or character offset. No external call or new investigation. Omitted content is not absence.",
-        func=lambda evidence_id, pattern="", offset=0: evidence_slice(current_request_context.get().request_state, evidence_id, pattern, offset),
-        args_schema=EvidenceReadInput, agent_roles=roles,
-    )]
+    return [
+        ToolDef(
+            name="update_investigation",
+            description=(
+                "Track 2–6 material evidence checks for your "
+                "task. Start with open checks; update the "
+                "same IDs as evidence arrives or a "
+                "dependency/override is discovered. Do not "
+                "drop an unresolved check. Checked items cite "
+                "successful tool names; "
+                "blocked/needs_clarification explain the "
+                "precise gap. This is shared state, not "
+                "another research step."
+            ),
+            func=update,
+            args_schema=InvestigationInput,
+            agent_roles=roles,
+        ),
+        ToolDef(
+            name="read_investigation_evidence",
+            description=(
+                "Read exact cached evidence from an "
+                "older-result excerpt by evidence_id, literal "
+                "pattern or character offset. No external "
+                "call or new investigation. Omitted content "
+                "is not absence."
+            ),
+            func=lambda evidence_id, pattern="", offset=0: evidence_slice(
+                current_request_context.get().request_state, evidence_id, pattern, offset
+            ),
+            args_schema=EvidenceReadInput,
+            agent_roles=roles,
+        ),
+    ]

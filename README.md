@@ -67,7 +67,82 @@ Set the environment variables required by the deployment, including the Bifrost 
 
 Secrets must be supplied through the deployment secret manager or environment and must not be committed.
 
+### Container deployment
+
+The production `Dockerfile` uses the approved internal Python 3.13 Debian image; `Dockerfile.local` uses public Python 3.13 slim for local builds. Both include the agent contexts, playground and tool configuration, and run as UID/GID `1000:1000`.
+
+Inject Vault secrets as process environment variables at container startup, using the names in `.env.example`. No `.env` file is required inside the image, and local secrets are excluded from the build context. `DATABASE_ENABLED=false` is the default; no Postgres is required. Enable Slack with `ENABLE_SLACK=true`, `SLACK_APP_TOKEN` and `SLACK_BOT_TOKEN`.
+
+The default HTTP port is `8080`; `API_PORT` changes both the server and its health probe. Match the deployment's container port and service mapping to that value. The image checks `/healthz` and allows 90 seconds for startup discovery. The entrypoint forwards commands and signals directly to the process.
+
+When building directly with Podman, use `podman build --format docker -t localhost/core-oncall-agent-framework .` to retain the image health check. OCI images omit Docker's `HEALTHCHECK` metadata; Compose supplies its own probe, and Kubernetes deployments should configure an HTTP probe on `/healthz`.
+
+## CI and PR validation
+
+The workflows follow the team pattern used by [PComp](https://github.com/hotstar/hs-core-page-compositor/tree/master/.github/workflows), [Auth Gateway](https://github.com/hotstar/um-token-validator/tree/master/.github/workflows), and [Layout Service](https://github.com/hotstar/hs-core-layout-service/tree/develop/.github/workflows), using Hotstar's Python reusable workflows for this repository.
+
+- PR checks run on opening, reopening, new commits, title/body edits and marking ready. The shared Python PR workflow enforces Jira/branch/title rules, unit tests with XML coverage, and Flake8. A separate job builds the production Dockerfile, verifies runtime imports, and removes its temporary image/credentials. It does not publish images or trigger Harness. Superseded PR runs are cancelled.
+- Build-CI runs on master/hotfix pushes and manual dispatch, matching the reference repositories' trunk/hotfix split. Unit tests are enabled and project requirements are installed explicitly. The image/service identifiers use `core-oncall-agent-framework`; the old `core-oncall-agent` ECR target did not exist in the observed CI run. Publishing requires that the framework ECR repository is onboarded.
+- Harness is not triggered automatically, matching PComp's build-only setting. Manual dispatch respects its existing `trigger_harness` checkbox; validate the framework Harness application/project identifiers from onboarding before enabling it.
+- The PR Docker build uses the standard `hs-releng-action-runner-ci` runner and its AWS permissions to pull the approved ECR base image. The agent's runtime PAT/MCP secrets are not supplied to CI tests or image builds.
+
+Run the same checks locally with `flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics`, `flake8 . --count --max-complexity=10 --max-line-length=127 --statistics`, and `coverage run --source=src -m pytest -q tests/ && coverage xml`. The formatter uses a 127-column limit. Existing complex parser/state-machine definitions have localized C901 exceptions to keep CI onboarding behavior-neutral; new functions still use the standard complexity limit. Exact multiline SQL prompt text has a file-scoped line-length exception. Coverage artifacts and repository caches are excluded from Git, lint discovery and image context.
+
+The standard naming checks require an actual Jira issue key (for example `CORE-12345`), not only the `CORE` project name. They remain enabled and are not bypassed. No skip-CI markers are added to new commits.
+
+## Local investigation tools
+
+Both Dockerfiles explicitly install Git, ripgrep (`rg`), jq, grep, sed, findutils and coreutils, alongside Python and CA certificates. Installing these programs does not give the LLM a shell. Agents use bounded read-only tool functions:
+
+| Agent tool | Local implementation |
+|---|---|
+| `repository_search` | Literal `git grep` against the pinned commit |
+| `repository_read_files` | Numbered ranges/pattern excerpts from `git show` with full-file request reuse |
+| `repository_list_files` | `git ls-tree` with literal directory scope, filename glob and pagination |
+| `repository_diff` | Bounded diff between cached revisions, with external diff/text-conversion commands disabled |
+| `repository_wiki_context` | Task-selected LLM wiki routing/pages from the same pinned Git snapshot |
+
+The shared cache contains bare Git objects, so agents search tracked source at an exact revision with `git grep`; running `rg` over the cache directory would search Git internals. The additional command-line utilities are available for container diagnostics. Agent tools expose no arbitrary shell, filesystem writes, package installation or code execution. Discovery and diff tools report uncached revisions so the investigation can use remote readers; they never fetch or change checkout state. All service agents and Knowledge share these repository capabilities, alongside selected read-only MCP tools, LaunchDarkly reads, architecture references and collaboration tools. Verification reviews the gathered evidence rather than starting another broad scan.
+
+## Runtime logging and audit capture
+
+Default logs contain startup/connection counts, one investigation completion summary, and warnings/errors. They do not print tool catalogs, query/answer bodies, per-tool successes, Slack event traffic or HTTP-client INFO chatter. `LOG_LEVEL=DEBUG` enables operational detail; `LOG_PROMPTS=false` remains the default. Individual formatted log entries are capped at 8,192 characters. Logs go to the container stream; this configuration creates no audit/log files.
+
+`AUDIT_CAPTURE_MODE=compact` keeps bounded diagnostics for the playground. Repeated system prompts and tool catalogs are stored once per query and referenced on later model turns. `AUDIT_MAX_CAPTURE_CHARS=65536` limits retained LLM debug payload characters across the entire query, with an 8,192-character per-field limit. Exported tool previews have a separate 32,768-character payload budget, up to 100 entries (first/last 50 when shortened), and 1,024-character output excerpts by default. The response includes `audit_capture` metadata so shortening is visible. Usage, statuses, response IDs and counters remain available after the debug budget is exhausted. These are diagnostic limits; model inputs, investigation evidence and the final answer are unchanged.
+
+`AUDIT_CAPTURE_MODE=off` omits prompt/input/response/tool payload capture while keeping usage/status/error metadata. `full` allows larger per-field previews (32,768 characters) but still respects the total configured budget; the maximum configurable LLM payload budget is 1,048,576 characters. Raw reasoning traces are not retained. Database persistence remains disabled by default. If enabled later, both API and Slack paths store bounded tool previews and LLM metadata summaries rather than prompts, request bodies, tool schemas or intermediate responses. Persistent records retain exact aggregate token totals.
+
+## Prometheus metrics
+
+Metrics use a separate HTTP listener: `http://localhost:9090/metrics`, configured with `METRICS_PORT` (default 9090). The API stays on 8080 and no longer serves `/metrics`. Both listeners run inside the same container. Compose publishes metrics on loopback; `METRICS_PUBLISHED_PORT` changes only the host port. Outside Compose, expose the configured metrics port to your Prometheus scraper. Metrics are process-local and reset on restart; each replica should be scraped separately. Postgres is not required.
+
+| Metric | Meaning / bounded labels |
+|---|---|
+| `oncall_agent_tokens_total` | Query token totals by `type`: input, output, cache_read, cache_write |
+| `oncall_agent_query_tokens` | Histogram of tokens per completed/failed query, using the same four types |
+| `oncall_agent_query_collaboration_rounds` | Histogram of collaboration rounds consumed per query |
+| `oncall_agent_queries_total`, `oncall_agent_query_duration_seconds`, `oncall_agent_queries_in_progress` | Query outcome, duration and active count |
+| `oncall_agent_repository_cache_repositories` | Cached snapshot counts by ready/missing state |
+| `oncall_agent_repository_cache_refresh_total`, `oncall_agent_repository_cache_refresh_seconds` | Initial snapshot clone vs later fetch attempts, outcomes and duration; TTL cache hits are not fetch attempts |
+| `oncall_agent_mcp_calls_total` | Actual calls by provider, advertised tool name, and success/error status |
+| `oncall_agent_mcp_errors_total`, `oncall_agent_mcp_duration_seconds` | Failure reasons (auth_required, timeout, removed, error) and latency aggregated by provider |
+| `oncall_agent_mcp_connected`, `oncall_agent_mcp_available_tools` | Catalog/transport availability and approved tool counts per provider; connection does not prove downstream login |
+
+Token and collaboration metrics are recorded once at the orchestrator boundary for API, streaming and Slack queries, including consumed tokens on errors. Cache-read/write tokens are subsets of input tokens: use input + output for total consumption, rather than adding all four series. Per-query histograms expose distributions, not query IDs or content. MCP calls are counted once at the actual client boundary; generic tool counters remain separate. Tool/MCP/API call counters include tool names with two outcomes (success/error). Histograms stay aggregated by fixed category or provider, so tool count does not multiply latency buckets. There are no repo, query ID, model, path, commit or database-key labels, and arbitrary status values collapse to error. Unknown providers/categories collapse into `other`. With 600 distinct provider/tool pairs, MCP call counters have at most 1,200 outcome series per replica, with redundant counter creation-timestamp series disabled.
+
+For example, average input tokens per query over five minutes: `sum(rate(oncall_agent_query_tokens_sum{type="input"}[5m])) / sum(rate(oncall_agent_query_tokens_count{type="input"}[5m]))`. MCP errors by provider: `sum by (provider) (rate(oncall_agent_mcp_calls_total{status!="success"}[5m]))`.
+
 ## Local development
+
+### Shared repository cache
+
+Set `GITHUB_PAT` in the ignored `.env` or runtime environment, with Contents/Metadata read access to the 28 approved repositories. Set `REPOSITORY_CACHE_ENABLED=true`; `REPOSITORY_CACHE_REFRESH_SECONDS` defaults to 300 seconds. The application uses **one container**, with an internal background thread for periodic fetches. Compose mounts a persistent `repository-cache` volume at `/app/repository-cache`. There is no sync service, extra Kubernetes container or sidecar. The cache is independent of Postgres; credentials and repository data are excluded from image builds.
+
+Agent-facing repository tools receive a read-only cache reader without a PAT. The reader rejects fetch/network/cache-writing commands, creates no cache directories or lock files, and disables optional Git locking. A separate internal writer object is held only by the refresh worker and is never exposed as an agent tool. After initializing bare repositories, it can only fetch default-branch updates; checkout, switch, reset, stash, merge, pull, direct ref updates, pruning and push are blocked for both reader and writer. The container process needs a writable cache mount for refreshing, so this boundary is enforced by application code rather than a read-only filesystem mount.
+
+Each investigation pins a repository/ref to an immutable cached commit shared by its collaborating agents. New investigations can see refreshed default-branch tips while earlier investigations keep their original evidence. Historical commits already present can be searched/read locally; missing revisions fall back to exact GitHub/Sourcebot reads and are never fetched by an investigation. A revision-specific local search that cannot run reports the limit rather than substituting the default-branch index. Automatic garbage collection is disabled so refresh does not remove earlier evidence; budget disk usage for retained versions because automatic eviction is not implemented.
+
+Outside Compose, use the same single application container, inject the PAT and cache settings, and mount persistent writable storage at `REPOSITORY_CACHE_DIR`. The approved registry is `APPROVED_REPOSITORIES` in `src/integrations/repository_cache.py`. Worker credentials pass through a temporary credential-free askpass helper's environment, never clone URLs or Git config. Cache tools return bounded excerpts and commit-specific links; LLM wiki routing uses the same pinned snapshot. Local searches do not consume GitHub API search quota.
 
 The local Podman Compose setup starts the agent without a database by default (`DATABASE_ENABLED=false`). Copy `.env.example` to `.env`, add your Bifrost LLM key and at least one Rovo MCP key (`BIFROST_ROVO_MCP_JIRA_API_KEY` or `BIFROST_ROVO_MCP_CONFLUENCE_API_KEY`), then start the stack:
 

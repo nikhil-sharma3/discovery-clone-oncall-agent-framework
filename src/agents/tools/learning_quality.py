@@ -20,10 +20,7 @@ def evaluate_learning_quality(
     model_id: str,
 ) -> tuple[bool, str]:
     if len(content or "") < MIN_LEARNING_CONTENT_CHARS:
-        return False, (
-            f"content too short ({len(content or '')} chars; "
-            f"min {MIN_LEARNING_CONTENT_CHARS})"
-        )
+        return False, (f"content too short ({len(content or '')} chars; min {MIN_LEARNING_CONTENT_CHARS})")
     if llm is None:
         return True, "no LLM configured; deferred to human review"
 

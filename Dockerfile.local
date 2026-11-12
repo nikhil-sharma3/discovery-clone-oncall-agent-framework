@@ -1,18 +1,30 @@
 FROM python:3.13-slim
 
 ENV PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1
+    PYTHONDONTWRITEBYTECODE=1 \
+    DATABASE_ENABLED=false \
+    API_PORT=8080 \
+    HOME=/tmp
 
 WORKDIR /app
 
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    git ripgrep jq grep sed findutils coreutils ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
+RUN mkdir -p /app/repository-cache && chown -R 1000:1000 /app
 
-COPY src/ src/
-COPY tools/ tools/
-COPY entrypoint.sh .
-RUN chmod +x entrypoint.sh
+COPY --chown=1000:1000 src/ src/
+COPY --chown=1000:1000 tools/ tools/
+COPY --chown=1000:1000 --chmod=0755 entrypoint.sh /app/entrypoint.sh
 
-EXPOSE 8080
+USER 1000:1000
+EXPOSE 8080 9090
 
-CMD ["./entrypoint.sh"]
+HEALTHCHECK --interval=30s --timeout=7s --start-period=90s --retries=3 \
+    CMD ["python", "-m", "src.healthcheck"]
+
+ENTRYPOINT ["/app/entrypoint.sh"]
+CMD ["python", "-m", "src.app"]

@@ -26,8 +26,7 @@ def build_schema_context(
             )
         except Exception as exc:
             logger.warning(
-                "[native_sql] schema-memory retrieval failed; "
-                "using complete schema: %s",
+                "[native_sql] schema-memory retrieval failed; using complete schema: %s",
                 exc,
             )
 
@@ -40,9 +39,7 @@ def build_schema_context(
         sections.append("## Relevant Database Schema\n\n" + "\n\n".join(chunks))
     else:
         if memory_db:
-            logger.info(
-                "[native_sql] no related schema chunks found; using complete schema"
-            )
+            logger.info("[native_sql] no related schema chunks found; using complete schema")
         full_schema = schema_context.get_consolidated_memory()
         if full_schema.strip():
             sections.append(f"## Database Schema\n\n{full_schema}")
