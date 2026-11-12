@@ -1,0 +1,39 @@
+src/services/metrics.py
+  s_192641f25be75f::t_b1d99acc162a71 134-136,140,150-154
+  s_192641f25be75f::t_0ccde2890a5351 155
+tests/test_mcp_auth_notes.py
+  s_192641f25be75f::t_c5d3cad690f4e3 1-21,25-57,64-76,80-102,104-125,127-139,143-147
+  s_192641f25be75f::t_82f526da5320af 22-24,58-63,77-79,103,140-142
+  s_192641f25be75f::t_1960be6ab00162 126
+src/integrations/slack/formatting.py
+  s_192641f25be75f::t_c7e68f5c56d208 90-97,100
+src/integrations/mcp_auth.py
+  s_192641f25be75f::t_7ae4b22729bf81 55-59
+  s_192641f25be75f::t_cdef13914d1dc3 9,13-15,17,40-54,60-64,102
+  s_192641f25be75f::t_b1d99acc162a71 1-8,10-12,16,18-39,65-66,82-89,91-92,94-101,103-125
+  s_192641f25be75f::t_82f526da5320af 78
+  s_192641f25be75f::t_4517ffdb75f9fc 67-77,79-81,90,93
+src/agents/orchestrator_agent.py
+  s_192641f25be75f::t_b1d99acc162a71 15,254-255,285-286
+README.md
+  s_192641f25be75f::t_1960be6ab00162 176-177
+src/api/templates/playground.html
+  s_192641f25be75f::t_4517ffdb75f9fc 585
+  s_192641f25be75f::t_c7e68f5c56d208 453,459-461,465
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "9eb77f0cd7468323dc69156a7756a4b5e27a50b8",
+  "prompts": {},
+  "sessions": {
+    "s_192641f25be75f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a2db-624b-72e0-8f77-be55ca019426",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
