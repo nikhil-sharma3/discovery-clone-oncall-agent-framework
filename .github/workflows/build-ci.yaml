@@ -5,13 +5,6 @@ on:
     branches: 
       - 'master'
       - 'hotfix/**'
-  workflow_dispatch:
-    inputs:
-      trigger_harness:
-        description: 'setting this true will trigger a harness pipeline'
-        required: false
-        type: boolean
-        default: false
 
 jobs:
   build-ci:
@@ -19,13 +12,13 @@ jobs:
     with:
       PYTHON_VERSION: '3.13'
       IMAGE_NAME: core-oncall-agent-framework
-      TRIGGER_PIPELINE: ${{ github.event_name == 'workflow_dispatch' && inputs.trigger_harness && 'true' || 'false' }}
+      TRIGGER_PIPELINE: 'true'
       SERVICE_NAME: core-oncall-agent-framework
-      HARNESS_APP_ID: core-oncall-agent-framework
-      DOCKER_ARGUMENTS_STRING: ''
+      HARNESS_APP_ID: core
+      DOCKER_ARGUMENTS_STRING: '--ssh github=$HOME/.ssh/id_rsa'
       TRUNK_BRANCH_NAME: 'master'
       HARNESS_WEBHOOK: 'ng'
-      HARNESS_PROJECT_IDENTIFIER: 'core-oncall-agent-framework'
+      HARNESS_PROJECT_IDENTIFIER: 'core'
       PRE_TEST_SCRIPT: 'python -m pip install -r requirements.txt'
       CUSTOM_UNIT_TEST_SCRIPT: 'coverage run --source=src -m pytest -q tests/ && coverage xml'
       SKIP_UNIT_TESTS: false

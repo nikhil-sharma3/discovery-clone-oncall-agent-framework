@@ -41,8 +41,8 @@ BIFROST_GITHUB_MCP_BASE_URL: https://bifrost-llm-proxy-alb-0.cmd.hotstar-prod.co
 BIFROST_SOURCEBOT_MCP_BASE_URL: https://bifrost-llm-proxy-alb-0.cmd.hotstar-prod.com/mcp
 BIFROST_HARNESS_MCP_BASE_URL: https://bifrost-llm-proxy-alb-0.cmd.hotstar-prod.com/mcp
 BIFROST_EKS_MCP_BASE_URL: https://bifrost-llm-proxy-alb-0.cmd.hotstar-prod.com/mcp
-HIVE_CDN_CA_BUNDLE: .local-certs/hive-ca-bundle.pem
-REQUESTS_CA_BUNDLE: .local-certs/hive-ca-bundle.pem
+HIVE_CDN_CA_BUNDLE: ''
+REQUESTS_CA_BUNDLE: ''
 POSTGRES_PORT: '5432'
 POSTGRES_HOST: postgres
 POSTGRES_DB: agent
