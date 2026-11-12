@@ -54,6 +54,7 @@ SERVICE_REPOSITORIES: dict[AgentRole, tuple[str, ...]] = {
 # Deployment investigates versions across every supported service.
 SERVICE_REPOSITORIES["deployment"] = SERVICE_REPOSITORIES["core"]
 SERVICE_REPOSITORIES["launchdarkly"] = SERVICE_REPOSITORIES["core"]
+SERVICE_REPOSITORIES["atlassian"] = SERVICE_REPOSITORIES["core"]
 
 # Team-owned shared libraries that service agents may inspect when source
 # or dependency evidence shows they are relevant.

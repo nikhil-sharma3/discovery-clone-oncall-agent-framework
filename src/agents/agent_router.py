@@ -26,6 +26,18 @@ class RouteDecision:
     reason: str = ""
 
 
+def _is_atlassian_request(query: str, text: str) -> bool:
+    document_reference = re.search(r"\b(jira|confluence|rovo|atlassian)\b", text)
+    return bool(
+        document_reference
+        and (
+            re.search(r"\b(read|fetch|get|find|search|summarize|summarise|show|look up)\b", text)
+            or re.fullmatch(r"https?://\S+atlassian\.net/\S+", query.strip())
+        )
+        or re.fullmatch(r"(?:read|fetch|get|show|summarize|summarise)?\s*[A-Z][A-Z0-9]+-\d+[?.]?", query.strip(), re.I)
+    )
+
+
 class AgentRouter:
     def __init__(
         self,
@@ -143,6 +155,8 @@ class AgentRouter:
     def _route_by_clear_ownership(query: str) -> AgentRole | None:
         """Route unambiguous service ownership before asking the LLM classifier."""
         text = re.sub(r"[^a-z0-9]+", " ", (query or "").lower()).strip()
+        if _is_atlassian_request(query or "", text):
+            return "atlassian"
         # Deployment intent takes precedence over the service name, so an exact
         # PComp/auth/GQL version lookup reaches the live-state investigator.
         if re.search(

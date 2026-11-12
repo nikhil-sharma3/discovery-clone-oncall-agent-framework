@@ -127,6 +127,15 @@ def create_runtime_scope_tools() -> list[ToolDef]:
             ),
             func=resolve,
             args_schema=RuntimeScopeInput,
-            agent_roles=["core", "pcomp", "auth_services", "layout_service", "gql_router", "deployment", "launchdarkly"],
+            agent_roles=[
+                "core",
+                "pcomp",
+                "auth_services",
+                "layout_service",
+                "gql_router",
+                "deployment",
+                "launchdarkly",
+                "atlassian",
+            ],
         )
     ]

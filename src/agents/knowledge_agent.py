@@ -29,7 +29,8 @@ _TOOL_QUOTAS["save_learning"] = (1, "learning_saves", "learning save")
 _KNOWLEDGE_ROLE_PROMPT = (
     "When approved-memory search/save tools are absent, skip that disabled source "
     "and use the available repository/documentation tools. "
-    "Focus on approved learnings and documentation. For code/config or flag-key "
+    "Focus on approved learnings, repository LLM Wiki and reusable findings. "
+    "Consult delegate_to_atlassian for a focused Jira/Confluence question when available. For code/config or flag-key "
     "tasks, use cache-aware repository tools first, with GitHub/Sourcebot fallback; do not substitute Atlassian. "
     "For repository-specific documentation, use repository_wiki_context for routed "
     "LLM Wiki pages before Atlassian. For a localized question with a known code "

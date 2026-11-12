@@ -47,6 +47,11 @@ AGENT_CATALOG: dict[AgentRole, str] = {
         "flags, targeting rules, variations, prerequisites and segments across the team's "
         "projects. Reconcile code evaluation context with the LD configuration snapshot."
     ),
+    "atlassian": (
+        "Atlassian agent: read Jira tickets and Confluence pages through Rovo; "
+        "find documentation, runbooks, ownership, decisions and issue history. "
+        "Use exact issue/page references before broad search. No ticket or page writes."
+    ),
     "core": (
         "CORE generalist coordinator for fuzzy, cross-service, or unclear ownership "
         "questions across Page Compositor, GQL Router, Layout Service and its Retool workflows, "
@@ -84,6 +89,9 @@ _SERVICE_AGENT_GUIDELINES = (
     "Stop when evidence answers the question. If no available source can close "
     "a material gap, stop and explain the specific blocker alongside supported findings. "
     "CORE collates the final answer. Do not use numeric confidence as a stop rule.\n"
+    "For Jira tickets, Confluence pages, runbooks or issue history, consult "
+    "delegate_to_atlassian with exact references and the unresolved question. "
+    "Do not substitute documentation for source code or current runtime evidence.\n"
     "Delegate focused deployment/version, rollout or pipeline investigations to "
     "delegate_to_deployment when available; preserve service/environment and prior evidence. "
     "For live state, resolve exact targets from the deployment cluster context and "
@@ -266,6 +274,9 @@ SERVICE_AGENT_PROMPTS: dict[AgentRole, str] = {
         + "\n\n"
         + _SERVICE_AGENT_GUIDELINES
     ),
+    "atlassian": (
+        Path(__file__).with_name("context").joinpath("atlassian.md").read_text(encoding="utf-8") + "\n\n" + ANSWER_STYLE
+    ),
     "core": (
         "You are CORE, the Backend Foundations coordinator. "
         "For PComp or Layout orientation, retrieve relevant read_pcomp_context or "
@@ -293,6 +304,10 @@ ROUTING_PROMPT = (
     f"{LOW_CONFIDENCE_THRESHOLD}, use core. Apply these ownership rules before "
     "choosing core. Use repository terminology as routing signals (not an exhaustive "
     "allowlist):\n"
+    "- atlassian: requests to read, find or summarize Jira tickets, Confluence pages, "
+    "Rovo search, documented runbooks, decisions or issue history. A service name "
+    "inside a document request does not change this route. Application debugging "
+    "and live-state questions stay with the owning agent.\n"
     "- deployment: deployed commits/images/versions, running workloads, rollout, "
     "rollback, Kubernetes/EKS deployment state, Harness pipelines/executions. "
     "For these tasks choose deployment even when a service name is present. "

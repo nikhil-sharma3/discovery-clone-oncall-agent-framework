@@ -285,7 +285,7 @@
       function renderThread(pendingQuestion = "") {
         answerBox.replaceChildren();
         const messages = pendingQuestion ? [...threadHistory, { role: "user", content: pendingQuestion, pending: true }] : threadHistory;
-        for (const message of messages) {
+        for (const message of [...messages].reverse()) {
           const article = document.createElement("article");
           article.className = "thread-message";
           article.dataset.role = message.role;
@@ -305,7 +305,7 @@
         }
         answerBox.dataset.visible = messages.length ? "true" : "false";
         placeholder.hidden = Boolean(messages.length);
-        answerBox.scrollTop = answerBox.scrollHeight;
+        answerBox.scrollTop = 0;
       }
 
       function elapsedLabel() {
@@ -669,7 +669,7 @@
           const notice = document.createElement("div");
           notice.className = "thread-error";
           notice.textContent = error.message || "The request failed. Try sending this reply again.";
-          answerBox.appendChild(notice);
+          answerBox.prepend(notice);
           answerBox.dataset.visible = "true";
           copyButton.hidden = true;
           showProgress(error.message || "The request failed", "error");

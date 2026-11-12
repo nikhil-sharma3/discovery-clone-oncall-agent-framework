@@ -207,6 +207,7 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
             "auth_services": "Auth Services",
             "deployment": "Deployment",
             "launchdarkly": "LaunchDarkly",
+            "atlassian": "Atlassian",
             "core": "CORE coordinator",
         }
         return render_template(

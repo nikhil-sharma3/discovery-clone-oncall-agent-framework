@@ -238,5 +238,14 @@ def create_wiki_context_tool(fetch_file: Callable[[str, str, str], tuple[str, st
         ),
         args_schema=WikiContextInput,
         func=wiki_context,
-        agent_roles=["pcomp", "gql_router", "layout_service", "auth_services", "deployment", "launchdarkly", "core"],
+        agent_roles=[
+            "pcomp",
+            "gql_router",
+            "layout_service",
+            "auth_services",
+            "deployment",
+            "launchdarkly",
+            "atlassian",
+            "core",
+        ],
     )

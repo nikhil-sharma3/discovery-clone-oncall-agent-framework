@@ -11,7 +11,16 @@ from src.agents.tools.remote_mcp_tools import (
 )
 from src.agents.tools.tool_def import ToolDef
 
-_SERVICE_AGENT_ROLES = ["pcomp", "gql_router", "layout_service", "auth_services", "deployment", "launchdarkly", "core"]
+_SERVICE_AGENT_ROLES = [
+    "pcomp",
+    "gql_router",
+    "layout_service",
+    "auth_services",
+    "deployment",
+    "launchdarkly",
+    "atlassian",
+    "core",
+]
 logger = logging.getLogger(__name__)
 
 

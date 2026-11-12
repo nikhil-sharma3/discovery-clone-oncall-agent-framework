@@ -213,6 +213,15 @@ def create_url_tools() -> list:
             ),
             func=_fetch_urls,
             args_schema=FetchUrlsInput,
-            agent_roles=["pcomp", "gql_router", "layout_service", "auth_services", "deployment", "launchdarkly", "core"],
+            agent_roles=[
+                "pcomp",
+                "gql_router",
+                "layout_service",
+                "auth_services",
+                "deployment",
+                "launchdarkly",
+                "atlassian",
+                "core",
+            ],
         ),
     ]

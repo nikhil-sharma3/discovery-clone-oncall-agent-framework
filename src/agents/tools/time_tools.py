@@ -124,7 +124,7 @@ def _time_to_epoch(timestamp: str, output_unit: str = "ms", tz: str = _DEFAULT_T
 
 
 def create_time_tools() -> list:
-    shared = ["pcomp", "gql_router", "layout_service", "auth_services", "deployment", "launchdarkly", "core"]
+    shared = ["pcomp", "gql_router", "layout_service", "auth_services", "deployment", "launchdarkly", "atlassian", "core"]
     return [
         ToolDef(
             name="get_current_time",

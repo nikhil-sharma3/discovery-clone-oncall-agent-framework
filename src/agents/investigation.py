@@ -186,7 +186,7 @@ def create_investigation_tools() -> list[ToolDef]:
         ledger[role] = {"question_type": question_type, "checks": list(previous.values())}
         return json.dumps(ledger[role], ensure_ascii=False)
 
-    roles = ["core", "pcomp", "auth_services", "layout_service", "gql_router", "deployment", "launchdarkly"]
+    roles = ["core", "pcomp", "auth_services", "layout_service", "gql_router", "deployment", "launchdarkly", "atlassian"]
     return [
         ToolDef(
             name="update_investigation",

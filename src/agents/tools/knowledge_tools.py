@@ -11,7 +11,16 @@ from src.agents.tools.tool_def import ToolDef
 from src.services.memory.agent_memory_postgres import KNOWLEDGE_DB_KEY
 
 logger = logging.getLogger(__name__)
-_SERVICE_AGENT_ROLES = ["pcomp", "gql_router", "layout_service", "auth_services", "deployment", "launchdarkly", "core"]
+_SERVICE_AGENT_ROLES = [
+    "pcomp",
+    "gql_router",
+    "layout_service",
+    "auth_services",
+    "deployment",
+    "launchdarkly",
+    "atlassian",
+    "core",
+]
 
 
 class SearchKnowledgeInput(BaseModel):

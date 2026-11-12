@@ -55,6 +55,7 @@ AGENT_ROLES: tuple[AgentRole, ...] = (
     "auth_services",
     "deployment",
     "launchdarkly",
+    "atlassian",
     "core",
 )
 _DIRECT_TOOL_QUOTAS: QuotaMap = {
@@ -182,7 +183,11 @@ class AgentTeam:
         """Prefilter startup-discovered MCP tools by role and query text."""
         selection: dict[str, set[str]] = {}
         for role, tool_defs in self._direct_tool_defs.items():
-            selection_query = f"{query} deployment running image commit" if role == "deployment" else query
+            selection_query = query
+            if role == "deployment":
+                selection_query += " deployment running image commit"
+            elif role == "atlassian":
+                selection_query += " jira confluence"
             selection[role] = select_mcp_tool_names(selection_query, [tool.name for tool in tool_defs])
             knowledge_names = [tool.name for tool in self._mcp_tool_defs]
             selection[f"knowledge:{role}"] = select_mcp_tool_names(query, knowledge_names)

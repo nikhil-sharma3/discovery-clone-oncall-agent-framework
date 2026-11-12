@@ -22,7 +22,16 @@ _JIRA_KEY_RE = re.compile(r"^[A-Z][A-Z0-9]+-\d+$", re.IGNORECASE)
 _CONFLUENCE_PAGE_RE = re.compile(r"(?:pages/|[?&]pageId=)(\d+)", re.IGNORECASE)
 _CQL_ID_RE = re.compile(r"^\s*id\s*=\s*(\d+)\s*$", re.IGNORECASE)
 
-_SHARED_AGENT_ROLES = ["pcomp", "gql_router", "layout_service", "auth_services", "deployment", "launchdarkly", "core"]
+_SHARED_AGENT_ROLES = [
+    "pcomp",
+    "gql_router",
+    "layout_service",
+    "auth_services",
+    "deployment",
+    "launchdarkly",
+    "atlassian",
+    "core",
+]
 _BASE_FIELD_GROUPS = (
     ("title", ("title", "name")),
     ("key", ("key",)),

@@ -18,7 +18,7 @@ from src.integrations.repository_cache import (
 )
 from src.llm.run_context import current_request_context
 
-_ROLES = ["pcomp", "gql_router", "layout_service", "auth_services", "deployment", "launchdarkly", "core"]
+_ROLES = ["pcomp", "gql_router", "layout_service", "auth_services", "deployment", "launchdarkly", "atlassian", "core"]
 _ERRORS = ("error:", "tool error", "mcp tool reported an error", "tool execution failed")
 
 

@@ -132,7 +132,7 @@ def _load_databases(get: EnvReader) -> list[DbConfig]:
         return []
     timeout = int(get("QUERY_TIMEOUT_SECONDS", "30"))
     max_rows = int(get("MAX_RESULT_ROWS", "50"))
-    agent_roles = ["pcomp", "gql_router", "layout_service", "auth_services", "deployment", "launchdarkly", "core"]
+    agent_roles = ["pcomp", "gql_router", "layout_service", "auth_services", "deployment", "launchdarkly", "atlassian", "core"]
     return [
         DbConfig(
             key=get("NATIVE_SQL_KEY", "platform"),

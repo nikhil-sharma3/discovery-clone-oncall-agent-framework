@@ -49,6 +49,15 @@ def create_auth_context_tools() -> list[ToolDef]:
             ),
             func=read_auth_context,
             args_schema=AuthContextArgs,
-            agent_roles=["pcomp", "gql_router", "layout_service", "auth_services", "deployment", "launchdarkly", "core"],
+            agent_roles=[
+                "pcomp",
+                "gql_router",
+                "layout_service",
+                "auth_services",
+                "deployment",
+                "launchdarkly",
+                "atlassian",
+                "core",
+            ],
         )
     ]
