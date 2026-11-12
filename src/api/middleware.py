@@ -3,7 +3,7 @@
 
 import logging
 
-from flask import g, request, jsonify
+from flask import g, jsonify, request
 
 from src.api.types import AgentFlask
 from src.services.llm.token_tracker import (

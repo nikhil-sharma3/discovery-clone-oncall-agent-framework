@@ -1,15 +1,16 @@
 """Container liveness probe; no model, MCP or database initialization."""
 
 import json
-import os
 import sys
 from urllib.error import URLError
 from urllib.request import urlopen
 
+from src.settings import setting
+
 
 def main() -> int:
     try:
-        port = int(os.environ.get("API_PORT", "8080"))
+        port = int(setting("API_PORT", "8080"))
         if not 1 <= port <= 65535:
             return 1
         with urlopen(f"http://127.0.0.1:{port}/healthz", timeout=5) as response:

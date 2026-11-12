@@ -1,6 +1,5 @@
 import asyncio
 import json
-import os
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -21,6 +20,7 @@ from src.agents.verification_runtime import parse_verdict
 from src.config import Config
 from src.llm.agent_runtime import run_agent
 from src.llm.run_context import AgentRunContext
+from tests.config_support import settings_env
 
 
 def tool(invoke, target="pcomp", maximum=3):
@@ -400,5 +400,5 @@ class CollaborationDecisionTests(unittest.TestCase):
             ({"COLLABORATION_MAX_ROUNDS": "0"}, 0),
             ({"COLLABORATION_MAX_ROUNDS": "8"}, 8),
         ]:
-            with patch.dict(os.environ, values, clear=True):
+            with settings_env(values, clear=True):
                 self.assertEqual(Config.load().collaboration_max_rounds, expected)

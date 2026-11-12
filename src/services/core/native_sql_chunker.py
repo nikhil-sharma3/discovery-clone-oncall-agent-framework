@@ -1,8 +1,8 @@
 """Chunking and summarization for database schema documents."""
 
-import re
 import logging
-from typing import Any, List, Callable, Optional
+import re
+from typing import Any, Callable, List, Optional
 
 from src.config import DEFAULT_MODEL_ID
 from src.llm.openai_client import extract_response_text

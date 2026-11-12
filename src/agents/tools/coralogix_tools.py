@@ -5,11 +5,11 @@ import logging
 
 from pydantic import BaseModel, Field
 
-from src.agents.tools.tool_def import ToolDef
 from src.agents.tools.remote_mcp_tools import (
     _contains_open_objects,
     _model_from_json_schema,
 )
+from src.agents.tools.tool_def import ToolDef
 
 _SERVICE_AGENT_ROLES = ["pcomp", "gql_router", "layout_service", "auth_services", "deployment", "launchdarkly", "core"]
 logger = logging.getLogger(__name__)

@@ -1,7 +1,6 @@
-import os
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 from pydantic import ValidationError
 
@@ -15,6 +14,7 @@ from src.integrations.read_only_mcp_client import (
     is_read_only_tool_name,
 )
 from src.llm.gateway_responses_model import normalize_tool_names
+from tests.config_support import settings_env
 
 
 def resource_client():
@@ -43,10 +43,9 @@ def resource_client():
 
 class EksIntegration(unittest.TestCase):
     def test_optional_connection_requires_its_own_virtual_key(self):
-        with patch.dict(os.environ, {"BIFROST_HARNESS_MCP_API_KEY": "other-provider"}, clear=True):
+        with settings_env({"BIFROST_HARNESS_MCP_API_KEY": "other-provider"}, clear=True):
             self.assertIsNone(Config.load().eks_mcp)
-        with patch.dict(
-            os.environ,
+        with settings_env(
             {"BIFROST_EKS_MCP_API_KEY": "test-only", "BIFROST_REMOTE_MCP_BASE_URL": "https://example.org/mcp"},
             clear=True,
         ):
@@ -54,8 +53,7 @@ class EksIntegration(unittest.TestCase):
             self.assertEqual(conf.server, "eks")
             self.assertEqual(conf.base_url, "https://example.org/mcp")
             self.assertEqual(conf.api_key_header, "x-bf-vk")
-        with patch.dict(
-            os.environ,
+        with settings_env(
             {"BIFROST_EKS_MCP_API_KEY": "test-only", "BIFROST_EKS_MCP_BASE_URL": "https://example.org/eks"},
             clear=True,
         ):

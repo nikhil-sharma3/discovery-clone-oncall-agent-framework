@@ -7,11 +7,11 @@ import re
 
 from pydantic import BaseModel, Field
 
-from src.agents.tools.tool_def import ToolDef
 from src.agents.tools.remote_mcp_tools import (
     _contains_open_objects,
     _model_from_json_schema,
 )
+from src.agents.tools.tool_def import ToolDef
 from src.integrations.read_only_mcp_client import _canonical_remote_name
 from src.integrations.rovo_mcp_client import RovoMcpClient, RovoResult
 

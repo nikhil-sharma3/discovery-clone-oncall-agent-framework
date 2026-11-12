@@ -1,5 +1,4 @@
 import asyncio
-import os
 import unittest
 from collections import OrderedDict
 from types import SimpleNamespace
@@ -8,6 +7,7 @@ from unittest.mock import AsyncMock, Mock, patch
 from src.agents.query_result import QueryResult
 from src.config import Config, SlackConfig
 from src.integrations.slack.client import SlackClient
+from tests.config_support import settings_env
 
 
 def client(channels=None, ld_enabled=False, ld_channels=None):
@@ -170,8 +170,7 @@ class SlackBotTests(unittest.IsolatedAsyncioTestCase):
 
 class SlackConfigurationTests(unittest.TestCase):
     def test_current_limits_and_slack_settings_load_without_obsolete_model(self):
-        with patch.dict(
-            os.environ,
+        with settings_env(
             {
                 "AGENT_MAX_TURNS": "32",
                 "SLACK_CHANNEL_IDS": "CONE, CTWO",

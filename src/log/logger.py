@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import logging
-import os
+
+from src.settings import setting
 
 _PROMPT_DEBUG_LOGGERS = (
     "src.llm.openai_client",
@@ -30,11 +31,11 @@ class BoundedFormatter(logging.Formatter):
 
 
 def configure_logging() -> None:
-    log_level = os.getenv("LOG_LEVEL", "INFO").upper()
+    log_level = setting("LOG_LEVEL", "INFO").upper()
     if log_level not in ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"):
         log_level = "INFO"
 
-    if os.getenv("LOG_PROMPTS", "false").lower() in ("true", "1", "yes"):
+    if setting("LOG_PROMPTS", "false").lower() in ("true", "1", "yes"):
         for name in _PROMPT_DEBUG_LOGGERS:
             logging.getLogger(name).setLevel(logging.DEBUG)
 

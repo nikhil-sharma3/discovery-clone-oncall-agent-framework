@@ -9,8 +9,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
-    DATABASE_ENABLED=false \
-    API_PORT=8080 \
     HOME=/tmp
 
 COPY requirements.txt .
@@ -18,7 +16,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 RUN mkdir -p /app/repository-cache && chown -R 1000:1000 /app
 
 COPY --chown=1000:1000 src/ src/
-COPY --chown=1000:1000 tools/ tools/
+COPY --chown=1000:1000 configs/ configs/
 COPY --chown=1000:1000 --chmod=0755 entrypoint.sh /app/entrypoint.sh
 
 # Vault/deployment injects environment variables at runtime; no .env is baked in.

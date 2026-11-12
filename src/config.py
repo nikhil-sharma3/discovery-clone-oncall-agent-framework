@@ -1,12 +1,10 @@
 import logging
-import os
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 
-import yaml
+from src.settings import setting
 
 logger = logging.getLogger(__name__)
 
@@ -15,20 +13,6 @@ DEFAULT_EMBEDDING_MODEL_ID = "amazon.titan-embed-text-v2:0"
 DEFAULT_BIFROST_BASE_URL = "https://bifrost-llm-proxy-alb-0.cmd.hotstar-prod.com/v1"
 DEFAULT_BIFROST_EMBEDDING_BASE_URL = "https://origin-bifrost-llm-proxy.cmd.hotstar-prod.com/v1/embeddings"
 DEFAULT_KNOWLEDGE_SEARCH_MODE = "vector"
-
-
-def _environment_config_value(key: str) -> str:
-    """Read a non-secret default from the reviewed environment configuration."""
-    environment = os.getenv("ENVIRONMENT", "preprod").strip().lower()
-    path = Path(__file__).resolve().parents[1] / "tools" / "config" / f"env_config.{environment}.yaml"
-    if not path.is_file():
-        return ""
-    try:
-        values = yaml.safe_load(path.read_text()) or {}
-    except yaml.YAMLError as error:
-        logger.warning("Unable to read environment config %s: %s", path, error)
-        return ""
-    return str(values.get(key, ""))
 
 
 @dataclass
@@ -222,7 +206,7 @@ class Config:
     @classmethod
     def load(cls) -> "Config":
         def get(key: str, default: str = "") -> str:
-            return os.environ.get(key) or default
+            return setting(key, default)
 
         postgres_host = get("POSTGRES_HOST")
         database_enabled = get("DATABASE_ENABLED", "false").lower() in {"true", "1", "yes"}

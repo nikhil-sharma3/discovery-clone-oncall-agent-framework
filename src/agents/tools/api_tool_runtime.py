@@ -1,6 +1,5 @@
 import json
 import logging
-import os
 import re
 import time
 from datetime import datetime, timedelta, timezone
@@ -12,6 +11,7 @@ from pydantic import BaseModel, Field, create_model
 from src.agents.tools.helpers import fmt
 from src.agents.tools.tool_def import ToolDef
 from src.services.metrics import track_api_call
+from src.settings import setting
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +57,7 @@ class ApiClient:
             auth=self.auth,
             timeout=timeout if timeout is not None else _TIMEOUT_SECONDS,
             allow_redirects=False,
+            verify=setting("REQUESTS_CA_BUNDLE") or True,
         )
         response.raise_for_status()
         if not 200 <= response.status_code < 300:
@@ -88,9 +89,8 @@ def build_api_tool(
             missing = definition.get("client", {}).get("base_url_config") or "<no base_url_config in yaml>"
             logger.warning("Tool %s has no base URL (missing %s)", name, missing)
             return (
-                f"Error: {name} service is not configured (missing env var {missing}). "
-                "Add the env var to env.sh or set ENVIRONMENT=preprod/prod "
-                "to use the deployed service."
+                f"Error: {name} service is not configured (missing setting {missing}). "
+                "Add the endpoint setting to configs/default.yaml."
             )
 
         values = _apply_time_defaults(kwargs, params)
@@ -197,13 +197,13 @@ def _get_client(
     base_url = client_spec.get("base_url", "")
     base_url_key = client_spec.get("base_url_config", "")
     if not base_url and base_url_key:
-        base_url = env_values.get(base_url_key) or os.getenv(base_url_key, "")
+        base_url = env_values.get(base_url_key) or setting(base_url_key, "")
 
     headers = {key: _resolve_env_ref(value, env_values) for key, value in client_spec.get("headers", {}).items()}
     auth = None
     if client_spec.get("auth") == "basic":
         username_key = client_spec.get("auth_username_config", "")
-        username = env_values.get(username_key) or os.getenv(username_key, "")
+        username = env_values.get(username_key) or setting(username_key, "")
         auth = (str(username), "")
 
     client = ApiClient(str(base_url), headers, auth)
@@ -217,7 +217,7 @@ def _resolve_env_ref(value: Any, env_values: dict[str, Any]) -> Any:
 
     def env_value(match: re.Match[str]) -> str:
         key = match.group(1)
-        return str(env_values.get(key) or os.getenv(key, match.group(0)))
+        return str(env_values.get(key) or setting(key, match.group(0)))
 
     return _ENV_REF.sub(env_value, value)
 

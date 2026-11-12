@@ -7,7 +7,7 @@ supported. Other users' mentions remain in the query; only the bot tag is remove
 
 ## Slack app configuration
 
-Use [the app manifest](../tools/config/slack_manifest.yaml) to create or update
+Use [the app manifest](../configs/slack_manifest.yaml) to create or update
 the Slack app. It enables Socket Mode, bot mentions, direct messages and interactive
 buttons. The bot token scopes are listed in that manifest. Reinstall the app after
 scope changes, then invite the bot into the channels where it should respond.

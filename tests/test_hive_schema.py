@@ -1,4 +1,3 @@
-import os
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -8,6 +7,7 @@ from pydantic import ValidationError
 from src.agents.tools.hive_schema import create_hive_schema_tools
 from src.config import Config, HiveCdnTarget
 from src.integrations.hive_schema_client import HiveSchemaClient
+from tests.config_support import settings_env
 
 URL = "https://cdn.graphql-hive.com/artifacts/v1/b80704fc-b7ee-4116-b834-56251965d598/supergraph"
 TOKEN = "test-secret-not-for-output"
@@ -155,7 +155,7 @@ class HiveSchemaTests(unittest.TestCase):
             tool.invoke({"environment": "dev", "max_lines": 1000})
 
     def test_urls_and_tokens_load_from_environment(self):
-        with patch.dict(os.environ, {"HIVE_CDN_DEV": TOKEN, "HIVE_CDN_DEV_URL": URL}, clear=True):
+        with settings_env({"HIVE_CDN_DEV": TOKEN, "HIVE_CDN_DEV_URL": URL}, clear=True):
             config = Config.load()
         self.assertEqual(config.hive_cdn["dev"].url, URL)
         self.assertEqual(config.hive_cdn["dev"].token, TOKEN)

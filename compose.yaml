@@ -1,126 +1,71 @@
 services:
   postgres:
-    profiles: ["database"]
+    profiles:
+    - database
     image: docker.io/pgvector/pgvector:pg16
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-agent}
-      POSTGRES_USER: ${POSTGRES_USER:-agent}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-agent-local-only}
+      POSTGRES_DB: agent
+      POSTGRES_USER: agent
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
     ports:
-      - "127.0.0.1:${POSTGRES_PUBLISHED_PORT:-5433}:5432"
+    - 127.0.0.1:5433:5432
     volumes:
-      - postgres-data:/var/lib/postgresql/data
-      - ./schema.sql:/docker-entrypoint-initdb.d/001-schema.sql:ro,Z
+    - postgres-data:/var/lib/postgresql/data
+    - ./schema.sql:/docker-entrypoint-initdb.d/001-schema.sql:ro,Z
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      test:
+      - CMD-SHELL
+      - pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}
       interval: 5s
       timeout: 5s
       retries: 20
       start_period: 5s
-
   agent:
     image: localhost/core-oncall-agent-framework:local
     build:
       context: .
       dockerfile: Dockerfile.local
     environment:
-      ENVIRONMENT: local
-      API_PORT: 8080
-      METRICS_PORT: ${METRICS_PORT:-9090}
-      LOG_LEVEL: ${LOG_LEVEL:-INFO}
-      LOG_PROMPTS: ${LOG_PROMPTS:-false}
-      AUDIT_CAPTURE_MODE: ${AUDIT_CAPTURE_MODE:-compact}
-      AUDIT_MAX_CAPTURE_CHARS: ${AUDIT_MAX_CAPTURE_CHARS:-65536}
-      DATABASE_ENABLED: ${DATABASE_ENABLED:-false}
-      POSTGRES_HOST: postgres
-      POSTGRES_PORT: 5432
-      POSTGRES_DB: ${POSTGRES_DB:-agent}
-      POSTGRES_USER: ${POSTGRES_USER:-agent}
-      CORE_ONCALL_AGENT_DB_PASSWORD: ${CORE_ONCALL_AGENT_DB_PASSWORD:-${POSTGRES_PASSWORD:-agent-local-only}}
-      POSTGRES_SSL_MODE: disable
+      CORE_ONCALL_AGENT_DB_PASSWORD: ${CORE_ONCALL_AGENT_DB_PASSWORD:-${POSTGRES_PASSWORD:-}}
       BIFROST_LLM_API_KEY: ${BIFROST_LLM_API_KEY:-}
-      BIFROST_LLM_BASE_URL: ${BIFROST_LLM_BASE_URL:-https://bifrost-llm-proxy-alb-0.cmd.hotstar-prod.com/v1}
-      BIFROST_LLM_API_KEY_HEADER: ${BIFROST_LLM_API_KEY_HEADER:-x-bf-vk}
-      BIFROST_LLM_MODEL_ID: ${BIFROST_LLM_MODEL_ID:-openai/gpt-6-luna}
-      BIFROST_LLM_REASONING_EFFORT: ${BIFROST_LLM_REASONING_EFFORT:-medium}
       BIFROST_ROVO_MCP_JIRA_API_KEY: ${BIFROST_ROVO_MCP_JIRA_API_KEY:-${BIFROST_ROVO_MCP_API_KEY:-}}
-      BIFROST_ROVO_MCP_JIRA_BASE_URL: ${BIFROST_ROVO_MCP_JIRA_BASE_URL:-${BIFROST_ROVO_MCP_BASE_URL:-https://origin-bifrost-llm-proxy.cmd.hotstar-prod.com/mcp}}
       BIFROST_ROVO_MCP_CONFLUENCE_API_KEY: ${BIFROST_ROVO_MCP_CONFLUENCE_API_KEY:-}
-      BIFROST_ROVO_MCP_CONFLUENCE_BASE_URL: ${BIFROST_ROVO_MCP_CONFLUENCE_BASE_URL:-https://origin-bifrost-llm-proxy.cmd.hotstar-prod.com/mcp}
-      BIFROST_REMOTE_MCP_BASE_URL: ${BIFROST_REMOTE_MCP_BASE_URL:-https://bifrost-llm-proxy-alb-0.cmd.hotstar-prod.com/mcp}
       BIFROST_GITHUB_MCP_API_KEY: ${BIFROST_GITHUB_MCP_API_KEY:-}
       GITHUB_PAT: ${GITHUB_PAT:-}
-      REPOSITORY_CACHE_ENABLED: ${REPOSITORY_CACHE_ENABLED:-true}
-      REPOSITORY_CACHE_DIR: /app/repository-cache
-      REPOSITORY_CACHE_REFRESH_SECONDS: ${REPOSITORY_CACHE_REFRESH_SECONDS:-300}
-      BIFROST_GITHUB_MCP_BASE_URL: ${BIFROST_GITHUB_MCP_BASE_URL:-}
-      BIFROST_GITHUB_MCP_API_KEY_HEADER: ${BIFROST_GITHUB_MCP_API_KEY_HEADER:-x-bf-vk}
-      BIFROST_GITHUB_MCP_ALLOWED_TOOLS: ${BIFROST_GITHUB_MCP_ALLOWED_TOOLS:-}
       BIFROST_SOURCEBOT_MCP_API_KEY: ${BIFROST_SOURCEBOT_MCP_API_KEY:-}
-      BIFROST_SOURCEBOT_MCP_BASE_URL: ${BIFROST_SOURCEBOT_MCP_BASE_URL:-}
-      BIFROST_SOURCEBOT_MCP_API_KEY_HEADER: ${BIFROST_SOURCEBOT_MCP_API_KEY_HEADER:-x-bf-vk}
-      BIFROST_SOURCEBOT_MCP_ALLOWED_TOOLS: ${BIFROST_SOURCEBOT_MCP_ALLOWED_TOOLS:-}
       BIFROST_HARNESS_MCP_API_KEY: ${BIFROST_HARNESS_MCP_API_KEY:-}
-      BIFROST_HARNESS_MCP_BASE_URL: ${BIFROST_HARNESS_MCP_BASE_URL:-}
-      BIFROST_HARNESS_MCP_API_KEY_HEADER: ${BIFROST_HARNESS_MCP_API_KEY_HEADER:-x-bf-vk}
       BIFROST_EKS_MCP_API_KEY: ${BIFROST_EKS_MCP_API_KEY:-}
-      BIFROST_EKS_MCP_BASE_URL: ${BIFROST_EKS_MCP_BASE_URL:-}
-      BIFROST_EKS_MCP_API_KEY_HEADER: ${BIFROST_EKS_MCP_API_KEY_HEADER:-x-bf-vk}
       LAUNCHDARKLY_SDK_KEY: ${LAUNCHDARKLY_SDK_KEY:-}
       LAUNCHDARKLY_SERVICE_TOKEN: ${LAUNCHDARKLY_SERVICE_TOKEN:-${LAUNCHDARKLY_PCOMP_SERVICE_TOKEN:-}}
-      REQUESTS_CA_BUNDLE: ${REQUESTS_CA_BUNDLE:-}
-      ENABLE_SLACK: ${ENABLE_SLACK:-false}
       SLACK_APP_TOKEN: ${SLACK_APP_TOKEN:-}
       SLACK_BOT_TOKEN: ${SLACK_BOT_TOKEN:-}
-      SLACK_CHANNEL_IDS: ${SLACK_CHANNEL_IDS:-}
       CORALOGIX_NONPROD_MCP_API_KEY: ${CORALOGIX_NONPROD_MCP_API_KEY:-${CORALOGIX_MCP_API_KEY:-}}
-      CORALOGIX_NONPROD_MCP_BASE_URL: ${CORALOGIX_NONPROD_MCP_BASE_URL:-${CORALOGIX_MCP_BASE_URL:-https://bifrost-llm-proxy-alb-0.cmd.hotstar-prod.com/mcp}}
-      CORALOGIX_NONPROD_MCP_API_KEY_HEADER: ${CORALOGIX_NONPROD_MCP_API_KEY_HEADER:-${CORALOGIX_MCP_API_KEY_HEADER:-x-bf-vk}}
-      CORALOGIX_NONPROD_MCP_ENVIRONMENTS: ${CORALOGIX_NONPROD_MCP_ENVIRONMENTS:-dev,qa,pp,preprod,load}
-      CORALOGIX_NONPROD_MCP_TOOL_NAME: ${CORALOGIX_NONPROD_MCP_TOOL_NAME:-query_dataprime}
-      CORALOGIX_NONPROD_MCP_PROMQL_INSTANT_TOOL_NAME: ${CORALOGIX_NONPROD_MCP_PROMQL_INSTANT_TOOL_NAME:-query_promql_instant}
-      CORALOGIX_NONPROD_MCP_PROMQL_RANGE_TOOL_NAME: ${CORALOGIX_NONPROD_MCP_PROMQL_RANGE_TOOL_NAME:-query_promql_range}
       CORALOGIX_PROD_MCP_API_KEY: ${CORALOGIX_PROD_MCP_API_KEY:-}
-      CORALOGIX_PROD_MCP_BASE_URL: ${CORALOGIX_PROD_MCP_BASE_URL:-https://bifrost-llm-proxy-alb-0.cmd.hotstar-prod.com/mcp}
-      CORALOGIX_PROD_MCP_API_KEY_HEADER: ${CORALOGIX_PROD_MCP_API_KEY_HEADER:-x-bf-vk}
-      CORALOGIX_PROD_MCP_ENVIRONMENTS: ${CORALOGIX_PROD_MCP_ENVIRONMENTS:-prod-sgp,prod-mena}
-      CORALOGIX_PROD_MCP_TOOL_NAME: ${CORALOGIX_PROD_MCP_TOOL_NAME:-query_dataprime}
-      CORALOGIX_PROD_MCP_PROMQL_INSTANT_TOOL_NAME: ${CORALOGIX_PROD_MCP_PROMQL_INSTANT_TOOL_NAME:-query_promql_instant}
-      CORALOGIX_PROD_MCP_PROMQL_RANGE_TOOL_NAME: ${CORALOGIX_PROD_MCP_PROMQL_RANGE_TOOL_NAME:-query_promql_range}
       CORALOGIX_MCP_API_KEY: ${CORALOGIX_MCP_API_KEY:-}
-      CORALOGIX_MCP_BASE_URL: ${CORALOGIX_MCP_BASE_URL:-https://bifrost-llm-proxy-alb-0.cmd.hotstar-prod.com/mcp}
-      CORALOGIX_MCP_API_KEY_HEADER: ${CORALOGIX_MCP_API_KEY_HEADER:-x-bf-vk}
-      TOKEN_RATE_LIMIT_ENABLED: ${TOKEN_RATE_LIMIT_ENABLED:-false}
-      AGENT_MAX_TURNS: ${AGENT_MAX_TURNS:-24}
-      INVESTIGATION_MAX_INPUT_TOKENS: ${INVESTIGATION_MAX_INPUT_TOKENS:-400000}
       HIVE_CDN_PROD_SGP: ${HIVE_CDN_PROD_SGP:-}
-      HIVE_CDN_PROD_SGP_URL: ${HIVE_CDN_PROD_SGP_URL:-}
       HIVE_CDN_PROD_MENA: ${HIVE_CDN_PROD_MENA:-}
-      HIVE_CDN_PROD_MENA_URL: ${HIVE_CDN_PROD_MENA_URL:-}
       HIVE_CDN_DEV: ${HIVE_CDN_DEV:-}
-      HIVE_CDN_DEV_URL: ${HIVE_CDN_DEV_URL:-}
       HIVE_CDN_QA: ${HIVE_CDN_QA:-}
-      HIVE_CDN_QA_URL: ${HIVE_CDN_QA_URL:-}
       HIVE_CDN_PP: ${HIVE_CDN_PP:-}
-      HIVE_CDN_PP_URL: ${HIVE_CDN_PP_URL:-}
       HIVE_CDN_LOAD: ${HIVE_CDN_LOAD:-}
-      HIVE_CDN_LOAD_URL: ${HIVE_CDN_LOAD_URL:-}
-      HIVE_CDN_CA_BUNDLE: ${HIVE_CDN_CA_BUNDLE:-}
-      COLLABORATION_MAX_ROUNDS: ${COLLABORATION_MAX_ROUNDS:-3}
     ports:
-      - "127.0.0.1:8080:8080"
-      - "127.0.0.1:${METRICS_PUBLISHED_PORT:-${METRICS_PORT:-9090}}:${METRICS_PORT:-9090}"
+    - 127.0.0.1:8080:8080
+    - 127.0.0.1:9090:9090
     healthcheck:
-      test: ["CMD", "python", "-m", "src.healthcheck"]
+      test:
+      - CMD
+      - python
+      - -m
+      - src.healthcheck
       interval: 15s
       timeout: 7s
       retries: 5
       start_period: 90s
-
     volumes:
-      - ./.local-certs:/app/.local-certs:ro,z
-      - repository-cache:/app/repository-cache
-
+    - ./.local-certs:/app/.local-certs:ro,z
+    - repository-cache:/app/repository-cache
+    - ./configs/default.yaml:/app/configs/default.yaml:ro,z
 volumes:
-  postgres-data:
-  repository-cache:
+  postgres-data: null
+  repository-cache: null
+name: core-oncall-agent

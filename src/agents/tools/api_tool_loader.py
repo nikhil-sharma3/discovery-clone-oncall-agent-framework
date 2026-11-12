@@ -1,5 +1,4 @@
 import logging
-import os
 from pathlib import Path
 from typing import Any
 
@@ -10,7 +9,7 @@ from src.agents.tools.tool_def import ToolDef
 
 logger = logging.getLogger(__name__)
 
-_CONFIG_DIR = Path(__file__).resolve().parents[3] / "tools" / "config"
+_CONFIG_DIR = Path(__file__).resolve().parents[3] / "configs"
 _TOOLS_FILE = _CONFIG_DIR / "api_tools.yaml"
 
 
@@ -28,12 +27,6 @@ def load_api_tools(agent_role: str | None = None) -> list[ToolDef]:
         logger.warning("Invalid or missing api_tools.yaml version")
         return []
 
-    environment = os.getenv("ENVIRONMENT", "preprod").lower()
-    env_values = _read_yaml(_CONFIG_DIR / f"env_config.{environment}.yaml")
-    # A local profile may override a reviewed environment default. This is
-    # necessary for pre-prod service DNS variants while preserving the static
-    # YAML as the safe fallback when no override is supplied.
-    env_values = {key: os.environ.get(key, value) for key, value in env_values.items()}
     clients: dict[str, ApiClient] = {}
     tools: list[ToolDef] = []
 
@@ -42,7 +35,7 @@ def load_api_tools(agent_role: str | None = None) -> list[ToolDef]:
         if agent_role and agent_role.lower() not in agent_roles:
             continue
         try:
-            tools.append(build_api_tool(definition, env_values, clients))
+            tools.append(build_api_tool(definition, {}, clients))
         except Exception as error:
             logger.error(
                 "Failed to build tool '%s': %s",
@@ -50,5 +43,5 @@ def load_api_tools(agent_role: str | None = None) -> list[ToolDef]:
                 error,
             )
 
-    logger.info("Loaded %d API tools from YAML for %s", len(tools), environment)
+    logger.info("Loaded %d API tools from YAML", len(tools))
     return tools

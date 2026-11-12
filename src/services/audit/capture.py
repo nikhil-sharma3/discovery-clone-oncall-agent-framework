@@ -1,13 +1,13 @@
 """Bound exported audit previews without changing investigation evidence."""
 
 import json
-import os
 
 from src.services.llm.token_tracker import capture_debug_value
+from src.settings import setting
 
 
 def compact_tool_calls(calls: list[dict]) -> tuple[list[dict], dict]:
-    mode = os.getenv("AUDIT_CAPTURE_MODE", "compact").lower()
+    mode = setting("AUDIT_CAPTURE_MODE", "compact").lower()
     mode = mode if mode in {"compact", "full", "off"} else "compact"
     selected = calls if len(calls) <= 100 else calls[:50] + calls[-50:]
     budget, used, entries = 32768, 0, []

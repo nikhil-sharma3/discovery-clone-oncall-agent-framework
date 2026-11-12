@@ -1,5 +1,4 @@
 import json
-import os
 import unittest
 from typing import get_args
 from unittest.mock import MagicMock, patch
@@ -19,6 +18,7 @@ from src.agents.tools.launchdarkly_tools import (
 from src.agents.verification_runtime import format_evidence
 from src.config import Config
 from src.integrations.launchdarkly_read_client import ReadOnlyLaunchDarklyClient
+from tests.config_support import settings_env
 
 TOKEN = "test-service-secret-do-not-output"
 
@@ -178,8 +178,7 @@ class LaunchDarklyAgentTests(unittest.TestCase):
         return {t.name: t for t in create_launchdarkly_tools(client or ReadOnlyLaunchDarklyClient(TOKEN))}
 
     def test_service_token_is_separate_from_sdk_key_and_not_in_repr(self):
-        with patch.dict(
-            os.environ,
+        with settings_env(
             {"LAUNCHDARKLY_SERVICE_TOKEN": TOKEN, "LAUNCHDARKLY_SDK_KEY": "sdk-test"},
             clear=True,
         ):
@@ -187,7 +186,7 @@ class LaunchDarklyAgentTests(unittest.TestCase):
         self.assertEqual(config.launchdarkly_service_token, TOKEN)
         self.assertEqual(config.launchdarkly_sdk_key, "sdk-test")
         self.assertNotIn(TOKEN, repr(config))
-        with patch.dict(os.environ, {"LAUNCHDARKLY_PCOMP_SERVICE_TOKEN": TOKEN}, clear=True):
+        with settings_env({"LAUNCHDARKLY_PCOMP_SERVICE_TOKEN": TOKEN}, clear=True):
             self.assertEqual(Config.load().launchdarkly_service_token, TOKEN)
 
     def test_all_endpoints_use_only_fixed_origin_get_and_no_redirects(self):

@@ -8,11 +8,12 @@ read the canonical token breakdown without our app duplicating it.
 
 import hashlib
 import json
-import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from typing import Any, Optional
+
+from src.settings import setting
 
 _token_tracker_ctx: ContextVar[Optional["TokenTracker"]] = ContextVar("token_tracker", default=None)
 _MAX_AUDIT_CAPTURE_CHARS = 8_192
@@ -79,10 +80,10 @@ class TokenTracker:
 
     def __init__(self):
         self.llm_requests: list[dict[str, Any]] = []
-        mode = os.getenv("AUDIT_CAPTURE_MODE", "compact").lower()
+        mode = setting("AUDIT_CAPTURE_MODE", "compact").lower()
         self.capture_mode = mode if mode in {"compact", "full", "off"} else "compact"
         try:
-            self.capture_limit = max(4096, min(1_048_576, int(os.getenv("AUDIT_MAX_CAPTURE_CHARS", "65536"))))
+            self.capture_limit = max(4096, min(1_048_576, int(setting("AUDIT_MAX_CAPTURE_CHARS", "65536"))))
         except ValueError:
             self.capture_limit = 65_536
         self.capture_used = 0

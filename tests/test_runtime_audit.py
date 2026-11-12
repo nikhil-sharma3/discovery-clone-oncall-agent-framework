@@ -1,6 +1,5 @@
 import json
 import logging
-import os
 import unittest
 from copy import deepcopy
 from types import SimpleNamespace
@@ -11,11 +10,12 @@ from src.log.logger import BoundedFormatter, configure_logging
 from src.services.audit.capture import compact_tool_calls
 from src.services.audit.query_audit_log import QueryAuditLog
 from src.services.llm.token_tracker import TokenTracker
+from tests.config_support import settings_env
 
 
 class RuntimeAuditTests(unittest.TestCase):
     def test_payload_budget_deduplicates_prompts_without_losing_usage(self):
-        with patch.dict(os.environ, {"AUDIT_CAPTURE_MODE": "compact", "AUDIT_MAX_CAPTURE_CHARS": "8192"}):
+        with settings_env({"AUDIT_CAPTURE_MODE": "compact", "AUDIT_MAX_CAPTURE_CHARS": "8192"}):
             tracker = TokenTracker()
         for _ in range(40):
             tracker.track_request(
@@ -36,7 +36,7 @@ class RuntimeAuditTests(unittest.TestCase):
         self.assertEqual(len({r["tools_available_ref"] for r in tracker.llm_requests}), 1)
 
     def test_off_disables_debug_payloads_but_keeps_usage_status_and_error(self):
-        with patch.dict(os.environ, {"AUDIT_CAPTURE_MODE": "off"}):
+        with settings_env({"AUDIT_CAPTURE_MODE": "off"}):
             tracker = TokenTracker()
         tracker.track_request(
             model="test",
@@ -56,7 +56,7 @@ class RuntimeAuditTests(unittest.TestCase):
         self.assertEqual(entry["error"], "max_output_tokens")
 
     def test_escape_heavy_payload_stays_within_serialized_budget(self):
-        with patch.dict(os.environ, {"AUDIT_CAPTURE_MODE": "compact", "AUDIT_MAX_CAPTURE_CHARS": "4096"}):
+        with settings_env({"AUDIT_CAPTURE_MODE": "compact", "AUDIT_MAX_CAPTURE_CHARS": "4096"}):
             tracker = TokenTracker()
         tracker.track_request(model="test", service="test", raw_usage={"input_tokens": 1}, system_prompt='"\\\n' * 100000)
         self.assertLessEqual(tracker.capture_used, 4096)
@@ -65,7 +65,7 @@ class RuntimeAuditTests(unittest.TestCase):
     def test_exported_tool_previews_are_bounded_without_mutating_evidence(self):
         calls = [{"tool": f"repository_{i}", "input": {"query": "Q" * 10000}, "output": "E" * 100000} for i in range(120)]
         before = deepcopy(calls)
-        with patch.dict(os.environ, {"AUDIT_CAPTURE_MODE": "compact"}):
+        with settings_env({"AUDIT_CAPTURE_MODE": "compact"}):
             preview, metadata = compact_tool_calls(calls)
         self.assertEqual(calls, before)
         self.assertEqual(len(preview), 100)
@@ -85,7 +85,7 @@ class RuntimeAuditTests(unittest.TestCase):
         old_level, old_handlers = root.level, list(root.handlers)
         formatters = [(handler, handler.formatter) for handler in root.handlers]
         try:
-            with patch.dict(os.environ, {"LOG_LEVEL": "INFO", "LOG_PROMPTS": "false"}):
+            with settings_env({"LOG_LEVEL": "INFO", "LOG_PROMPTS": "false"}):
                 configure_logging()
             self.assertEqual(logging.getLogger("httpx").level, logging.WARNING)
             self.assertEqual(logging.getLogger("mcp").level, logging.WARNING)

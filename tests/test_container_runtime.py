@@ -9,6 +9,7 @@ from urllib.error import HTTPError, URLError
 
 from src.config import Config
 from src.healthcheck import main
+from tests.config_support import settings_env
 
 
 class HealthcheckTests(unittest.TestCase):
@@ -16,7 +17,7 @@ class HealthcheckTests(unittest.TestCase):
         response = io.BytesIO(b'{"status":"ok"}')
         response.status = 200
         with (
-            patch.dict(os.environ, {"API_PORT": "18080"}, clear=True),
+            settings_env({"API_PORT": "18080"}, clear=True),
             patch("src.healthcheck.urlopen", return_value=response) as request,
         ):
             self.assertEqual(main(), 0)
@@ -37,7 +38,7 @@ class HealthcheckTests(unittest.TestCase):
         for port in ["invalid", "0", "65536"]:
             with (
                 self.subTest(port=port),
-                patch.dict(os.environ, {"API_PORT": port}),
+                settings_env({"API_PORT": port}),
                 patch("src.healthcheck.urlopen") as request,
             ):
                 self.assertEqual(main(), 1)
@@ -46,7 +47,7 @@ class HealthcheckTests(unittest.TestCase):
 
 class ContainerRuntimeTests(unittest.TestCase):
     def test_server_uses_injected_port_without_database_configuration(self):
-        with patch.dict(os.environ, {"API_PORT": "18080"}, clear=True):
+        with settings_env({"API_PORT": "18080"}, clear=True):
             config = Config.load()
         self.assertEqual(config.api_port, 18080)
         self.assertFalse(config.database_enabled)

@@ -1,6 +1,5 @@
 import atexit
 import logging
-import os
 import ssl
 import threading
 from collections import OrderedDict
@@ -22,6 +21,7 @@ from src.integrations.slack.thread_context import SlackThreadContextMixin
 from src.integrations.slack.users import SlackUsersMixin
 from src.llm.async_runner import submit_async
 from src.services.service_container import ServiceContainer
+from src.settings import setting
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +46,7 @@ class SlackClient(
         self.config = services.config
         self.slack_cfg = slack_config
         self.agent = services.agent
-        ca_bundle = os.getenv("SSL_CERT_FILE") or os.getenv("REQUESTS_CA_BUNDLE")
+        ca_bundle = setting("SSL_CERT_FILE") or setting("REQUESTS_CA_BUNDLE")
         self._webclient = WebClient(
             token=slack_config.bot_token,
             ssl=ssl.create_default_context(cafile=ca_bundle or None),

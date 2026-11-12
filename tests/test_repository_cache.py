@@ -14,6 +14,7 @@ from src.integrations.repository_cache import (
     RepositoryCacheError,
 )
 from src.llm.run_context import AgentRunContext, current_request_context
+from tests.config_support import settings_env
 
 
 class RepositoryCacheTests(unittest.TestCase):
@@ -307,7 +308,7 @@ class RepositoryCacheTests(unittest.TestCase):
         self.assertNotIn(self.cache._token, (self.cache._repo(self.repo) / "config").read_text())
 
     def test_config_enables_cache_with_pat_without_exposing_secret_in_repr(self):
-        with patch.dict(os.environ, {"GITHUB_PAT": "test-pat-secret"}, clear=True):
+        with settings_env({"GITHUB_PAT": "test-pat-secret"}, clear=True):
             config = Config.load()
         self.assertTrue(config.repository_cache_enabled)
         self.assertNotIn("test-pat-secret", repr(config))

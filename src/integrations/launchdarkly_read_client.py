@@ -12,6 +12,8 @@ from datetime import datetime, timezone
 
 import requests
 
+from src.settings import setting
+
 _BASE_URL = "https://app.launchdarkly.com/api/v2"
 _MAX_BYTES = 8 * 1024 * 1024
 
@@ -55,6 +57,7 @@ class ReadOnlyLaunchDarklyClient:
                 timeout=(5, 20),
                 allow_redirects=False,
                 stream=True,
+                verify=setting("REQUESTS_CA_BUNDLE") or True,
             ) as response:
                 status = response.status_code
                 if status != 200:

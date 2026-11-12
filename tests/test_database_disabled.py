@@ -1,4 +1,3 @@
-import os
 import unittest
 from contextlib import ExitStack
 from types import SimpleNamespace
@@ -11,12 +10,12 @@ from src.api.app import create_app
 from src.config import Config, PostgresConfig
 from src.integrations.slack.client import SlackClient
 from src.services.disabled_persistence import DisabledAuditLog, DisabledRateLimiter
+from tests.config_support import settings_env
 
 
 class DatabaseDisabledTests(unittest.TestCase):
     def test_config_defaults_disable_db_even_with_leftover_credentials(self):
-        with patch.dict(
-            os.environ,
+        with settings_env(
             {"POSTGRES_HOST": "unreachable", "POSTGRES_PORT": "invalid", "NATIVE_SQL_HOST": "unreachable"},
             clear=True,
         ):
@@ -26,7 +25,7 @@ class DatabaseDisabledTests(unittest.TestCase):
         self.assertEqual(config.databases, [])
 
     def test_explicit_opt_in_restores_postgres_configuration(self):
-        with patch.dict(os.environ, {"DATABASE_ENABLED": "true", "POSTGRES_HOST": "postgres"}, clear=True):
+        with settings_env({"DATABASE_ENABLED": "true", "POSTGRES_HOST": "postgres"}, clear=True):
             config = Config.load()
         self.assertTrue(config.database_enabled)
         self.assertEqual(config.postgres.host, "postgres")

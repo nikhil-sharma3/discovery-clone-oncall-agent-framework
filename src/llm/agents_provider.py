@@ -5,6 +5,9 @@ from __future__ import annotations
 import logging
 from typing import Any, cast
 
+from agents.model_settings import Reasoning
+from agents.models._openai_shared import get_default_openai_client
+
 from agents import (
     Agent,
     ModelSettings,
@@ -12,11 +15,8 @@ from agents import (
     set_default_openai_client,
     set_tracing_disabled,
 )
-from agents.model_settings import Reasoning
-from agents.models._openai_shared import get_default_openai_client
-from src.llm.gateway_responses_model import GatewayResponsesModel
-
 from src.config import Config
+from src.llm.gateway_responses_model import GatewayResponsesModel
 from src.llm.openai_client import OpenAIClients, create_openai_clients
 
 logger = logging.getLogger(__name__)

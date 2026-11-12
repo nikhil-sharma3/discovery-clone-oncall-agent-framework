@@ -1,11 +1,11 @@
 import logging
-import os
 
 from src.api.app import create_app
 from src.config import Config
 from src.integrations.slack.client import SlackClient
 from src.log.logger import configure_logging
 from src.services.metrics import start_metrics_server
+from src.settings import setting
 
 configure_logging()
 logger = logging.getLogger(__name__)
@@ -15,7 +15,7 @@ def _start_with_slack(config: Config):
     api = create_app(config)
     logger.info("Starting Core On-call Agent API...")
 
-    if config.slack and os.getenv("ENABLE_SLACK", "false").lower() == "true":
+    if config.slack and setting("ENABLE_SLACK", "false").lower() == "true":
         if config.slack.app_token and config.slack.bot_token:
             slack_client = SlackClient(services=api.services)
             slack_client.start()

@@ -15,6 +15,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from src.services.metrics import repository_counts, repository_refresh
+from src.settings import setting
 
 logger = logging.getLogger(__name__)
 
@@ -119,7 +120,7 @@ class RepositoryCache:
         env.update(GIT_TERMINAL_PROMPT="0", GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
         if self.read_only:
             env["GIT_OPTIONAL_LOCKS"] = "0"
-        ca = os.environ.get("REQUESTS_CA_BUNDLE")
+        ca = setting("REQUESTS_CA_BUNDLE")
         if ca:
             env["GIT_SSL_CAINFO"] = ca
         command = [
