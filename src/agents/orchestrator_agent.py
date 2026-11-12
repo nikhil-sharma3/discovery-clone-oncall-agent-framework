@@ -12,6 +12,7 @@ from src.agents.investigation import completion_gap
 from src.agents.query_result import QueryResult
 from src.agents.research_policy import wants_external_documentation
 from src.config import Config
+from src.integrations.mcp_auth import append_authentication_note, authentication_notes
 from src.llm.progress import ProgressCallback, report_progress
 from src.services.audit.capture import compact_tool_calls
 from src.services.llm.token_tracker import get_token_tracker, token_tracker_scope
@@ -250,6 +251,8 @@ class OrchestratorAgent:
         agent_info: dict[str, Any],
         error: bool = False,
     ) -> QueryResult:
+        auth_notes = authentication_notes(ctx.request_state)
+        response_text = append_authentication_note(response_text, auth_notes)
         audit_calls, audit_info = compact_tool_calls(ctx.tool_calls_log)
         tracker = get_token_tracker()
         if tracker:
@@ -279,6 +282,8 @@ class OrchestratorAgent:
         }
         if error:
             result["error"] = True
+        if auth_notes:
+            result["authentication_required"] = auth_notes
         if ctx.verifications:
             result["verifications"] = ctx.verifications
         return QueryResult(result)

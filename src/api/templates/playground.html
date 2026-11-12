@@ -450,16 +450,19 @@
       function renderInlineMarkdown(value) {
         let text = escapeHtml(value);
         const codeSpans = [];
+        const links = [];
         text = text.replace(/`([^`]+)`/g, (_match, code) => {
           const token = `@@CODE${codeSpans.length}@@`;
           codeSpans.push(`<code>${code}</code>`);
           return token;
         });
-        text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_match, label, url) => {
-          return `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+        text = text.replace(/\[([^\]]+)\]\((?:&lt;(https?:\/\/[^\s]+?)&gt;|(https?:\/\/[^\s)]+))\)/g, (_match, label, angleUrl, plainUrl) => {
+          links.push(`<a href="${angleUrl || plainUrl}" target="_blank" rel="noopener noreferrer">${label}</a>`);
+          return `@@LINK${links.length - 1}@@`;
         });
         text = text.replace(/\*\*(.+?)\*\*|__(.+?)__/g, (_match, a, b) => `<strong>${a || b}</strong>`);
         text = text.replace(/(?<!\*)\*([^*]+)\*(?!\*)|(?<!_)_([^_]+)_(?!_)/g, (_match, a, b) => `<em>${a || b}</em>`);
+        text = text.replace(/@@LINK(\d+)@@/g, (_match, index) => links[Number(index)]);
         return text.replace(/@@CODE(\d+)@@/g, (_match, index) => codeSpans[Number(index)]);
       }
 
@@ -579,6 +582,7 @@
         const { llm_requests: _llmRequests, ...tokenSummary } = data.token_usage || {};
         lastRunDetails = JSON.stringify({
           agent: data.agent,
+          authentication_required: data.authentication_required,
           tool_calls: (data.tool_calls || []).map(compactToolCall),
           trace: data.trace,
           prompts_and_requests: compactLlmRequests(data.token_usage?.llm_requests),

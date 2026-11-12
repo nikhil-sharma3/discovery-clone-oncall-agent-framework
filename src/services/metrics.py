@@ -131,10 +131,13 @@ async def call_mcp(session, name: str, arguments: dict, *, provider: str, timeou
     started, status = time.monotonic(), "error"
     try:
         result = await asyncio.wait_for(session.call_tool(name=name, arguments=arguments), timeout=timeout)
+        from src.integrations.mcp_auth import capture_authentication_failure
+
+        auth_required = capture_authentication_failure(provider, result)
         text = " ".join(str(getattr(item, "text", "")) for item in getattr(result, "content", [])).lower()
         is_error = bool(getattr(result, "isError", False))
         error_response = is_error or text.lstrip().startswith(("authentication required", "unauthorized", "error:"))
-        if error_response and ("authentication required" in text or "unauthorized" in text):
+        if auth_required:
             status = "auth_required"
         elif error_response and "tool has been removed" in text:
             status = "removed"
@@ -143,6 +146,12 @@ async def call_mcp(session, name: str, arguments: dict, *, provider: str, timeou
         return result
     except (TimeoutError, asyncio.CancelledError):
         status = "timeout"
+        raise
+    except Exception as error:
+        from src.integrations.mcp_auth import capture_authentication_failure
+
+        if capture_authentication_failure(provider, error):
+            status = "auth_required"
         raise
     finally:
         provider = _provider(provider)

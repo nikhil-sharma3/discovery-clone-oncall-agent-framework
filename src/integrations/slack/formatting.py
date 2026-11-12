@@ -87,9 +87,16 @@ class SlackFormattingMixin:
 
         text = "\n".join(out)
 
+        links: list[str] = []
+
+        def protect_link(match):
+            url = match.group(2) or match.group(3)
+            links.append(f"<{url}|{match.group(1)}>")
+            return f"@@SLACKLINK{len(links) - 1}@@"
+
+        text = re.sub(r"\[([^\]]+)\]\((?:<(https?://[^>\s]+)>|(https?://[^)\s]+))\)", protect_link, text)
         text = re.sub(r"\*\*(.+?)\*\*", r"*\1*", text)
         text = re.sub(r"(?<!_)__(.+?)__(?!_)", r"*\1*", text)
-
-        text = re.sub(r"\[([^\]]+)\]\((https?://[^)\s]+)\)", r"<\2|\1>", text)
+        text = re.sub(r"@@SLACKLINK(\d+)@@", lambda match: links[int(match.group(1))], text)
 
         return text
