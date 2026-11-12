@@ -1,0 +1,44 @@
+src/api/query_jobs.py
+  s_192641f25be75f::t_8b02bf3c106872 15-18,21,48,51-55,58
+  s_192641f25be75f::t_c6067fbca10f62 1-14,19-20,22-39,44-47,49-50,56-57,59-112
+  s_192641f25be75f::t_21e7a2e98092fd 40-43
+src/api/middleware.py
+  s_192641f25be75f::t_e32ebf2394db69 72-73
+  s_192641f25be75f::t_21e7a2e98092fd 43,52-53
+configs/default.yaml
+  s_192641f25be75f::t_c6067fbca10f62 4-5
+src/api/templates/playground.html
+  s_192641f25be75f::t_afa6f6bbff6181 248,251-263,274,327-329,331-341,343-355,603-604,622,625,636-649,655-656,660,678-679,687-689,705
+  s_192641f25be75f::t_bd0fa0cdec8150 609,650-653
+  s_192641f25be75f::t_711bbf03cc9497 706
+tests/test_query_jobs.py
+  s_192641f25be75f::t_be9e820f08fee8 11,108-109
+  s_192641f25be75f::t_e32ebf2394db69 10,47-48,105-107,110-114
+  s_192641f25be75f::t_d7244516626752 71,101
+  s_192641f25be75f::t_d55067b75623c5 116-120,122-123
+  s_192641f25be75f::t_738946187c4575 121
+  s_192641f25be75f::t_ba7a485365aa48 1-9,12-46,49-70,72-100,102-104,115,124-155
+README.md
+  s_192641f25be75f::t_e32ebf2394db69 170-174
+src/api/query_routes.py
+  s_192641f25be75f::t_d55067b75623c5 196-198
+  s_192641f25be75f::t_c6067fbca10f62 17,121-163,172-173,176,182-192
+  s_192641f25be75f::t_8b02bf3c106872 3,15,164-171,174-175
+  s_192641f25be75f::t_afa6f6bbff6181 177-181,193-195
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "0900216eb25dc7f2abce5e24c9f9b1b948ebbe42",
+  "prompts": {},
+  "sessions": {
+    "s_192641f25be75f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a2db-624b-72e0-8f77-be55ca019426",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
