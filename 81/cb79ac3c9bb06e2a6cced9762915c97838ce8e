@@ -1,0 +1,27 @@
+src/integrations/repository_cache.py
+  s_192641f25be75f::t_b75c95b5c56c4f 224-229
+  s_192641f25be75f::t_5d56b14c7806b5 197,199,202
+tests/test_repository_cache.py
+  s_192641f25be75f::t_b75c95b5c56c4f 4,74-180
+  s_192641f25be75f::t_aa3e627c6849ff 181
+src/agents/tools/repository_tools.py
+  s_192641f25be75f::t_5d56b14c7806b5 376-377
+README.md
+  s_192641f25be75f::t_5d56b14c7806b5 146,148
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "81cb79ac3c9bb06e2a6cced9762915c97838ce8e",
+  "prompts": {},
+  "sessions": {
+    "s_192641f25be75f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a2db-624b-72e0-8f77-be55ca019426",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
