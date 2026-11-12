@@ -1,5 +1,6 @@
 # pyright: reportUnusedFunction=false
 
+import hashlib
 import json
 import logging
 import queue
@@ -11,7 +12,9 @@ from flask import Response, jsonify, render_template, request, stream_with_conte
 
 from src.agents.agent_routing_config import AGENT_CATALOG, ALLOWED_KEYS
 from src.agents.thread_context import build_thread_query
+from src.api.query_jobs import JobCapacityError, JobConflictError, QueryJobs
 from src.api.types import AgentFlask
+from src.settings import setting
 
 logger = logging.getLogger(__name__)
 
@@ -115,6 +118,84 @@ def _record_rate_limit(app: AgentFlask, token_usage: dict) -> None:
 
 def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
     services = app.services
+    jobs = QueryJobs(
+        ttl_seconds=max(1, int(setting("PLAYGROUND_JOB_TTL_SECONDS", "1800"))),
+        max_active=max(1, int(setting("PLAYGROUND_MAX_ACTIVE_JOBS", "4"))),
+    )
+
+    @app.post("/query/jobs")
+    def start_query_job():
+        body = request.get_json(silent=True) or {}
+        try:
+            question, thread_context = prepare_thread_question(body)
+        except ValueError as error:
+            return jsonify({"error": str(error)}), 400
+        agent_role = _requested_agent_role(body)
+        if agent_role == "":
+            return jsonify({"error": "agent_role must be one of: " + ", ".join(ALLOWED_KEYS)}), 400
+        email = request.headers.get("X-User-Email", "").strip() or None
+
+        def investigate(query_id, publish):
+            try:
+                result = services.agent.process_query(
+                    question, agent_role=agent_role or None, progress_callback=publish
+                ).to_dict()
+            except Exception:
+                logger.exception("[query_job] failed query_id=%s", query_id)
+                raise
+            token_usage = result.get("token_usage") or _EMPTY_TOKEN_USAGE
+            try:
+                _record_query(app, query_id, question, result, email)
+            except Exception:
+                logger.exception("[audit_log] failed to record query_id=%s", query_id)
+            try:
+                _record_rate_limit(app, token_usage)
+            except Exception:
+                logger.exception("[rate_limit] failed to record tokens query_id=%s", query_id)
+            return {
+                **result,
+                "query_id": query_id,
+                "question": question,
+                "thread_context": thread_context,
+                "token_usage": token_usage,
+            }
+
+        try:
+            request_id = request.headers.get("Idempotency-Key")
+            if request_id:
+                request_id = str(uuid.UUID(request_id))
+        except ValueError:
+            return jsonify({"error": "Idempotency-Key must be a UUID"}), 400
+        fingerprint = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
+        try:
+            query_id = jobs.start(investigate, request_id, fingerprint)
+        except JobCapacityError as error:
+            return jsonify({"error": str(error)}), 429, {"Retry-After": "5"}
+        except JobConflictError as error:
+            return jsonify({"error": str(error)}), 409
+        status_url = f"/query/jobs/{query_id}"
+        return (
+            jsonify({"query_id": query_id, "status_url": status_url}),
+            202,
+            {"Location": status_url, "Cache-Control": "no-store"},
+        )
+
+    @app.get("/query/jobs/<uuid:query_id>")
+    def get_query_job(query_id):
+        try:
+            cursor = int(request.args.get("after", "0"))
+            if cursor < 0:
+                raise ValueError
+        except ValueError:
+            return jsonify({"error": "after must be a nonnegative integer"}), 400
+        data = jobs.snapshot(str(query_id), cursor)
+        if data is None:
+            return jsonify(
+                {"error": "Investigation unavailable: it expired, the pod restarted, or this is another replica."}
+            ), 404
+        response = Response(json.dumps(data, ensure_ascii=False, default=str), mimetype="application/json")
+        response.headers["Cache-Control"] = "no-store"
+        return response
 
     @app.get("/")
     @app.get("/playground")

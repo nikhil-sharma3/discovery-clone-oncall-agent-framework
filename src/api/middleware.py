@@ -40,7 +40,7 @@ def setup_middleware(app: AgentFlask) -> None:  # noqa: C901
             _tracker, tracker_token = bind_token_tracker()
             g.token_tracker_token = tracker_token
 
-        if request.method == "POST" and request.path in {"/query", "/query/stream"}:
+        if request.method == "POST" and request.path in {"/query", "/query/stream", "/query/jobs"}:
             estimated = max(50, len(request.get_data(as_text=True) or "") // 4)
             can_proceed, usage = services.rate_limiter.can_accept_request(estimated)
             if not can_proceed:
@@ -49,6 +49,8 @@ def setup_middleware(app: AgentFlask) -> None:  # noqa: C901
                     usage["tokens_used_this_hour"],
                     usage["hourly_limit"],
                 )
+                if request.path == "/query/jobs":
+                    return jsonify({"error": "Token budget reached. Try again later.", "rate_limited": True}), 429
                 return jsonify(
                     {
                         "response": ("I'm receiving too many requests right now. Please try again in a few minutes."),
@@ -67,7 +69,8 @@ def setup_middleware(app: AgentFlask) -> None:  # noqa: C901
     @app.after_request
     def log_non_health_requests(response):
         if not getattr(g, "health_check", False):
-            logger.info(
+            log = logger.debug if request.endpoint == "get_query_job" and response.status_code < 400 else logger.info
+            log(
                 "[%s] %s %s → %s",
                 request.method,
                 request.path,
