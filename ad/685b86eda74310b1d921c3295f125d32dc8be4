@@ -1,0 +1,69 @@
+src/api/templates/playground.html
+  s_192641f25be75f::t_9223a983931d8b 288,308,672
+src/agents/agent_team.py
+  s_192641f25be75f::t_ab7231aabda36f 58,186-190
+src/agents/tools/coralogix_tools.py
+  s_192641f25be75f::t_04eb7439f7605c 14-23
+src/agents/tools/llm_wiki_context.py
+  s_192641f25be75f::t_04eb7439f7605c 241-250
+src/agents/tools/remote_mcp_tools.py
+  s_192641f25be75f::t_ab7231aabda36f 57
+src/agents/tools/repository_tools.py
+  s_192641f25be75f::t_ab7231aabda36f 21
+src/agents/context/atlassian.md
+  s_192641f25be75f::t_5eb905906f21f0 1-22
+src/agents/agent_routing_config.py
+  s_192641f25be75f::t_ab7231aabda36f 50-54,92-94,277,279,307-310
+  s_192641f25be75f::t_841ab7b4dac1c9 278
+tests/test_eks_integration.py
+  s_192641f25be75f::t_ab7231aabda36f 82
+src/agents/agent_router.py
+  s_192641f25be75f::t_ab7231aabda36f 159
+  s_192641f25be75f::t_04eb7439f7605c 29-40,158
+src/agents/investigation.py
+  s_192641f25be75f::t_ab7231aabda36f 189
+src/agents/research_policy.py
+  s_192641f25be75f::t_ab7231aabda36f 8,14
+  s_192641f25be75f::t_04eb7439f7605c 17-18
+  s_192641f25be75f::t_c92421c406e223 13
+src/agents/tools/search_tools.py
+  s_192641f25be75f::t_04eb7439f7605c 25-34
+src/agents/tools/time_tools.py
+  s_192641f25be75f::t_ab7231aabda36f 127
+src/agents/agent_context.py
+  s_192641f25be75f::t_841ab7b4dac1c9 10-12
+src/agents/tools/url_tools.py
+  s_192641f25be75f::t_04eb7439f7605c 216-225
+src/agents/knowledge_agent.py
+  s_192641f25be75f::t_ae63d3b846a610 32-33
+src/agents/runtime_scope.py
+  s_192641f25be75f::t_04eb7439f7605c 130-139
+src/api/query_routes.py
+  s_192641f25be75f::t_ae63d3b846a610 210
+src/agents/tools/knowledge_tools.py
+  s_192641f25be75f::t_04eb7439f7605c 14-23
+tests/test_atlassian_agent.py
+  s_192641f25be75f::t_bfcc2ad090e78f 1-46
+src/config.py
+  s_192641f25be75f::t_ab7231aabda36f 135
+README.md
+  s_192641f25be75f::t_ab7231aabda36f 13-14
+src/agents/tools/auth_context.py
+  s_192641f25be75f::t_04eb7439f7605c 52-61
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "ad685b86eda74310b1d921c3295f125d32dc8be4",
+  "prompts": {},
+  "sessions": {
+    "s_192641f25be75f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a2db-624b-72e0-8f77-be55ca019426",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
