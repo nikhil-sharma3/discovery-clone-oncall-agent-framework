@@ -1,0 +1,36 @@
+src/agents/tools/api_tool_runtime.py
+  s_192641f25be75f::t_d768fe4460e218 92-93
+README.md
+  s_192641f25be75f::t_b319cc35694b44 23,25,57,59,156
+  s_192641f25be75f::t_d768fe4460e218 71
+configs/default.yaml
+  s_192641f25be75f::t_b319cc35694b44 1-52
+.env.example
+  s_192641f25be75f::t_b319cc35694b44 1
+tests/test_settings.py
+  s_192641f25be75f::t_cc758db6ecd859 24-25,39,44
+compose.yaml
+  s_192641f25be75f::t_b319cc35694b44 67
+src/settings.py
+  s_192641f25be75f::t_cc758db6ecd859 25-36
+src/agents/tools/api_tool_loader.py
+  s_192641f25be75f::t_d768fe4460e218 38,46
+scripts/setup-hive-local-ca.py
+  s_192641f25be75f::t_b319cc35694b44 41
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "ccdfcc939293c52eea77250d4273d58317c9adb1",
+  "prompts": {},
+  "sessions": {
+    "s_192641f25be75f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a2db-624b-72e0-8f77-be55ca019426",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
