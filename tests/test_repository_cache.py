@@ -1,6 +1,7 @@
 import os
 import subprocess
 import tempfile
+import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -69,6 +70,114 @@ class RepositoryCacheTests(unittest.TestCase):
     def advance(self):
         (self.source / "config.go").write_text('package config\nvar Enabled = "new"\n')
         return self.commit("new fixture")
+
+    def branch_tip(self, branch, value):
+        # Fixture upstream only; the cache never has a checked-out worktree.
+        self.git("switch", "-C", branch, self.old)
+        (self.source / "config.go").write_text(f'package config\nvar Enabled = "{value}"\n')
+        commit = self.commit("branch fixture " + value)
+        self.git("switch", "trunk")
+        return commit
+
+    def test_refresh_caches_all_branch_tips_and_new_branches_without_tags(self):
+        feature = self.branch_tip("feature/proxy-v2", "feature-old")
+        release = self.branch_tip("release/2026.11", "release-old")
+        self.assertEqual(self.cache.refresh(self.repo), self.old)
+        reader = RepositoryCache(str(self.cache.root))
+        for ref in ["feature/proxy-v2", "refs/heads/feature/proxy-v2", "refs/remotes/origin/feature/proxy-v2"]:
+            self.assertEqual(reader.resolve(self.repo, ref), feature)
+        self.assertEqual(reader.resolve(self.repo, "release/2026.11"), release)
+        self.assertEqual(reader.resolve(self.repo), self.old)
+        with self.assertRaises(RepositoryCacheError):
+            reader.resolve(self.repo, "v1")
+        later = self.branch_tip("feature/added-later", "later")
+        self.cache.refresh(self.repo, force=True)
+        self.assertEqual(reader.resolve(self.repo, "feature/added-later"), later)
+        self.git("branch", "-D", "feature/proxy-v2")
+        self.cache.refresh(self.repo, force=True)
+        self.assertEqual(reader.resolve(self.repo, "feature/proxy-v2"), feature)
+        self.assertIn("feature-old", reader.read_file(self.repo, feature, "config.go")[0])
+
+    def test_branch_collaborators_keep_their_pinned_commit_after_rewrite(self):
+        old_feature = self.branch_tip("feature/proxy-v2", "feature-old")
+        self.cache.refresh(self.repo)
+        reader = RepositoryCache(str(self.cache.root))
+        tools = {tool.name: tool for tool in create_repository_tools([], reader)}
+        context = AgentRunContext()
+        token = current_request_context.set(context)
+        try:
+            first = tools["repository_search"].invoke({"repo": self.repo, "ref": "feature/proxy-v2", "query": "Enabled"})
+            self.assertIn(old_feature, first)
+            new_feature = self.branch_tip("feature/proxy-v2", "feature-new")
+            self.cache.refresh(self.repo, force=True)
+            peer = current_request_context.set(AgentRunContext(request_state=context.request_state))
+            args = {"files": [{"repo": self.repo, "ref": "feature/proxy-v2", "path": "config.go"}]}
+            try:
+                old_read = tools["repository_read_files"].invoke(args)
+                self.assertIn(old_feature, old_read)
+                self.assertIn("feature-old", old_read)
+            finally:
+                current_request_context.reset(peer)
+            fresh = current_request_context.set(AgentRunContext())
+            try:
+                new_read = tools["repository_read_files"].invoke(args)
+                self.assertIn(new_feature, new_read)
+                self.assertIn("feature-new", new_read)
+            finally:
+                current_request_context.reset(fresh)
+        finally:
+            current_request_context.reset(token)
+
+    def test_all_branch_refreshes_and_pinned_reads_work_concurrently(self):
+        old_feature = self.branch_tip("feature/proxy-v2", "feature-old")
+        self.cache.refresh(self.repo)
+        reader = RepositoryCache(str(self.cache.root))
+        pinned = reader.resolve(self.repo, "feature/proxy-v2")
+        self.assertEqual(pinned, old_feature)
+        new_feature = self.branch_tip("feature/proxy-v2", "feature-new")
+        new_default = self.advance()
+        second_writer = RepositoryCache(str(self.cache.root), read_only=False)
+        second_writer._url = self.cache._url
+        gate = threading.Barrier(6)
+
+        def action(index):
+            gate.wait(timeout=5)
+            if index < 2:
+                writer = self.cache if index == 0 else second_writer
+                return writer.refresh(self.repo, force=True)
+            for _ in range(4):
+                self.assertIn("feature-old", reader.read_file(self.repo, pinned, "config.go")[0])
+                self.assertIn("feature-old", reader.search(self.repo, pinned, "Enabled"))
+                self.assertEqual(reader.list_files(self.repo, pinned, pattern="*.go")["files"], ["config.go"])
+                self.assertIn("feature-old", reader.diff(self.repo, self.old, pinned, "config.go"))
+            return pinned
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            results = list(pool.map(action, range(6)))
+        self.assertEqual(results[:2], [new_default, new_default])
+        self.assertEqual(results[2:], [pinned] * 4)
+        self.assertEqual(reader.resolve(self.repo), new_default)
+        self.assertEqual(reader.resolve(self.repo, "feature/proxy-v2"), new_feature)
+
+    def test_failed_branch_ref_update_does_not_partially_advance_default(self):
+        old_feature = self.branch_tip("feature/proxy-v2", "feature-old")
+        self.cache.refresh(self.repo)
+        reader = RepositoryCache(str(self.cache.root))
+        new_feature = self.branch_tip("feature/proxy-v2", "feature-new")
+        new_default = self.advance()
+        blocked_ref = self.cache._repo(self.repo) / "refs/remotes/origin/feature/proxy-v2.lock"
+        blocked_ref.write_text("simulate a stale writer lock")
+        try:
+            with self.assertRaises(RepositoryCacheError):
+                self.cache.refresh(self.repo, force=True)
+            self.assertEqual(reader.resolve(self.repo), self.old)
+            self.assertEqual(reader.resolve(self.repo, "trunk"), self.old)
+            self.assertEqual(reader.resolve(self.repo, "feature/proxy-v2"), old_feature)
+        finally:
+            blocked_ref.unlink()
+        self.cache.refresh(self.repo, force=True)
+        self.assertEqual(reader.resolve(self.repo), new_default)
+        self.assertEqual(reader.resolve(self.repo, "feature/proxy-v2"), new_feature)
 
     def test_refresh_discovers_nonstandard_default_and_retains_old_revision(self):
         self.assertEqual(self.cache.resolve(self.repo), self.old)

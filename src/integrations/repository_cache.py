@@ -194,11 +194,13 @@ class RepositoryCache:
                 self._run(
                     repo,
                     "fetch",
+                    "--atomic",
                     "--no-tags",
+                    "--no-prune",
                     "--depth=1",
                     self._url(repo),
+                    "+refs/heads/*:refs/remotes/origin/*",
                     "+" + match[1] + ":refs/cache/default",
-                    "+" + match[1] + ":refs/remotes/origin/" + match[1].removeprefix("refs/heads/"),
                     network=True,
                 )
                 commit = self._commit(repo, "refs/cache/default")
@@ -219,15 +221,16 @@ class RepositoryCache:
                 return self._commit(repo, "refs/cache/default")
             if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_./-]{0,199}", ref) or ".." in ref:
                 raise RepositoryCacheError("Use HEAD, a commit SHA, or an exact branch/tag name.")
-            candidates = (
-                [ref]
-                if re.fullmatch("[0-9a-fA-F]{7,40}", ref) or ref.startswith(("refs/heads/", "refs/tags/"))
-                else [
+            if ref.startswith("refs/heads/"):
+                candidates = ["refs/remotes/origin/" + ref.removeprefix("refs/heads/"), ref]
+            elif re.fullmatch("[0-9a-fA-F]{7,40}", ref) or ref.startswith(("refs/tags/", "refs/remotes/origin/")):
+                candidates = [ref]
+            else:
+                candidates = [
                     "refs/remotes/origin/" + ref,
                     "refs/heads/" + ref,
                     "refs/tags/" + ref,
                 ]
-            )
             for candidate in candidates:
                 try:
                     return self._commit(repo, candidate)

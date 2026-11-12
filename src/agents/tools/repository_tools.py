@@ -373,8 +373,8 @@ def create_repository_tools(  # noqa: C901
                 "Uses shared local Git objects at the "
                 "investigation-pinned commit; no network "
                 "search when cached. Accepts ref for "
-                "historical revisions. GitHub then Sourcebot "
-                "fallback when default-branch cache is "
+                "cached branches or historical revisions. GitHub then Sourcebot "
+                "fallback when the selected revision is "
                 "unavailable. Returns bounded matching "
                 "lines/paths; batch-read relevant files next."
             ),
