@@ -246,6 +246,7 @@ def create_wiki_context_tool(fetch_file: Callable[[str, str, str], tuple[str, st
             "deployment",
             "launchdarkly",
             "atlassian",
+            "coralogix",
             "core",
         ],
     )

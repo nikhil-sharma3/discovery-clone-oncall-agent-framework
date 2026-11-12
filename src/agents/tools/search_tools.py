@@ -30,6 +30,7 @@ _SHARED_AGENT_ROLES = [
     "deployment",
     "launchdarkly",
     "atlassian",
+    "coralogix",
     "core",
 ]
 _BASE_FIELD_GROUPS = (

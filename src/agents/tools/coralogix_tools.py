@@ -19,6 +19,7 @@ _SERVICE_AGENT_ROLES = [
     "deployment",
     "launchdarkly",
     "atlassian",
+    "coralogix",
     "core",
 ]
 logger = logging.getLogger(__name__)

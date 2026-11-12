@@ -52,6 +52,12 @@ AGENT_CATALOG: dict[AgentRole, str] = {
         "find documentation, runbooks, ownership, decisions and issue history. "
         "Use exact issue/page references before broad search. No ticket or page writes."
     ),
+    "coralogix": (
+        "Coralogix agent: read logs and PromQL metrics across prod/nonprod; "
+        "resolve dashboard metric names, datacenter/source_cluster, namespace, "
+        "service, fleet, container and pod labels. Correlate scoped telemetry with "
+        "inventory and source instrumentation."
+    ),
     "core": (
         "CORE generalist coordinator for fuzzy, cross-service, or unclear ownership "
         "questions across Page Compositor, GQL Router, Layout Service and its Retool workflows, "
@@ -89,6 +95,10 @@ _SERVICE_AGENT_GUIDELINES = (
     "Stop when evidence answers the question. If no available source can close "
     "a material gap, stop and explain the specific blocker alongside supported findings. "
     "CORE collates the final answer. Do not use numeric confidence as a stop rule.\n"
+    "For focused log or PromQL investigation, consult delegate_to_coralogix. "
+    "Pass the known service, environment/region, fleet/pod, time range, symptoms "
+    "and existing findings. Use read_coralogix_context for selected dashboard and "
+    "label guidance; do not invent metric names or equate all service labels.\n"
     "For Jira tickets, Confluence pages, runbooks or issue history, consult "
     "delegate_to_atlassian with exact references and the unresolved question. "
     "Do not substitute documentation for source code or current runtime evidence.\n"
@@ -277,6 +287,9 @@ SERVICE_AGENT_PROMPTS: dict[AgentRole, str] = {
     "atlassian": (
         Path(__file__).with_name("context").joinpath("atlassian.md").read_text(encoding="utf-8") + "\n\n" + ANSWER_STYLE
     ),
+    "coralogix": (
+        Path(__file__).with_name("context").joinpath("coralogix.md").read_text(encoding="utf-8") + "\n\n" + ANSWER_STYLE
+    ),
     "core": (
         "You are CORE, the Backend Foundations coordinator. "
         "For PComp or Layout orientation, retrieve relevant read_pcomp_context or "
@@ -304,6 +317,9 @@ ROUTING_PROMPT = (
     f"{LOW_CONFIDENCE_THRESHOLD}, use core. Apply these ownership rules before "
     "choosing core. Use repository terminology as routing signals (not an exhaustive "
     "allowlist):\n"
+    "- coralogix: explicit log searches and live PromQL/metric queries, dashboards, "
+    "rates, latency or resource measurements. For implementation or metric-definition "
+    "questions, keep service ownership; that agent can consult Coralogix for telemetry.\n"
     "- atlassian: requests to read, find or summarize Jira tickets, Confluence pages, "
     "Rovo search, documented runbooks, decisions or issue history. A service name "
     "inside a document request does not change this route. Application debugging "

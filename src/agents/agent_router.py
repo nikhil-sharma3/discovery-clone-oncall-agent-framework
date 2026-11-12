@@ -38,6 +38,27 @@ def _is_atlassian_request(query: str, text: str) -> bool:
     )
 
 
+def _is_coralogix_request(text: str) -> bool:
+    if re.search(r"\b(code|implementation|instrumentation|definition|define|implement|add)\b", text):
+        return False
+    return bool(
+        re.search(r"\bcoralogix\b", text)
+        or re.search(
+            r"(?:^query\b|\b(show|fetch|search|check|plot|graph|count|measure|compare|get|find)\b).*"
+            r"\b(logs?|metrics?|promql|throughput|latency|rps|rpm|cpu|memory|error rate)\b",
+            text,
+        )
+    )
+
+
+def _route_research_request(query: str, text: str) -> AgentRole | None:
+    if _is_atlassian_request(query, text):
+        return "atlassian"
+    if _is_coralogix_request(text):
+        return "coralogix"
+    return None
+
+
 class AgentRouter:
     def __init__(
         self,
@@ -155,8 +176,9 @@ class AgentRouter:
     def _route_by_clear_ownership(query: str) -> AgentRole | None:
         """Route unambiguous service ownership before asking the LLM classifier."""
         text = re.sub(r"[^a-z0-9]+", " ", (query or "").lower()).strip()
-        if _is_atlassian_request(query or "", text):
-            return "atlassian"
+        research_route = _route_research_request(query or "", text)
+        if research_route:
+            return research_route
         # Deployment intent takes precedence over the service name, so an exact
         # PComp/auth/GQL version lookup reaches the live-state investigator.
         if re.search(

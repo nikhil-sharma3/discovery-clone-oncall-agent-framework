@@ -221,6 +221,7 @@ def create_url_tools() -> list:
                 "deployment",
                 "launchdarkly",
                 "atlassian",
+                "coralogix",
                 "core",
             ],
         ),

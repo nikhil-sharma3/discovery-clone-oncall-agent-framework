@@ -208,6 +208,7 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
             "deployment": "Deployment",
             "launchdarkly": "LaunchDarkly",
             "atlassian": "Atlassian",
+            "coralogix": "Coralogix",
             "core": "CORE coordinator",
         }
         return render_template(

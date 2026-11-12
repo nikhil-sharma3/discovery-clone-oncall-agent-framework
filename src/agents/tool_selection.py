@@ -150,6 +150,32 @@ _DOC_TERMS = {
 }
 
 
+def select_coralogix_investigation_tools(names: list[str]) -> set[str]:
+    """Keep both connections' query and schema-discovery operations together.
+
+    A cross-provider top-N can otherwise omit prod queries or the label discovery
+    needed to repair an empty query. Large unrelated tool schemas stay deferred.
+    """
+    operations = (
+        "logs",
+        "dataprime",
+        "promql",
+        "get_datetime",
+        "get_metric_labels",
+        "get_metric_label_values",
+        "search_relevant_metrics",
+        "search_for_fields",
+        "search_labels",
+    )
+    return {
+        name
+        for name in names
+        if name.startswith(("coralogix_", "query_coralogix_"))
+        and any(operation in name for operation in operations)
+        and not any(part in name for part in ("describe_dataprime", "list_dataprime", "show_dataprime"))
+    }
+
+
 def is_discovered_mcp_tool(name: str) -> bool:
     return name.startswith(_MCP_PREFIXES)
 

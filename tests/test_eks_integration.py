@@ -79,7 +79,17 @@ class EksIntegration(unittest.TestCase):
         self.assertEqual(tool.name, "eks_manage_resource")
         self.assertEqual(
             set(tool.agent_roles),
-            {"pcomp", "gql_router", "layout_service", "auth_services", "deployment", "launchdarkly", "atlassian", "core"},
+            {
+                "pcomp",
+                "gql_router",
+                "layout_service",
+                "auth_services",
+                "deployment",
+                "launchdarkly",
+                "atlassian",
+                "coralogix",
+                "core",
+            },
         )
         schema = tool.args_schema.model_json_schema()
         self.assertNotIn("body", schema["properties"])

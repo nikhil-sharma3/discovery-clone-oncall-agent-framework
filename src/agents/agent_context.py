@@ -8,7 +8,7 @@ from typing import Literal
 from src.llm.progress import ProgressCallback
 
 AgentRole = Literal[
-    "pcomp", "gql_router", "layout_service", "auth_services", "deployment", "launchdarkly", "atlassian", "core"
+    "pcomp", "gql_router", "layout_service", "auth_services", "deployment", "launchdarkly", "atlassian", "coralogix", "core"
 ]
 
 

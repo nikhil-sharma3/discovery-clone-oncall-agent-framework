@@ -55,6 +55,7 @@ SERVICE_REPOSITORIES: dict[AgentRole, tuple[str, ...]] = {
 SERVICE_REPOSITORIES["deployment"] = SERVICE_REPOSITORIES["core"]
 SERVICE_REPOSITORIES["launchdarkly"] = SERVICE_REPOSITORIES["core"]
 SERVICE_REPOSITORIES["atlassian"] = SERVICE_REPOSITORIES["core"]
+SERVICE_REPOSITORIES["coralogix"] = SERVICE_REPOSITORIES["core"]
 
 # Team-owned shared libraries that service agents may inspect when source
 # or dependency evidence shows they are relevant.

@@ -10,6 +10,7 @@ An on-call assistant for Backend Foundations services owned by CORE. It routes c
 - **Auth Services** — `um-token-validator`, `seceng-gateway-enrich-service`, `seceng-gateway-enforce-builder-service`, `um-token-enforcer`, and diagnostic/test backend `seceng-gateway-dummy-service`
 - **Deployment** — live workload images/commits and rollouts across services via EKS; pipeline history and artifact provenance via Harness. Other service agents can delegate focused deployment checks to it.
 - **LaunchDarkly** — read-only project, environment, flag targeting/value, prerequisite and segment investigation through the REST API within owner-approved service projects.
+- **Coralogix** — prod/nonprod logs and PromQL metrics, with selected Grafana dashboard, service/fleet/pod label and cluster/datacenter references. Uses repository cache, GitHub then Sourcebot to resolve instrumentation gaps.
 - **Atlassian** — read-only Jira ticket and Confluence research through Rovo, including runbooks, decisions and issue history.
 - **Knowledge** — approved learnings, repository LLM Wiki research and reusable findings.
 - **Verification** — reviews answers against evidence and identifies material corrections, unresolved gaps or blockers.

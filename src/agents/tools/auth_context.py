@@ -57,6 +57,7 @@ def create_auth_context_tools() -> list[ToolDef]:
                 "deployment",
                 "launchdarkly",
                 "atlassian",
+                "coralogix",
                 "core",
             ],
         )

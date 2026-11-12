@@ -17,10 +17,12 @@ from src.agents.response_formatter import ResponseFormatter
 from src.agents.runtime_scope import create_runtime_scope_tools
 from src.agents.tool_selection import (
     is_discovered_mcp_tool,
+    select_coralogix_investigation_tools,
     select_mcp_tool_names,
 )
 from src.agents.tools.api_tool_loader import load_api_tools
 from src.agents.tools.auth_context import create_auth_context_tools
+from src.agents.tools.coralogix_context import create_coralogix_context_tools
 from src.agents.tools.coralogix_tools import create_coralogix_tools
 from src.agents.tools.gql_context import create_gql_context_tools
 from src.agents.tools.hive_schema import create_hive_schema_tools
@@ -56,6 +58,7 @@ AGENT_ROLES: tuple[AgentRole, ...] = (
     "deployment",
     "launchdarkly",
     "atlassian",
+    "coralogix",
     "core",
 )
 _DIRECT_TOOL_QUOTAS: QuotaMap = {
@@ -188,7 +191,11 @@ class AgentTeam:
                 selection_query += " deployment running image commit"
             elif role == "atlassian":
                 selection_query += " jira confluence"
+            elif role == "coralogix":
+                selection_query += " logs promql metrics"
             selection[role] = select_mcp_tool_names(selection_query, [tool.name for tool in tool_defs])
+            if role == "coralogix":
+                selection[role].update(select_coralogix_investigation_tools([tool.name for tool in tool_defs]))
             knowledge_names = [tool.name for tool in self._mcp_tool_defs]
             selection[f"knowledge:{role}"] = select_mcp_tool_names(query, knowledge_names)
             logger.info(
@@ -219,6 +226,7 @@ class AgentTeam:
             *create_pcomp_context_tools(),
             *create_layout_context_tools(),
             *create_gql_context_tools(),
+            *create_coralogix_context_tools(),
             *(hive_tools or []),
             *(launchdarkly_tools or []),
             *create_native_sql_tools(registry, llm, memory_db, config, agent_role=agent_role),

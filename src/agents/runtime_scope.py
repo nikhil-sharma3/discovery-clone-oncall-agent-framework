@@ -136,6 +136,7 @@ def create_runtime_scope_tools() -> list[ToolDef]:
                 "deployment",
                 "launchdarkly",
                 "atlassian",
+                "coralogix",
             ],
         )
     ]
