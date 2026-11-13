@@ -1,0 +1,43 @@
+src/agents/prompts.py
+  s_192641f25be75f::t_539d0e45e2dfae 8-13,17-21
+src/agents/service_agent.py
+  s_192641f25be75f::t_3c8aabe02f6097 198-208
+  s_192641f25be75f::t_5da9bb2404ff19 168-169,171-173,175,177-178
+  s_192641f25be75f::t_21e07176bc3893 170,179-180
+  s_192641f25be75f::t_3e45f38293e41a 81-82
+  s_192641f25be75f::t_2dd6280850e6b2 216-224
+src/agents/response_formatter.py
+  s_192641f25be75f::t_77efafaa9ff691 3-4,24-28
+README.md
+  s_192641f25be75f::t_abd9d3c0c31213 19,199
+  s_192641f25be75f::t_72ffa0973c351f 201
+src/agents/agent_routing_config.py
+  s_192641f25be75f::t_ba3d13bbb96876 179-183,186-193
+  s_192641f25be75f::t_407d8df56118bb 72-96
+src/llm/investigation_budget.py
+  s_192641f25be75f::t_8c6790634aaa30 3-5,57-64
+  s_192641f25be75f::t_6198f40e3fe425 43-56
+configs/default.yaml
+  s_192641f25be75f::t_4c73776abd1e40 8
+src/agents/collaboration.py
+  s_192641f25be75f::t_d5c6afcb4a1d36 129-132
+  s_192641f25be75f::t_8bdb0db721e415 126-127
+src/config.py
+  s_192641f25be75f::t_b5f85cdea7b58c 436
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "9f89b4d2861dddcdbe24ddea14d4734c766bb56b",
+  "prompts": {},
+  "sessions": {
+    "s_192641f25be75f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a2db-624b-72e0-8f77-be55ca019426",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
