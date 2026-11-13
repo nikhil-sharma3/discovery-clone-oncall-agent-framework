@@ -1,5 +1,5 @@
 # Non-secret runtime configuration. Credentials belong in the environment.
-DATABASE_ENABLED: false
+DATABASE_ENABLED: true
 API_PORT: 8080
 PLAYGROUND_MAX_ACTIVE_JOBS: 4
 PLAYGROUND_JOB_TTL_SECONDS: 1800
@@ -50,9 +50,9 @@ BIFROST_EKS_MCP_BASE_URL: https://bifrost-llm-proxy-alb-0.cmd.hotstar-prod.com/m
 HIVE_CDN_CA_BUNDLE: ''
 REQUESTS_CA_BUNDLE: ''
 POSTGRES_PORT: '5432'
-POSTGRES_HOST: postgres
+POSTGRES_HOST: core-oncall-agent-framework-pp-postgres-aurora.cluster-cn2w2llmy7rq.ap-south-1.rds.amazonaws.com
 POSTGRES_DB: agent
 POSTGRES_USER: agent
 CORALOGIX_MCP_BASE_URL: https://bifrost-llm-proxy-alb-0.cmd.hotstar-prod.com/mcp
 CORALOGIX_MCP_API_KEY_HEADER: x-bf-vk
-POSTGRES_SSL_MODE: disable
+POSTGRES_SSL_MODE: require

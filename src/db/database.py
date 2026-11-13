@@ -1,6 +1,7 @@
 import logging
 
 from sqlalchemy import create_engine, event
+from sqlalchemy.engine import URL
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import QueuePool
 
@@ -16,7 +17,7 @@ def create_postgres_engine(
     ssl_mode: str = "prefer",
     **kwargs,
 ):
-    url = f"postgresql+psycopg://{user}:{password}@{host}:{port}/{database}"
+    url = URL.create("postgresql+psycopg", username=user, password=password, host=host, port=port, database=database)
 
     engine = create_engine(
         url,
