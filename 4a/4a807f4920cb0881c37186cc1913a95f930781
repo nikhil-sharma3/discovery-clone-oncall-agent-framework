@@ -1,0 +1,57 @@
+src/agents/prompts.py
+  s_192641f25be75f::t_1d579f7fc7df77 21-23
+src/llm/tool_to_function.py
+  s_192641f25be75f::t_e226d4ef676b9d 31
+src/agents/agent_team.py
+  s_192641f25be75f::t_2f684c69b5b4d8 15,362-371
+tests/test_research_policy.py
+  s_192641f25be75f::t_bc4e4192e22388 4,8,10-11,59-61,63-84
+  s_192641f25be75f::t_c22636f0cd0ce4 12,23,29-31,36,39,41,86,100-101
+  s_192641f25be75f::t_80a5e69a3b80ee 44-58,62,85
+src/agents/orchestrator_agent.py
+  s_192641f25be75f::t_e226d4ef676b9d 12-13,100,111-123,269-270
+src/agents/agent_router.py
+  s_192641f25be75f::t_2f684c69b5b4d8 12-13,55,59-61,63-64,66-71
+  s_192641f25be75f::t_faddd14ee4ef0a 7
+configs/default.yaml
+  s_192641f25be75f::t_2f684c69b5b4d8 8
+src/agents/research_policy.py
+  s_192641f25be75f::t_e226d4ef676b9d 1,6,9,12,16,20
+  s_192641f25be75f::t_1d579f7fc7df77 7-8,11
+  s_192641f25be75f::t_24e08542692d05 10
+src/agents/agent_routing_config.py
+  s_192641f25be75f::t_faddd14ee4ef0a 331
+  s_192641f25be75f::t_2f684c69b5b4d8 196-198,332-334
+tests/test_conversation.py
+  s_192641f25be75f::t_faddd14ee4ef0a 1-30,33-48
+  s_192641f25be75f::t_084d385a549c81 31-32
+tests/test_task_plan.py
+  s_192641f25be75f::t_c22636f0cd0ce4 31-37,43-52,59-61,65-67
+src/config.py
+  s_192641f25be75f::t_2f684c69b5b4d8 218,420-421
+  s_192641f25be75f::t_7eca2284ddb248 422
+src/agents/verification_agent.py
+  s_192641f25be75f::t_faddd14ee4ef0a 180-181
+  s_192641f25be75f::t_1d579f7fc7df77 177-179,182-184,186,191
+src/agents/conversation.py
+  s_192641f25be75f::t_e226d4ef676b9d 1-12,14-29
+  s_192641f25be75f::t_084d385a549c81 13
+README.md
+  s_192641f25be75f::t_00912b8b3723b8 19-23
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "4a4a807f4920cb0881c37186cc1913a95f930781",
+  "prompts": {},
+  "sessions": {
+    "s_192641f25be75f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a2db-624b-72e0-8f77-be55ca019426",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
