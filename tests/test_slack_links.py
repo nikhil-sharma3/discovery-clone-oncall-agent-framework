@@ -63,9 +63,9 @@ class SlackLinksTests(unittest.TestCase):
         self.assertEqual(parse_slack_permalink('https://team.slack.com/archives/G123/p1789557472000001')['thread_ts'],
                          '1789557472.000001')
 
-    def test_normal_queries_expose_navigation_and_optional_knowledge_search(self):
+    def test_initial_surface_keeps_navigation_and_defers_search(self):
         names = ['slack_read_link', 'slack_read_thread', 'slack_search_public']
         self.assertEqual(select_mcp_tool_names('Explain token validation', names),
-                         {'slack_read_link', 'slack_search_public'})
+                         {'slack_read_link'})
         selected = select_mcp_tool_names('Search Slack for the incident discussion', names)
-        self.assertIn('slack_search_public', selected)
+        self.assertEqual(selected, {'slack_read_link'})

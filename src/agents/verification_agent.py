@@ -19,7 +19,7 @@ from src.agents.research_policy import (
     is_planning_knowledge_tool,
     knowledge_source_enabled,
 )
-from src.agents.tool_selection import is_discovered_mcp_tool
+from src.agents.tool_selection import mcp_provider_for_tool
 from src.agents.verification_prompts import (
     VERIFICATION_INSTRUCTIONS,
     build_verification_message,
@@ -163,9 +163,9 @@ class VerificationAgent:
             ),
             direct_tools=self._format_tool_catalog(
                 ctx.agent_role,
-                ctx.request_state.get("_mcp_tool_selection", {}).get("verification"),
-                ctx.request_state.get("_mcp_blocked_tools", set()),
-                documentation_enabled(ctx.request_state),
+                blocked_mcp_tools=ctx.request_state.get("_mcp_blocked_tools", set()),
+                blocked_providers=ctx.request_state.get("_mcp_blocked_providers", set()),
+                allow_documentation=documentation_enabled(ctx.request_state),
             ),
             followups_remaining=followups_remaining,
             maximum_followups=self._maximum,
@@ -205,8 +205,8 @@ class VerificationAgent:
     def _format_tool_catalog(
         self,
         agent_role: str,
-        selected_mcp_tools: set[str] | None = None,
         blocked_mcp_tools: set[str] | None = None,
+        blocked_providers: set[str] | None = None,
         allow_documentation: bool = False,
     ) -> str:
         tools = self._tool_catalog.get(agent_role, [])
@@ -217,13 +217,7 @@ class VerificationAgent:
         for tool in tools:
             if is_external_documentation_tool(str(tool.get("name") or "")) and not allow_documentation:
                 continue
-            if tool.get("name") in blocked:
-                continue
-            if (
-                selected_mcp_tools is not None
-                and is_discovered_mcp_tool(str(tool.get("name") or ""))
-                and tool.get("name") not in selected_mcp_tools
-            ):
+            if tool.get("name") in blocked or mcp_provider_for_tool(tool.get("name", "")) in (blocked_providers or set()):
                 continue
             schema = tool.get("args_schema") or {}
             properties = schema.get("properties") or {}

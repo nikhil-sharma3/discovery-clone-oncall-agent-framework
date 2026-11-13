@@ -9,7 +9,6 @@ from src.agents.agent_context import AgentContext
 from src.agents.investigation import (
     completion_gap,
     create_investigation_tools,
-    requested_evidence,
 )
 from src.agents.orchestrator_agent import OrchestratorAgent
 from src.agents.task_plan import single_task_plan
@@ -25,25 +24,16 @@ from src.llm.run_context import AgentRunContext, current_request_context
 
 
 class CompletionTests(unittest.TestCase):
-    def test_explicitly_excluded_work_does_not_activate_its_tool_schemas(self):
-        names = ["repository_search", "repository_read_files", "github_search_code", "eks_filter_resources", "harness_get"]
-        selected = select_mcp_tool_names("Read current flag configuration. Pod adoption is not requested.", names)
-        self.assertNotIn("eks_filter_resources", selected)
-        selected = select_mcp_tool_names("Explain config; do not check deployment history", names)
-        self.assertNotIn("harness_get", selected)
-        self.assertIn("eks_filter_resources", select_mcp_tool_names("Why is the deployment not running?", names))
+    def test_query_wording_does_not_control_initial_schemas(self):
+        names = ["repository_search", "github_search_code", "eks_filter_resources", "harness_get"]
+        self.assertEqual(select_mcp_tool_names("Explain config", names), {"repository_search"})
+        self.assertEqual(select_mcp_tool_names("Why is the deployment not running?", names), {"repository_search"})
 
-    def test_current_configuration_cannot_be_satisfied_by_static_files(self):
+    def test_live_question_goes_to_semantic_verification_without_wording_override(self):
         ctx = AgentContext(query="Is the new client feature enabled?", agent_role="pcomp")
         ctx.tool_calls_log.append({"tool": "repository_read_files", "output": "enabled=false"})
-        verdict = completion_gap(ctx)
-        self.assertEqual(verdict["status"], "continue")
-        self.assertIn("live configuration", verdict["next_investigations"][0])
-        ctx.tool_calls_log.append({"tool": "ld_get_flag", "output": "Error: unauthorized"})
-        self.assertIsNotNone(completion_gap(ctx))
-        ctx.tool_calls_log.append({"tool": "ld_list_environments", "output": "qa,prod"})
-        self.assertIsNotNone(completion_gap(ctx))
-        ctx.tool_calls_log.append({"tool": "ld_get_flag", "output": "actual scoped targeting"})
+        self.assertIsNone(completion_gap(ctx))  # Not a declaration that the draft is correct.
+        ctx.request_state["_investigations"] = {"pcomp": {"question_type": "any task description", "checks": []}}
         self.assertIsNone(completion_gap(ctx))
 
     def test_behavior_explanations_do_not_require_unrelated_live_reads(self):
@@ -52,7 +42,6 @@ class CompletionTests(unittest.TestCase):
             "Explain whether it is enabled in the code",
             "What config keys implement selective enrichment?",
         ):
-            self.assertIsNone(requested_evidence(query))
             self.assertIsNone(completion_gap(AgentContext(query=query, agent_role="auth_services")))
 
     def test_open_override_dependency_remains_a_gap_even_after_a_live_read(self):
@@ -74,20 +63,26 @@ class CompletionTests(unittest.TestCase):
         verdict = completion_gap(ctx)
         self.assertEqual(verdict["next_investigations"], ["ld_get_flag with discovered prerequisite key"])
 
-    def test_discovery_is_not_deployment_evidence(self):
+    def test_tool_presence_does_not_resolve_explicit_deployment_gap(self):
         ctx = AgentContext(query="What is the current deployed version?", agent_role="deployment")
-        ctx.tool_calls_log.append({"tool": "eks_list_clusters", "output": "clusters"})
-        self.assertIsNotNone(completion_gap(ctx))
-        ctx.tool_calls_log.append({"tool": "eks_filter_resources", "input": {"cluster_name": "qa"}, "output": "image"})
-        self.assertIsNone(completion_gap(ctx))
+        ctx.request_state["_investigations"] = {"deployment": {"checks": [{
+            "id": "deployment", "question": "Which image is running?", "status": "open",
+            "next_check": "Read the scoped workload",
+        }]}}
+        for name in ("eks_list_clusters", "eks_filter_resources", "harness_get"):
+            ctx.tool_calls_log.append({"tool": name, "output": "irrelevant data"})
+            self.assertEqual(completion_gap(ctx)["status"], "continue")
 
-    def test_missing_live_read_prevents_critic_from_accepting_a_narrowed_answer(self):
+    def test_critic_checks_evidence_semantically_instead_of_regex_short_circuit(self):
         verifier = VerificationAgent.__new__(VerificationAgent)
         verifier._maximum = 3
         ctx = AgentContext(query="Check whether the new platform is enabled", agent_role="auth_services")
-        with patch.object(verifier, "_run_critic") as critic:
+        with patch.object(verifier, "_run_critic", return_value={
+            "is_correct": False, "status": "continue", "issues": ["Missing override evidence"],
+            "next_investigations": ["Read the code-discovered flag"],
+        }) as critic:
             self.assertIsNone(verifier.verify(ctx, "No in repository defaults."))
-        critic.assert_not_called()
+        critic.assert_called_once()
         self.assertEqual(ctx.verifications[-1]["status"], "continue")
 
     def test_clarification_is_not_success_even_if_critic_accepts_partial_facts(self):
@@ -259,22 +254,65 @@ class WorkflowTests(unittest.TestCase):
         def investigate(ctx):
             calls.append(ctx)
             if len(calls) == 1:
+                ctx.request_state.setdefault("_mcp_tool_selection", {})["pcomp"] = {"harness_get"}
                 ctx.tool_calls_log.append({"tool": "repository_read_files", "output": "default disabled"})
                 return "Disabled in defaults."
+            self.assertIn("harness_get", ctx.request_state["_mcp_tool_selection"]["pcomp"])
             ctx.tool_calls_log.append({"tool": "ld_get_flag", "output": "scoped actual enabled"})
             return "Enabled in the scoped flag targeting."
 
         agent = SimpleNamespace(run=Mock(side_effect=investigate))
         verifier = VerificationAgent.__new__(VerificationAgent)
         verifier._maximum = 3
-        verifier._run_critic = Mock(return_value={"is_correct": True, "status": "complete", "next_investigations": []})
+        verifier._run_critic = Mock(side_effect=[
+            {"is_correct": False, "status": "continue", "issues": ["Defaults do not establish live status"],
+             "next_investigations": ["Read scoped flag targeting"]},
+            {"is_correct": True, "status": "complete", "next_investigations": []},
+        ])
         orchestrator = self.orchestrator(agent, verifier)
         result = orchestrator._process_query("Is the new client feature enabled?").to_dict()
         self.assertEqual(result["response"], "Enabled in the scoped flag targeting.")
         self.assertEqual(agent.run.call_count, 2)
         self.assertEqual(orchestrator._router.collate.call_count, 2)
-        self.assertEqual(verifier._run_critic.call_count, 1)
-        orchestrator._team.schedule_learning_review.assert_not_called()
+        self.assertEqual(verifier._run_critic.call_count, 2)
+        orchestrator._team.schedule_learning_review.assert_called_once()
+
+    def test_every_verified_question_category_can_be_reviewed_for_learning(self):
+        categories = ("implementation", "current_configuration", "current_deployment", "review", "documentation", "incident")
+        for category in categories:
+            with self.subTest(category=category):
+                def investigate(ctx):
+                    ctx.request_state["_investigations"] = {"auth_services": {"question_type": category, "checks": []}}
+                    ctx.tool_calls_log.append({"tool": "repository_read_files", "output": "Source-backed fact"})
+                    return "Supported finding"
+
+                def verify(ctx, draft):
+                    ctx.verifications.append({"is_correct": True, "status": "complete"})
+                    return draft
+
+                orchestrator = self.orchestrator(
+                    SimpleNamespace(run=Mock(side_effect=investigate)), SimpleNamespace(verify=verify),
+                )
+                orchestrator._process_query("Explain the established behavior")
+                review = orchestrator._team.schedule_learning_review
+                review.assert_called_once()
+                self.assertEqual(review.call_args.args[1], "Explain the established behavior")
+                self.assertEqual(review.call_args.args[2], "Supported finding")
+                self.assertEqual(review.call_args.args[3][0]["tool"], "repository_read_files")
+
+    def test_blocked_incomplete_or_rejected_verdicts_do_not_schedule_learning(self):
+        for status, correct in (("blocked", False), ("needs_clarification", False),
+                                ("continue", False), ("complete", False)):
+            with self.subTest(status=status, correct=correct):
+                def verify(ctx, draft):
+                    ctx.verifications.append({"is_correct": correct, "status": status})
+                    return draft
+
+                orchestrator = self.orchestrator(
+                    SimpleNamespace(run=Mock(return_value="Partial finding")), SimpleNamespace(verify=verify),
+                )
+                orchestrator._process_query("Explain this behavior")
+                orchestrator._team.schedule_learning_review.assert_not_called()
 
     def test_wording_correction_does_not_restart_the_investigator(self):
         agent = SimpleNamespace(run=Mock(return_value="supported findings"))

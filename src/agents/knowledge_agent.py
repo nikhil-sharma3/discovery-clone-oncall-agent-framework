@@ -13,19 +13,9 @@ from src.agents.tools.knowledge_tools import create_knowledge_tools
 from src.config import Config
 from src.llm.agent_factory import build_tool_agent
 from src.llm.evidence_compaction import compact_model_input
+from src.llm.tool_quotas import configured_quotas
 
 logger = logging.getLogger(__name__)
-
-_MAX_ROVO_CALLS = 10
-_TOOL_QUOTAS = {
-    name: (_MAX_ROVO_CALLS, "rovo_mcp_calls", "Rovo MCP")
-    for name in (
-        "search_atlassian",
-        "search_jira",
-        "search_confluence",
-    )
-}
-_TOOL_QUOTAS["save_learning"] = (1, "learning_saves", "learning save")
 
 _KNOWLEDGE_ROLE_PROMPT = (
     SOURCE_FRESHNESS_RULES + "\n\n"
@@ -77,14 +67,8 @@ class KnowledgeAgent:
         ]
         tools = [tool for tool in tools if agent_role in tool.agent_roles]
         self._tool_defs = tools
-        quotas = dict(_TOOL_QUOTAS)
-        for tool in tools:
-            if tool.name.startswith("rovo_"):
-                quotas[tool.name] = (
-                    _MAX_ROVO_CALLS,
-                    "rovo_mcp_calls",
-                    "Rovo MCP",
-                )
+        quotas = configured_quotas(config, [tool.name for tool in tools])
+        quotas["save_learning"] = (1, "learning_saves", "learning save")
 
         self._agent: Agent = build_tool_agent(
             name="knowledge",

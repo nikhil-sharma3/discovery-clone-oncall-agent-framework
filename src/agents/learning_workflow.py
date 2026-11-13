@@ -17,6 +17,7 @@ _NO_LEARNING_MARKERS = (
     "no relevant learning",
     "no approved learning",
     "no approved debugging knowledge entries",
+    "no approved knowledge entries",
     "nothing relevant",
 )
 

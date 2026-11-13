@@ -211,6 +211,9 @@ class Config:
     slack: SlackConfig | None = None
     knowledge_search_mode: str = DEFAULT_KNOWLEDGE_SEARCH_MODE
     token_rate_limit_enabled: bool = False
+    rovo_max_calls: int = 0
+    sql_max_calls: int = 0
+    url_fetch_max_calls: int = 0
     agent_max_turns: int = 24
     investigation_max_input_tokens: int = 400_000
     collaboration_max_rounds: int = 3
@@ -392,6 +395,15 @@ class Config:
             ),
             knowledge_search_mode=get("KNOWLEDGE_SEARCH_MODE", DEFAULT_KNOWLEDGE_SEARCH_MODE).lower(),
             token_rate_limit_enabled=get("TOKEN_RATE_LIMIT_ENABLED", "false").lower() in {"true", "1", "yes"},
+            rovo_max_calls=_bounded_int(
+                get("ROVO_MAX_CALLS", "0"), default=0, minimum=0, maximum=10000, setting="ROVO_MAX_CALLS",
+            ),
+            sql_max_calls=_bounded_int(
+                get("SQL_MAX_CALLS", "0"), default=0, minimum=0, maximum=10000, setting="SQL_MAX_CALLS",
+            ),
+            url_fetch_max_calls=_bounded_int(
+                get("URL_FETCH_MAX_CALLS", "0"), default=0, minimum=0, maximum=10000, setting="URL_FETCH_MAX_CALLS",
+            ),
             agent_max_turns=_bounded_int(
                 get("AGENT_MAX_TURNS", "24"),
                 default=24,

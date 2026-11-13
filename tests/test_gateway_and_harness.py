@@ -48,14 +48,14 @@ class GatewayAndHarness(unittest.TestCase):
         self.assertEqual(response.output[0].name, "harness_search")
         self.assertEqual(response.raw_usage, {"total_tokens": 22})
 
-    def test_pipeline_query_exposes_complete_harness_read_workflow(self):
+    def test_deferred_harness_tools_keep_exact_remote_name_resolution(self):
         names = {
             "harness_" + name for name in ["get", "list", "search", "describe", "schema", "hd_schema", "status", "diagnose"]
         }
         selected = select_mcp_tool_names("Why did the PComp Harness pipeline fail in QA?", list(names))
-        self.assertEqual(selected, names)
+        self.assertEqual(selected, set())
         call = SimpleNamespace(type="function_call", name="harness-harness_describe")
-        normalize_tool_names([call], selected)
+        normalize_tool_names([call], names)
         self.assertEqual(call.name, "harness_describe")
 
     def test_catalogue_compaction_does_not_change_scope_enums_or_source_schema(self):

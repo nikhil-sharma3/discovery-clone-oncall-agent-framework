@@ -44,6 +44,7 @@ class ResearchPolicy(unittest.TestCase):
     def test_router_documentation_tools_are_read_only_and_available_without_doc_keywords(self):
         remote = Mock(return_value="Architecture reference")
         hub = AgentTeam.__new__(AgentTeam)
+        hub._config = SimpleNamespace(sql_max_calls=0, url_fetch_max_calls=0, rovo_max_calls=0)
         hub._direct_tool_defs = {"core": [
             ToolDef(name="search_confluence", description="lookup", args_schema=Query, func=remote),
             ToolDef(name="repository_search", description="code", args_schema=Query, func=remote),

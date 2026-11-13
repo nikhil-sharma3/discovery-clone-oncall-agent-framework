@@ -6,7 +6,7 @@ from agents import Agent
 from src.agents.tools.tool_def import ToolDef
 from src.config import Config
 from src.llm.agents_provider import build_agent
-from src.llm.tool_to_function import QuotaMap, to_function_tool
+from src.llm.tool_to_function import QuotaMap, bind_tools
 
 logger = logging.getLogger(__name__)
 
@@ -22,14 +22,7 @@ def build_tool_agent(
     reasoning_effort: str | None = None,
     tool_selection_scope: str | None = None,
 ) -> Agent:
-    function_tools = [
-        to_function_tool(
-            tool,
-            quotas=quotas,
-            tool_selection_scope=tool_selection_scope,
-        )
-        for tool in tools
-    ]
+    function_tools = bind_tools(tools, quotas=quotas, scope=tool_selection_scope)
     agent = build_agent(
         name=name,
         instructions=instructions,

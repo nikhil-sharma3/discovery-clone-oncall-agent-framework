@@ -99,7 +99,7 @@ def create_knowledge_tools(  # noqa: C901
             return "Error: memory DB not available"
         try:
             verified_facts = grounded_facts(facts)
-            prepare_learning(title, verified_facts, when_to_use, KNOWLEDGE_DB_KEY, "debugging")
+            prepare_learning(title, verified_facts, when_to_use, KNOWLEDGE_DB_KEY, "knowledge")
         except ValueError as error:
             return f"Learning rejected: {error}"
         try:
@@ -135,7 +135,7 @@ def create_knowledge_tools(  # noqa: C901
             memory_id = memory_db.save_learning(
                 title=title,
                 content=content,
-                category="debugging",
+                category="knowledge",
                 db_key=KNOWLEDGE_DB_KEY,
                 when_to_use=when_to_use,
                 facts=verified_facts,
@@ -154,8 +154,8 @@ def create_knowledge_tools(  # noqa: C901
         ToolDef(
             name="search_knowledge",
             description=(
-                "Search the internal knowledge base for APPROVED debugging runbooks. "
-                "Returns only status='approved' AND category='debugging' entries. "
+                "Search the internal knowledge base for approved reusable facts. "
+                "Returns approved entries across all categories. "
                 "The mode (vector vs agentic) is set by KNOWLEDGE_SEARCH_MODE. Use "
                 "this BEFORE search_atlassian — it's faster and contains curated, verified "
                 "information."

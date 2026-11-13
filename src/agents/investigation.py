@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -11,9 +10,6 @@ from pydantic import BaseModel, Field
 from src.agents.tools.tool_def import ToolDef
 from src.llm.evidence_compaction import evidence_slice
 from src.llm.run_context import current_request_context
-
-QuestionType = Literal["implementation", "current_configuration", "current_deployment", "incident", "review", "documentation"]
-
 
 CAPABILITY_PREFIXES = {
     "github_actions": ("github_actions_",),
@@ -45,7 +41,7 @@ class EvidenceCheck(BaseModel):
 
 
 class InvestigationInput(BaseModel):
-    question_type: QuestionType
+    question_type: str = Field(default="", max_length=120, description="Optional task description; never a behavior gate.")
     checks: list[EvidenceCheck] = Field(min_length=1, max_length=6)
 
 
@@ -53,20 +49,6 @@ class EvidenceReadInput(BaseModel):
     evidence_id: str
     pattern: str = Field(default="", max_length=200)
     offset: int = Field(default=0, ge=0)
-
-
-def requested_evidence(query: str) -> str | None:
-    """Only unambiguous live-state wording; semantic review handles other phrasings."""
-    query = query.casefold()
-    if re.search(r"\b(how (?:to|do|does|can)|explain|implementation|in (?:the )?code)\b", query):
-        return None
-    if re.search(r"\b(?:currently|current|latest)\b.{0,50}\b(?:deploy|deployed|image|commit|version|running)\b", query):
-        return "current_deployment"
-    if re.search(r"\b(?:check (?:if|whether)|verify (?:if|whether)|is|are)\b.{0,130}\b(?:enabled|disabled)\b", query):
-        return "current_configuration"
-    if re.search(r"\b(?:current|live)\s+(?:configuration|config|targeting|flag|flags|settings)\b", query):
-        return "current_configuration"
-    return None
 
 
 def successful_calls(calls: list[dict]) -> list[dict]:
@@ -85,7 +67,7 @@ def investigation_summary(state: dict) -> str:
 
 
 def completion_gap(ctx) -> dict | None:
-    """A code-only answer cannot complete a clearly live-state question."""
+    """Check explicit unresolved work; semantic verification judges evidence relevance."""
     state = ctx.request_state
     if state.get("_research_budget_exhausted"):
         return {
@@ -97,8 +79,6 @@ def completion_gap(ctx) -> dict | None:
             "summary": "Preserve supported findings without further research.",
         }
     ledger = state.get("_investigations", {}).get(ctx.agent_role, {})
-    expected = requested_evidence(ctx.query) or ledger.get("question_type")
-    calls = successful_calls(ctx.tool_calls_log)
     checks = ledger.get("checks", [])
     unresolved = [item for item in checks if item["status"] != "checked"]
     if unresolved:
@@ -123,48 +103,6 @@ def completion_gap(ctx) -> dict | None:
                 :2
             ],
             "summary": "Resolve only these material checks; reuse the existing evidence.",
-        }
-    live = {
-        "current_configuration": any(
-            call.get("tool") in {"ld_get_flag", "read_hive_schema"}
-            or (str(call.get("tool", "")).startswith("eks_") and (call.get("input") or {}).get("cluster_name"))
-            or "query_promql" in str(call.get("tool", ""))
-            or "query_dataprime" in str(call.get("tool", ""))
-            for call in calls
-        ),
-        "current_deployment": any(
-            (str(call.get("tool", "")).startswith("eks_") and (call.get("input") or {}).get("cluster_name"))
-            or str(call.get("tool", "")) in {"harness_get", "harness_list", "harness_status"}
-            for call in calls
-        ),
-    }
-    if expected in live and not live[expected]:
-        # No credentials/source failure has been established merely by skipping a tool.
-        return {
-            "is_correct": False,
-            "status": "continue",
-            "blocker": "",
-            "issues": [
-                f"The question requires {expected.replace('_', ' ')} evidence; repository defaults alone do not answer it."
-            ],
-            "next_investigations": [
-                (
-                    "Use the available live configuration tools "
-                    "for the code-discovered override keys. "
-                    "Discover exact project/environment mappings "
-                    "first. If scope remains ambiguous, mark "
-                    "needs_clarification and ask which "
-                    "environment; do not scan unrelated targets."
-                )
-                if expected == "current_configuration"
-                else (
-                    "Read the relevant live EKS workload/image "
-                    "for the requested target; resolve its "
-                    "mapping from existing inventory evidence "
-                    "first."
-                )
-            ],
-            "summary": "Current-state evidence was not gathered; an unattempted source is not unavailable.",
         }
     return None
 

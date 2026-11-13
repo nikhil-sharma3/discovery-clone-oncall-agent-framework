@@ -42,6 +42,7 @@ def grounded_facts(facts):
                     call
                     for call in calls
                     if call.get("tool") == citation["tool"]
+                    and not call.get("internal")
                     and not failed_call(call)
                     and citation["quote"] in str(call.get("output", ""))
                 ),

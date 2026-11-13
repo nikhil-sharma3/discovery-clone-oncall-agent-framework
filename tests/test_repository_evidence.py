@@ -42,7 +42,7 @@ class RepositoryEvidence(unittest.TestCase):
         self.assertIn("repository_read_files", selected)
         self.assertNotIn("sourcebot_read_file", selected)
         self.assertNotIn("github_get_file_contents", selected)
-        self.assertIn("sourcebot_read_file", select_mcp_tool_names("Use sourcebot_read_file", names))
+        self.assertEqual(selected, select_mcp_tool_names("Use sourcebot_read_file", names))
 
     def test_overlapping_ranges_and_pattern_share_one_github_download(self):
         self.assertIn("10: line 10", self.read(start_line=10, end_line=30))

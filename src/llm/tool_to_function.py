@@ -7,7 +7,7 @@ from src.agents.research_policy import (
     knowledge_source_enabled,
 )
 from src.agents.runtime_scope import runtime_scope_error
-from src.agents.tool_selection import is_discovered_mcp_tool, mcp_provider_for_tool
+from src.agents.tool_selection import is_discovered_mcp_tool, mcp_provider_for_tool, select_mcp_tool_names
 from src.agents.tools.tool_def import ToolDef
 from src.llm.run_context import AgentRunContext
 from src.llm.tool_call_runtime import QuotaMap, invoke_tool
@@ -53,7 +53,9 @@ def to_function_tool(  # noqa: C901
             return False
         selection = request_state.get("_mcp_tool_selection", {})
         selected_names = selection.get(tool_selection_scope)
-        return selected_names is None or tool.name in selected_names
+        if selected_names is None:
+            selected_names = select_mcp_tool_names("", [tool.name])
+        return tool.name in selected_names
 
     return FunctionTool(
         name=tool.name,
@@ -63,3 +65,13 @@ def to_function_tool(  # noqa: C901
         strict_json_schema=tool.strict_json_schema,
         is_enabled=is_enabled,
     )
+
+
+def bind_tools(tools: list[ToolDef], *, quotas: QuotaMap | None = None, scope: str | None = None) -> list[FunctionTool]:
+    """Bind a small initial surface and an explicit activation path for every deferred tool."""
+    from src.llm.tool_catalog import create_tool_catalog
+
+    bound = [to_function_tool(tool, quotas=quotas, tool_selection_scope=scope) for tool in tools]
+    if scope and any(is_discovered_mcp_tool(tool.name) for tool in tools):
+        bound.append(to_function_tool(create_tool_catalog(tools, scope)))
+    return bound

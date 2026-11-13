@@ -212,7 +212,10 @@ async def invoke_tool(  # noqa: C901
         )
         logger.error("Tool %s failed: %s", tool.name, exc, exc_info=True)
         result = f"Tool error ({tool.name}): {exc}"
-        tool_log.append({"tool": tool.name, "input": arguments, "output": result})
+        tool_log.append({
+            "tool": tool.name, "input": arguments, "output": result,
+            **({"internal": True} if tool.name == "discover_tools" else {}),
+        })
         return result
 
     result_lower = result.lstrip().lower()
@@ -244,7 +247,10 @@ async def invoke_tool(  # noqa: C901
         f"Finished {tool.name.replace('_', ' ')} ({status})",
     )
 
-    tool_log.append({"tool": tool.name, "input": arguments, "output": result})
+    tool_log.append({
+        "tool": tool.name, "input": arguments, "output": result,
+        **({"internal": True} if tool.name == "discover_tools" else {}),
+    })
     if cache_key is not None and status == "success":
         cache[cache_key] = result
         state.setdefault("_read_tool_cache", {})[cache_key] = result

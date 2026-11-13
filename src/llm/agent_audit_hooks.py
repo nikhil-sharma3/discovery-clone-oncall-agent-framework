@@ -7,7 +7,6 @@ import json
 import logging
 
 from agents import RunHooks
-from src.agents.tool_selection import is_discovered_mcp_tool
 from src.llm.progress import report_progress
 from src.llm.run_context import AgentRunContext
 from src.services.llm.token_tracker import capture_debug_value, get_token_tracker
@@ -101,20 +100,10 @@ class LLMUsageAuditHooks(RunHooks):
         tracker = get_token_tracker()
         if tracker and tracker.capture_mode == "off":
             return []
-        role = str(getattr(agent, "name", ""))
-        if role == "knowledge":
-            agent_role = run_context.request_state.get("agent_role")
-            scope = f"knowledge:{agent_role}" if agent_role else None
-        else:
-            scope = role
-        selection = run_context.request_state.get("_mcp_tool_selection", {})
-        selected_names = selection.get(scope) if scope else None
         tools: list[dict] = []
         for tool in getattr(agent, "tools", []) or []:
             name = str(getattr(tool, "name", ""))
             if not name:
-                continue
-            if selected_names is not None and is_discovered_mcp_tool(name) and name not in selected_names:
                 continue
             enabled = getattr(tool, "is_enabled", True)
             if callable(enabled):

@@ -131,23 +131,13 @@ class OrchestratorAgent:
                         "followup",
                         f"Checking an evidence gap (follow-up {agent_run - 1})",
                     )
-                selection_query = (query or "") + "\n" + "\n".join(task.task for task in plan.tasks)
-                if ctx.verifications:
-                    latest = ctx.verifications[-1]
-                    selection_query += "\n" + " ".join(
-                        str(value)
-                        for value in (
-                            latest.get("summary"),
-                            *(latest.get("issues") or []),
-                            *(latest.get("next_investigations") or []),
-                        )
-                        if value
-                    )
-                ctx.request_state["_mcp_tool_selection"] = self._team.prepare_tool_selection(selection_query)
+                selections = ctx.request_state.setdefault("_mcp_tool_selection", {})
+                for scope, initial in self._team.prepare_tool_selection(query).items():
+                    selections.setdefault(scope, set()).update(initial)
                 report_progress(
                     progress_callback,
                     "tool_selection",
-                    "Selected relevant tools from the cached MCP catalog",
+                    "Tool catalogue ready; additional tools can be discovered on demand",
                 )
                 correction_only = bool(ctx.verifications and ctx.verifications[-1].get("correction_only"))
                 if correction_only:
@@ -190,12 +180,10 @@ class OrchestratorAgent:
                         ctx.request_state,
                         progress_callback=progress_callback,
                     )
-                    # Blocked/clarification/limit answers are not reusable resolved learnings.
-                    question_type = next(
-                        (ledger.get("question_type") for ledger in ctx.request_state.get("_investigations", {}).values()
-                         if ledger.get("question_type") == "incident"), None,
-                    )
-                    if ctx.verifications and ctx.verifications[-1].get("status") == "complete" and question_type == "incident":
+                    # Any verified completed investigation can contain reusable facts.
+                    # Background review validates source evidence and decides whether to propose one.
+                    verdict = ctx.verifications[-1] if ctx.verifications else {}
+                    if verdict.get("is_correct") and verdict.get("status") == "complete":
                         try:
                             self._team.schedule_learning_review(
                                 ctx.agent_role,

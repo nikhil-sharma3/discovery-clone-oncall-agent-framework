@@ -40,8 +40,6 @@ def search_vector(
             db_key=db_key,
             limit=limit,
         ):
-            if learning.get("category") != "debugging":
-                continue
             memory_id = learning["memory_id"]
             previous = matches.get(memory_id)
             if previous is None or learning["similarity"] > previous["similarity"]:
@@ -87,7 +85,6 @@ def search_agentic(
             "content": learning.get("content") or "",
         }
         for learning in learnings
-        if learning.get("category") == "debugging"
     ]
     if not candidates:
         return decisive_empty_message()
@@ -141,7 +138,7 @@ def _render_fallback(summaries: list[dict], limit: int) -> str:
 
 def decisive_empty_message() -> str:
     return (
-        "No approved debugging knowledge entries match this query. "
+        "No approved knowledge entries match this query. "
         "Continue with the evidence source appropriate to the original question. "
         "An empty memory search is not a reason to search Atlassian. "
         "Do NOT call search_knowledge again with the same or similar "

@@ -17,7 +17,6 @@ from src.agents.response_formatter import ResponseFormatter
 from src.agents.runtime_scope import create_runtime_scope_tools
 from src.agents.tool_selection import (
     is_discovered_mcp_tool,
-    select_coralogix_investigation_tools,
     select_mcp_tool_names,
 )
 from src.agents.tools.api_tool_loader import load_api_tools
@@ -53,8 +52,8 @@ from src.integrations.repository_cache import RepositoryCache
 from src.integrations.repository_revision_warmer import RepositoryRevisionWarmer
 from src.integrations.rovo_mcp_client import RovoMcpClient
 from src.llm.agent_audit_hooks import LLMUsageAuditHooks
-from src.llm.tool_call_runtime import QuotaMap
-from src.llm.tool_to_function import to_function_tool
+from src.llm.tool_quotas import configured_quotas as _quotas_for
+from src.llm.tool_to_function import bind_tools, to_function_tool
 
 logger = logging.getLogger(__name__)
 
@@ -69,10 +68,6 @@ AGENT_ROLES: tuple[AgentRole, ...] = (
     "coralogix",
     "core",
 )
-_DIRECT_TOOL_QUOTAS: QuotaMap = {
-    "run_native_sql": (20, "db_calls", "DB"),
-    "fetch_urls": (5, "url_fetches", "URL fetches"),
-}
 _NON_EVIDENCE_TOOLS = {
     "get_current_time",
     "epoch_to_time",
@@ -81,11 +76,6 @@ _NON_EVIDENCE_TOOLS = {
     "read_investigation_evidence",
     "resolve_runtime_scope",
 }
-
-
-def _quotas_for() -> QuotaMap:
-    """Return app-level quotas for local tools; MCP calls are not count-capped."""
-    return dict(_DIRECT_TOOL_QUOTAS)
 
 
 class AgentTeam:
@@ -185,22 +175,18 @@ class AgentTeam:
         }
         self._direct_tools = {}
         for agent_role, tool_defs in self._direct_tool_defs.items():
-            quotas = _quotas_for()
-            self._direct_tools[agent_role] = [
-                to_function_tool(
-                    tool,
-                    quotas=quotas,
-                    tool_selection_scope=agent_role,
-                )
-                for tool in tool_defs
-            ]
+            quotas = _quotas_for(self._config, [tool.name for tool in tool_defs])
+            self._direct_tools[agent_role] = bind_tools(tool_defs, quotas=quotas, scope=agent_role)
         self.verification = VerificationAgent(
             config=config,
             tool_catalog={
                 agent_role: [tool.to_info() for tool in tool_defs] for agent_role, tool_defs in self._direct_tool_defs.items()
             },
             tools=[
-                to_function_tool(tool, tool_selection_scope="verification")
+                to_function_tool(
+                    tool, tool_selection_scope="verification",
+                    quotas=_quotas_for(config, [tool.name]),
+                )
                 for tool in [*self._mcp_tool_defs, *self._hive_tools, *self._ld_tools]
             ],
         )
@@ -213,19 +199,10 @@ class AgentTeam:
         )
 
     def prepare_tool_selection(self, query: str) -> dict[str, set[str]]:
-        """Prefilter startup-discovered MCP tools by role and query text."""
+        """Initialize a small surface; discover_tools can activate any other permitted tool."""
         selection: dict[str, set[str]] = {}
         for role, tool_defs in self._direct_tool_defs.items():
-            selection_query = query
-            if role == "deployment":
-                selection_query += " deployment running image commit actions workflow"
-            elif role == "atlassian":
-                selection_query += " jira confluence"
-            elif role == "coralogix":
-                selection_query += " logs promql metrics"
-            selection[role] = select_mcp_tool_names(selection_query, [tool.name for tool in tool_defs])
-            if role == "coralogix":
-                selection[role].update(select_coralogix_investigation_tools([tool.name for tool in tool_defs]))
+            selection[role] = select_mcp_tool_names(query, [tool.name for tool in tool_defs])
             knowledge_names = [tool.name for tool in self._mcp_tool_defs]
             selection[f"knowledge:{role}"] = select_mcp_tool_names(query, knowledge_names)
             logger.info(
@@ -364,7 +341,7 @@ class AgentTeam:
     def router_tools(self) -> list:
         """Small read-only knowledge surface; no code/operational schemas in planning."""
         return [
-            to_function_tool(tool, quotas=_quotas_for())
+            to_function_tool(tool, quotas=_quotas_for(self._config, [tool.name]))
             for tool in self._direct_tool_defs["core"]
             if is_planning_knowledge_tool(tool.name)
         ]

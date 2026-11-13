@@ -61,6 +61,7 @@ class SlackMcpTests(unittest.TestCase):
                                                 allowed_repositories=set())
         self.assertTrue(is_planning_knowledge_tool('slack_read_thread'))
         hub = AgentTeam.__new__(AgentTeam)
+        hub._config = SimpleNamespace(sql_max_calls=0, url_fetch_max_calls=0, rovo_max_calls=0)
         hub._direct_tool_defs = {'core': list(tools.values())}
         self.assertEqual({tool.name for tool in hub.router_tools()}, set(tools))
 
@@ -110,13 +111,13 @@ class SlackMcpTests(unittest.TestCase):
         self.assertIn('not approved as read-only', result)
         value._session.call_tool.assert_not_called()
 
-    def test_selection_exposes_small_baseline_and_extra_readers_when_relevant(self):
+    def test_slack_search_schemas_are_deferred_regardless_of_wording(self):
         names = ['slack_search_public', 'slack_read_thread', 'slack_read_file', 'slack_read_channel',
                  'slack_search_public_and_private', 'slack_search_channels']
         self.assertEqual(select_mcp_tool_names('Explain auth validation code', names),
-                         {'slack_search_public', 'slack_read_thread'})
+                         set())
         selected = select_mcp_tool_names('Read Slack private discussion and attached file', names)
-        self.assertTrue({'slack_read_file', 'slack_search_public_and_private'}.issubset(selected))
+        self.assertEqual(selected, set())
         self.assertEqual(mcp_provider_for_tool('slack_read_thread'), 'slack')
 
     def test_explicit_slack_exclusion_is_independent_of_confluence_exclusion(self):

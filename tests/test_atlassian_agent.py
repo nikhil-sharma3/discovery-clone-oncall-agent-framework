@@ -10,12 +10,12 @@ from src.integrations.rovo_mcp_client import RovoResult
 
 class AtlassianAgentTests(unittest.TestCase):
 
-    def test_atlassian_keeps_rovo_schemas_for_terse_ticket_followup(self):
+    def test_atlassian_defers_rovo_schemas_for_explicit_discovery(self):
         team = AgentTeam.__new__(AgentTeam)
         tools = [SimpleNamespace(name=name) for name in ("rovo_jira_get_jira_issue", "rovo_confluence_get_confluence_page")]
         team._direct_tool_defs = {role: tools for role in AGENT_ROLES}
         team._mcp_tool_defs = tools
-        self.assertEqual(team.prepare_tool_selection("CORE-33954")["atlassian"], {tool.name for tool in tools})
+        self.assertEqual(team.prepare_tool_selection("CORE-33954")["atlassian"], set())
 
     def test_atlassian_reuses_shared_search_clients_and_exact_issue_key(self):
         client = SimpleNamespace(

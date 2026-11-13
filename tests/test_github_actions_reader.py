@@ -87,12 +87,12 @@ class ActionsReaderTests(unittest.TestCase):
         self.assertEqual(result["content"], "1: first")
         self.assertEqual(result["next_offset"], 1)
 
-    def test_deployment_terse_followup_keeps_actions_reader(self):
+    def test_actions_schema_is_deferred_for_explicit_activation(self):
         team = AgentTeam.__new__(AgentTeam)
         tools = [SimpleNamespace(name="github_actions_read")]
         team._direct_tool_defs = {role: tools for role in AGENT_ROLES}
         team._mcp_tool_defs = tools
-        self.assertIn("github_actions_read", team.prepare_tool_selection("PAT has permission now")["deployment"])
+        self.assertEqual(team.prepare_tool_selection("PAT has permission now")["deployment"], set())
 
     def test_missing_capability_is_verified_without_fake_source_calls(self):
         context = AgentRunContext(request_state={"_available_tool_names": [], "agent_role": "deployment"})

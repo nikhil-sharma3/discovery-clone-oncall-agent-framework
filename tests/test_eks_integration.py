@@ -116,7 +116,7 @@ class EksIntegration(unittest.TestCase):
             "Why are pods pending?",
             "What version is deployed?",
         ):
-            self.assertIn("eks_inspect_workload", select_mcp_tool_names(question, names))
+            self.assertEqual(select_mcp_tool_names(question, names), set())
         self.assertNotIn("eks_inspect_workload", select_mcp_tool_names("Explain token parsing code", names))
         self.assertEqual(mcp_provider_for_tool("eks_inspect_workload"), "eks")
         self.assertEqual(_canonical_remote_name("eks", "eks-mcp-server-get_cluster_context"), "get_cluster_context")

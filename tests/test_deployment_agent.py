@@ -55,22 +55,22 @@ class DeploymentAgentTests(unittest.TestCase):
             knowledge_delegates = {t.name for t in hub._knowledge[role].agent.tools}
             self.assertEqual(knowledge_delegates, {"delegate_to_" + peer for peer in AGENT_ROLES})
 
-    def test_deployment_keeps_live_tools_even_for_a_terse_followup(self):
+    def test_deployment_defers_live_schemas_independently_of_query_wording(self):
         hub = AgentTeam.__new__(AgentTeam)
         names = ("eks_filter_resources", "eks_manage_resource", "harness_get", "github_get_commit", "github_get_file_contents")
         tools = [SimpleNamespace(name=name) for name in names]
         hub._direct_tool_defs = {role: tools for role in AGENT_ROLES}
         hub._mcp_tool_defs = tools
         selected = hub.prepare_tool_selection("and QA?")["deployment"]
-        self.assertTrue((set(names) - {"harness_get"}).issubset(selected))
+        self.assertEqual(selected, set())
         self.assertNotIn("harness_get", selected)
         pipeline = hub.prepare_tool_selection("Why did the pipeline fail?")["deployment"]
-        self.assertIn("harness_get", pipeline)
+        self.assertEqual(pipeline, selected)
         fallback = hub.prepare_tool_selection("EKS unavailable; check Harness history")["deployment"]
-        self.assertIn("harness_get", fallback)
+        self.assertEqual(fallback, selected)
         hub._direct_tool_defs["deployment"] = [tool for tool in tools if not tool.name.startswith("eks_")]
         unavailable = hub.prepare_tool_selection("What version is deployed?")["deployment"]
-        self.assertIn("harness_get", unavailable)
+        self.assertEqual(unavailable, selected)
 
     def test_eks_region_is_inferred_without_overriding_explicit_region(self):
         client = SimpleNamespace(

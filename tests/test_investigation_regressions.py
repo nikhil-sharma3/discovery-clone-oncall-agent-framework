@@ -30,27 +30,10 @@ class InvestigationRegressions(unittest.TestCase):
             )
         )
 
-    def test_github_tools_match_deployment_and_review_tasks(self):
-        names = [
-            "github_search_code",
-            "github_get_file_contents",
-            "github_get_commit",
-            "github_list_commits",
-            "github_pull_request_read",
-            "github_search_pull_requests",
-            "github_get_me",
-            "harness_get",
-            "eks_filter_resources",
-        ]
-        self.assertIn("github_search_code", select_mcp_tool_names("Enable enrichment flags for new platform", names))
-        deployed = select_mcp_tool_names("What version is deployed in prod?", names)
-        self.assertIn("github_get_commit", deployed)
-        self.assertIn("github_get_file_contents", deployed)
-        self.assertNotIn("harness_get", deployed)
-        review = select_mcp_tool_names("Review PR for a failed pipeline", names)
-        self.assertIn("github_pull_request_read", review)
-        self.assertIn("github_get_file_contents", review)
-        self.assertIn("github_get_me", select_mcp_tool_names("Check Github authentication", names))
+    def test_remote_github_schemas_are_deferred_independently_of_task_wording(self):
+        names = ["github_search_code", "github_get_commit", "github_pull_request_read", "github_get_me"]
+        for query in ("Enable enrichment", "What version is deployed?", "Review PR", "Check authentication"):
+            self.assertEqual(select_mcp_tool_names(query, names), set())
         self.assertIsNone(_validate_scope("github", "github-get_me", {}, set()))
 
     def test_cached_evidence_is_delivered_to_new_agent(self):

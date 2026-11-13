@@ -26,7 +26,7 @@ def telemetry_client(environment):
 
 class CoralogixAgentTests(unittest.TestCase):
 
-    def test_both_connections_keep_queries_and_label_discovery_for_terse_followup(self):
+    def test_both_connections_defer_schemas_without_hiding_tools_by_query(self):
         team = AgentTeam.__new__(AgentTeam)
         query_tools = {
             f"query_coralogix_{env}_{kind}"
@@ -43,7 +43,7 @@ class CoralogixAgentTests(unittest.TestCase):
         team._direct_tool_defs = {role: tools for role in AGENT_ROLES}
         team._mcp_tool_defs = tools
         selection = team.prepare_tool_selection("and that pod?")["coralogix"]
-        self.assertTrue((query_tools | metadata_tools).issubset(selection))
+        self.assertEqual(selection, set())  # Schemas are activated through discover_tools.
         self.assertFalse(excluded & selection)
 
     def test_prod_and_nonprod_tools_use_their_own_client_and_are_shared_with_the_team(self):

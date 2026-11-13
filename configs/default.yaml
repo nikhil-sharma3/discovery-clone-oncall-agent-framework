@@ -43,6 +43,10 @@ CORALOGIX_PROD_MCP_API_KEY_HEADER: x-bf-vk
 CORALOGIX_PROD_MCP_ENVIRONMENTS: prod-sgp,prod-mena
 COLLABORATION_MAX_ROUNDS: 3
 AGENT_MAX_TURNS: 24
+# Optional per-investigation call caps. Zero disables the count cap; token/turn budgets still apply.
+ROVO_MAX_CALLS: 0
+SQL_MAX_CALLS: 0
+URL_FETCH_MAX_CALLS: 0
 INVESTIGATION_MAX_INPUT_TOKENS: 400000
 TOKEN_RATE_LIMIT_ENABLED: false
 HIVE_CDN_PROD_SGP_URL: https://cdn.graphql-hive.com/artifacts/v1/715e72a5-e6b7-4abf-a021-73ed9d7e4e76/supergraph

@@ -50,9 +50,9 @@ and supplied tool results. Review existing evidence first. Use a targeted Rovo/J
 Confluence or Slack read only for a material knowledge or design-context gap; do not restart
 code/operational research or repeat the team's completed documentation reads.
 
-Distinguish implementation/explanation, current configuration, current deployment,
-incident cause and PR review. A statement accurate about repository defaults does
-not answer a current-state question. Trace configuration precedence: defining code,
+Determine the evidence required by the actual question and thread context.
+A statement accurate about repository defaults does not answer a current-state question.
+Trace configuration precedence: defining code,
 environment inputs, dynamic overrides and context targeting where applicable. A
 source merely not checked is not unavailable. Discoverable project/environment
 mappings are research gaps; material ambiguity that evidence cannot resolve needs
