@@ -12,7 +12,7 @@ from src.agents.knowledge_agent import KnowledgeAgent
 from src.agents.learning_workflow import (
     schedule_learning_review as schedule_background_learning_review,
 )
-from src.agents.research_policy import documentation_enabled, is_external_documentation_tool
+from src.agents.research_policy import documentation_enabled, is_planning_knowledge_tool
 from src.agents.response_formatter import ResponseFormatter
 from src.agents.runtime_scope import create_runtime_scope_tools
 from src.agents.tool_selection import (
@@ -133,6 +133,7 @@ class AgentTeam:
             "sourcebot": ReadOnlyMcpClient(config.sourcebot_mcp) if config.sourcebot_mcp else None,
             "harness": ReadOnlyMcpClient(config.harness_mcp) if config.harness_mcp else None,
             "eks": ReadOnlyMcpClient(config.eks_mcp) if config.eks_mcp else None,
+            "slack": ReadOnlyMcpClient(config.slack_mcp) if config.slack_mcp else None,
         }
         self._mcp_tool_defs = [
             *(
@@ -361,11 +362,9 @@ class AgentTeam:
         return sorted({tool.name for tools in self._direct_tool_defs.values() for tool in tools})
 
     def router_tools(self) -> list:
-        """Small read-only documentation surface; no code/operational schemas in planning."""
+        """Small read-only knowledge surface; no code/operational schemas in planning."""
         return [
             to_function_tool(tool, quotas=_quotas_for())
             for tool in self._direct_tool_defs["core"]
-            if is_external_documentation_tool(tool.name)
-            and (tool.name in {"search_atlassian", "search_confluence", "search_jira"}
-                 or "get_confluence_page" in tool.name or "get_jira_issue" in tool.name)
+            if is_planning_knowledge_tool(tool.name)
         ]

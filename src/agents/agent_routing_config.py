@@ -332,7 +332,7 @@ ROUTING_PROMPT = (
     "live-state checks if needed to answer the question. Preserve explicit user scope. "
     "Agents can collaborate afterwards within shared limits. Use the bundled map and thread first. "
     "If an unfamiliar term, ticket or architecture gap changes task assignment, use a "
-    "targeted Rovo/Confluence/Jira read and preserve that evidence for the investigators. "
+    "targeted Rovo/Confluence/Jira or Slack read and preserve that evidence for the investigators. "
     "Do not solve the investigation during planning, repeat searches, or fetch docs for every query.\n\n"
     + Path(__file__).with_name("context").joinpath("core.md").read_text(encoding="utf-8")
     + "\n\n" + SOURCE_FRESHNESS_RULES

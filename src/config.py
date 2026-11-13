@@ -207,6 +207,7 @@ class Config:
     sourcebot_mcp: RemoteReadOnlyMcpConfig | None = None
     harness_mcp: RemoteReadOnlyMcpConfig | None = None
     eks_mcp: RemoteReadOnlyMcpConfig | None = None
+    slack_mcp: RemoteReadOnlyMcpConfig | None = None
     slack: SlackConfig | None = None
     knowledge_search_mode: str = DEFAULT_KNOWLEDGE_SEARCH_MODE
     token_rate_limit_enabled: bool = False
@@ -286,9 +287,9 @@ class Config:
             "https://bifrost-llm-proxy-alb-0.cmd.hotstar-prod.com/mcp",
         )
 
-        def remote_mcp_config(server: str) -> RemoteReadOnlyMcpConfig | None:
+        def remote_mcp_config(server: str, secret_key: str | None = None) -> RemoteReadOnlyMcpConfig | None:
             prefix = f"BIFROST_{server.upper()}_MCP"
-            api_key = get(f"{prefix}_API_KEY")
+            api_key = get(secret_key or f"{prefix}_API_KEY")
             if not api_key:
                 return None
             allowed_tools = get(f"{prefix}_ALLOWED_TOOLS")
@@ -304,6 +305,7 @@ class Config:
         sourcebot_mcp = remote_mcp_config("sourcebot")
         harness_mcp = remote_mcp_config("harness")
         eks_mcp = remote_mcp_config("eks")
+        slack_mcp = remote_mcp_config("slack", "SLACK_MCP_TOKEN")
         return cls(
             databases=_load_databases(get) if database_enabled else [],
             database_enabled=database_enabled,
@@ -367,6 +369,7 @@ class Config:
             sourcebot_mcp=sourcebot_mcp,
             harness_mcp=harness_mcp,
             eks_mcp=eks_mcp,
+            slack_mcp=slack_mcp,
             hive_cdn={
                 environment: HiveCdnTarget(
                     url=get(f"HIVE_CDN_{suffix}_URL"),

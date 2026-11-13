@@ -32,6 +32,8 @@ BIFROST_GITHUB_MCP_API_KEY_HEADER: x-bf-vk
 BIFROST_SOURCEBOT_MCP_API_KEY_HEADER: x-bf-vk
 BIFROST_HARNESS_MCP_API_KEY_HEADER: x-bf-vk
 BIFROST_EKS_MCP_API_KEY_HEADER: x-bf-vk
+BIFROST_SLACK_MCP_BASE_URL: https://bifrost-llm-proxy-alb-0.cmd.hotstar-prod.com/mcp
+BIFROST_SLACK_MCP_API_KEY_HEADER: x-bf-vk
 ENABLE_SLACK: false
 CORALOGIX_NONPROD_MCP_BASE_URL: https://bifrost-llm-proxy-alb-0.cmd.hotstar-prod.com/mcp
 CORALOGIX_NONPROD_MCP_API_KEY_HEADER: x-bf-vk

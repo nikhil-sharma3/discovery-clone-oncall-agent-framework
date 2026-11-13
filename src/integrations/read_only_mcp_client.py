@@ -97,6 +97,13 @@ _EKS_DOMAIN_READS = {
     "filter_resources",
 }
 
+# Bifrost can advertise unrelated providers on the same endpoint. Slack's
+# audited readers are accepted by canonical name; write hints cannot override it.
+_SLACK_READS = {
+    "list_channel_members", "read_canvas", "read_channel", "read_file", "read_thread",
+    "search_channels", "search_emojis", "search_public", "search_public_and_private", "search_users",
+}
+
 
 class ReadOnlyMcpClient:
     """Discover one MCP server and expose only read-only tools within scope."""
@@ -310,6 +317,8 @@ def is_read_only_tool_name(name: str, server: str, annotations: Any = None) -> b
         return False
 
     canonical = _canonical_remote_name(server, name)
+    if server == "slack":
+        return canonical in _SLACK_READS
     if server == "eks":
         # Connectivity tests create probe pods; exec can run arbitrary commands.
         # Do not trust a mistakenly applied readOnlyHint for these operations.

@@ -18,3 +18,17 @@ def documentation_enabled(state: dict) -> bool:
 
 def is_external_documentation_tool(name: str) -> bool:
     return name.startswith('rovo_') or name in {'search_atlassian', 'search_jira', 'search_confluence'}
+
+
+def knowledge_source_enabled(name: str, state: dict) -> bool:
+    if name.startswith("slack_"):
+        return not bool(re.search(
+            r"\b(don't|do not|without|avoid|skip)\b.{0,40}\bslack\b", state.get("query", ""), re.IGNORECASE,
+        ))
+    return not is_external_documentation_tool(name) or documentation_enabled(state)
+
+
+def is_planning_knowledge_tool(name: str) -> bool:
+    return name in {
+        "search_atlassian", "search_confluence", "search_jira", "slack_read_link", "slack_search_public", "slack_read_thread",
+    } or (is_external_documentation_tool(name) and ("get_confluence_page" in name or "get_jira_issue" in name))

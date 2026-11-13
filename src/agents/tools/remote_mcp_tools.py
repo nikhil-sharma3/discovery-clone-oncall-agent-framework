@@ -10,9 +10,18 @@ from pydantic import BaseModel, ConfigDict, Field, create_model
 
 from src.agents.agent_context import AgentRole
 from src.agents.tools.tool_def import ToolDef
+from src.agents.tools.slack_links import create_slack_link_tools
 from src.integrations.read_only_mcp_client import ReadOnlyMcpClient
 
 _MAX_REMOTE_DESCRIPTION_CHARS = 500
+
+
+def _slack_read_arguments(arguments: dict, fields: frozenset) -> dict:
+    defaults = {"response_format": "concise", "include_context": False, "limit": 20}
+    for key, value in defaults.items():
+        if key in fields:
+            arguments.setdefault(key, value)
+    return arguments
 
 
 def _eks_region_for_cluster(cluster_name: str) -> str | None:
@@ -178,6 +187,8 @@ def create_remote_mcp_tools(  # noqa: C901
 
         tool_name = _tool_name(client.config.server, canonical_name)
         description = str(getattr(remote_tool, "description", "") or "").strip()
+        if client.config.server == "slack":
+            description = re.split(r"<mcp_server\b", description, maxsplit=1)[0].strip()
         base = (
             f"Read-only {client.config.server} MCP tool exposed to the agent as {tool_name}. Call it using that exact name. "
         )
@@ -237,9 +248,12 @@ def create_remote_mcp_tools(  # noqa: C901
             _canonical_name=canonical_name,
             _allowed=allowed,
             _supports_aws_region="aws_region" in input_schema.get("properties", {}),
+            _slack_fields=frozenset(input_schema.get("properties", {})),
             **arguments,
         ):
             arguments = {key: value for key, value in arguments.items() if value is not None}
+            if client.config.server == "slack":
+                arguments = _slack_read_arguments(arguments, _slack_fields)
             if client.config.server == "harness":
                 arguments = _normalize_harness_arguments(_canonical_name, arguments)
             if client.config.server == "eks" and _supports_aws_region and not arguments.get("aws_region"):
@@ -283,6 +297,8 @@ def create_remote_mcp_tools(  # noqa: C901
                 agent_roles=(list(SERVICE_REPOSITORIES) if agent_role is None else [agent_role]),
             )
         )
+    if client.config.server == "slack":
+        result.extend(create_slack_link_tools(result))
     return result
 
 

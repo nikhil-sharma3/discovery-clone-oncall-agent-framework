@@ -16,6 +16,8 @@ from src.agents.investigation import completion_gap, investigation_summary
 from src.agents.research_policy import (
     documentation_enabled,
     is_external_documentation_tool,
+    is_planning_knowledge_tool,
+    knowledge_source_enabled,
 )
 from src.agents.tool_selection import is_discovered_mcp_tool
 from src.agents.verification_prompts import (
@@ -176,11 +178,9 @@ class VerificationAgent:
         try:
             documentation_tools = [
                 tool for tool in getattr(self._agent, "tools", [])
-                if documentation_enabled(ctx.request_state) and is_external_documentation_tool(tool.name)
+                if knowledge_source_enabled(tool.name, ctx.request_state) and is_planning_knowledge_tool(tool.name)
                 and not ctx.request_state.get("_research_budget_exhausted")
                 and not (ctx.verifications and ctx.verifications[-1].get("correction_only"))
-                and (tool.name in {"search_atlassian", "search_confluence", "search_jira"}
-                     or "get_confluence_page" in tool.name or "get_jira_issue" in tool.name)
             ]
             raw = run_agent(
                 self._agent.clone(tools=documentation_tools),

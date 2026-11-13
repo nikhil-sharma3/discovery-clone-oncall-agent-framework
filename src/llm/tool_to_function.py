@@ -4,8 +4,7 @@ import json
 
 from agents import FunctionTool, RunContextWrapper
 from src.agents.research_policy import (
-    documentation_enabled,
-    is_external_documentation_tool,
+    knowledge_source_enabled,
 )
 from src.agents.runtime_scope import runtime_scope_error
 from src.agents.tool_selection import is_discovered_mcp_tool, mcp_provider_for_tool
@@ -26,9 +25,9 @@ def to_function_tool(  # noqa: C901
         ctx: RunContextWrapper[AgentRunContext],
         arguments_json: str,
     ) -> str:
-        if is_external_documentation_tool(tool.name) and not documentation_enabled(ctx.context.request_state):
+        if not knowledge_source_enabled(tool.name, ctx.context.request_state):
             return (
-                "Error: External documentation research was explicitly disabled by the user for this investigation."
+                "Error: This knowledge source was explicitly disabled by the user for this investigation."
             )
         try:
             arguments = json.loads(arguments_json)
@@ -42,7 +41,7 @@ def to_function_tool(  # noqa: C901
         return await invoke_tool(ctx, tool, arguments, quotas=quotas)
 
     def is_enabled(ctx: RunContextWrapper[AgentRunContext], _agent) -> bool:
-        if is_external_documentation_tool(tool.name) and not documentation_enabled(ctx.context.request_state):
+        if not knowledge_source_enabled(tool.name, ctx.context.request_state):
             return False
         if tool_selection_scope is None or not is_discovered_mcp_tool(tool.name):
             return True

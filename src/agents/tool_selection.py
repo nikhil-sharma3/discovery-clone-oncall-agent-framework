@@ -13,6 +13,7 @@ _MCP_PREFIXES = (
     "eks_",
     "coralogix_",
     "rovo_",
+    "slack_",
 )
 
 _CODE_TERMS = {
@@ -230,6 +231,8 @@ def select_mcp_tool_names(query: str, names: list[str]) -> set[str]:  # noqa: C9
         providers.add("coralogix_metrics")
     if words & _DOC_TERMS:
         providers.add("rovo")
+    if "slack" in words or words & {"discussion", "discussions"}:
+        providers.add("slack")
     if not providers:
         providers.update(("github", "sourcebot"))
 
@@ -237,7 +240,12 @@ def select_mcp_tool_names(query: str, names: list[str]) -> set[str]:  # noqa: C9
     if words & {"actions", "workflow", "workflows", "job", "jobs", "ci", "build", "pipeline"}:
         selected.update(name for name in candidates if name.startswith("github_actions_"))
     for provider in providers:
-        selected.update(_select_provider_tools(provider, candidates, words))
+        selected.update(_select_slack_tools(candidates, words) if provider == "slack"
+                        else _select_provider_tools(provider, candidates, words))
+    # Make link navigation and focused knowledge fallback available to every agent.
+    # Availability does not require a Slack keyword or imply a search on every query.
+    link_reader = "slack_read_link" if "slack_read_link" in candidates else "slack_read_thread"
+    selected.update({link_reader, "slack_search_public"}.intersection(candidates))
     if {"repository_search", "repository_read_files"}.issubset(candidates):
         # Route ordinary file work through the cache-aware MCP wrappers. Raw
         # tools remain registered and may be exposed when explicitly requested.
@@ -332,6 +340,20 @@ def _select_provider_tools(provider: str, names: list[str], words: set[str]) -> 
         )
         return _ranked(names, lambda name: name.startswith("rovo_"), preferred, 4)
     return set()
+
+
+def _select_slack_tools(names: list[str], words: set[str]) -> set[str]:
+    preferred = ["slack_read_link", "slack_search_public", "slack_read_thread", "slack_search_channels", "slack_read_channel"]
+    for terms, tool in (
+        ({"private", "dm", "dms"}, "slack_search_public_and_private"),
+        ({"file", "files"}, "slack_read_file"),
+        ({"canvas"}, "slack_read_canvas"),
+        ({"user", "users"}, "slack_search_users"),
+        ({"members"}, "slack_list_channel_members"),
+    ):
+        if words & terms:
+            preferred.insert(0, tool)
+    return set(name for name in preferred if name in names)
 
 
 def _ranked(
