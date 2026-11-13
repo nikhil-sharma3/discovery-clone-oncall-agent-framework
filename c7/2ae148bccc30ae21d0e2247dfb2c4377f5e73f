@@ -1,0 +1,55 @@
+src/agents/tools/coralogix_tools.py
+  s_192641f25be75f::t_275a65df96f3e5 84-86
+  s_192641f25be75f::t_4755d75e49c363 83
+src/config.py
+  s_192641f25be75f::t_3bade855d804ac 11
+  s_192641f25be75f::t_275a65df96f3e5 197-200,310-331
+src/integrations/repository_cache.py
+  s_192641f25be75f::t_275a65df96f3e5 10-11,101,163-173,203-227
+  s_192641f25be75f::t_f9b7b8b7ef98a1 228
+tests/test_metric_windows.py
+  s_192641f25be75f::t_8e5b30267e6c8c 62
+  s_192641f25be75f::t_cb86bbecdfbd5d 1-46,56-61
+  s_192641f25be75f::t_8bf83e4dfdfdb0 47-55
+configs/default.yaml
+  s_192641f25be75f::t_3bade855d804ac 20
+  s_192641f25be75f::t_275a65df96f3e5 14-17
+src/integrations/coralogix_mcp_client.py
+  s_192641f25be75f::t_019bbee95254c0 492
+  s_192641f25be75f::t_c90b172a7e14df 6,19-20,302-303,454-455,480-486,488-489,494-496,499,504,509-514
+  s_192641f25be75f::t_275a65df96f3e5 449,452-453,456
+  s_192641f25be75f::t_4755d75e49c363 47,275,436-442,444-448,450-451,457
+  s_192641f25be75f::t_9f72a5f3748466 443,490-491,493
+  s_192641f25be75f::t_10fa6729242ffb 487
+  s_192641f25be75f::t_43061961dd8356 458-459
+src/agents/tools/repository_tools.py
+  s_192641f25be75f::t_275a65df96f3e5 148,168-174
+src/integrations/repository_revision_warmer.py
+  s_192641f25be75f::t_275a65df96f3e5 1-11,13-68,70-71,74-77,96-102,105-148
+  s_192641f25be75f::t_c90b172a7e14df 12,69,72-73,78-95,103-104
+tests/test_repository_cache.py
+  s_192641f25be75f::t_a058469eacffcb 468-502
+  s_192641f25be75f::t_8bf83e4dfdfdb0 426-467
+src/agents/agent_team.py
+  s_192641f25be75f::t_275a65df96f3e5 53,104,114-120,154-157
+README.md
+  s_192641f25be75f::t_1838421e7c6781 150-154
+src/agents/context/coralogix.md
+  s_192641f25be75f::t_ebaaa04c28a9f2 35-39
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "c72ae148bccc30ae21d0e2247dfb2c4377f5e73f",
+  "prompts": {},
+  "sessions": {
+    "s_192641f25be75f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a2db-624b-72e0-8f77-be55ca019426",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
