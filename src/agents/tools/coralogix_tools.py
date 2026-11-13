@@ -80,8 +80,10 @@ class CoralogixPromqlRangeInput(BaseModel):
             "from the selected dashboard/metric; they may differ across clusters."
         ),
     )
-    start: str = Field(description="ISO-8601 UTC start time, within the last 30 days")
-    end: str = Field(description="ISO-8601 UTC end time, within 24 hours of start")
+    start: str = Field(description="ISO-8601 UTC start time; historical availability depends on Coralogix retention")
+    end: str = Field(
+        description="ISO-8601 UTC end time; range and step must request at most 5000 evaluation points per series"
+    )
     step: str = Field(description="Prometheus duration such as 30s, 5m, or 1h")
     limit: int = Field(default=100, ge=1, le=200)
 

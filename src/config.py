@@ -8,7 +8,7 @@ from src.settings import setting
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_MODEL_ID = "openai/gpt-6-luna"
+DEFAULT_MODEL_ID = "openai/gpt-5.6-luna"
 DEFAULT_EMBEDDING_MODEL_ID = "amazon.titan-embed-text-v2:0"
 DEFAULT_BIFROST_BASE_URL = "https://bifrost-llm-proxy-alb-0.cmd.hotstar-prod.com/v1"
 DEFAULT_BIFROST_EMBEDDING_BASE_URL = "https://origin-bifrost-llm-proxy.cmd.hotstar-prod.com/v1/embeddings"
@@ -194,6 +194,10 @@ class Config:
     repository_cache_enabled: bool = False
     repository_cache_dir: str = "/tmp/core-oncall-repositories"
     repository_cache_refresh_seconds: int = 300
+    repository_cache_warm_enabled: bool = True
+    repository_cache_warm_max_commits: int = 16
+    repository_cache_warm_max_per_query: int = 3
+    repository_cache_warm_max_mib: int = 3072
     rovo_mcp: RovoMcpConfig | None = None
     coralogix_nonprod_mcp: CoralogixMcpConfig | None = None
     coralogix_prod_mcp: CoralogixMcpConfig | None = None
@@ -303,6 +307,28 @@ class Config:
             github_pat=get("GITHUB_PAT"),
             repository_cache_enabled=get("REPOSITORY_CACHE_ENABLED", "true" if get("GITHUB_PAT") else "false").lower()
             in {"true", "1", "yes"},
+            repository_cache_warm_enabled=get("REPOSITORY_CACHE_WARM_ENABLED", "true").lower() in {"true", "1", "yes"},
+            repository_cache_warm_max_commits=_bounded_int(
+                get("REPOSITORY_CACHE_WARM_MAX_COMMITS", "16"),
+                default=16,
+                minimum=1,
+                maximum=128,
+                setting="REPOSITORY_CACHE_WARM_MAX_COMMITS",
+            ),
+            repository_cache_warm_max_per_query=_bounded_int(
+                get("REPOSITORY_CACHE_WARM_MAX_PER_QUERY", "3"),
+                default=3,
+                minimum=1,
+                maximum=8,
+                setting="REPOSITORY_CACHE_WARM_MAX_PER_QUERY",
+            ),
+            repository_cache_warm_max_mib=_bounded_int(
+                get("REPOSITORY_CACHE_WARM_MAX_MIB", "3072"),
+                default=3072,
+                minimum=256,
+                maximum=65536,
+                setting="REPOSITORY_CACHE_WARM_MAX_MIB",
+            ),
             repository_cache_dir=get("REPOSITORY_CACHE_DIR", "/tmp/core-oncall-repositories"),
             repository_cache_refresh_seconds=_bounded_int(
                 get("REPOSITORY_CACHE_REFRESH_SECONDS", "300"),

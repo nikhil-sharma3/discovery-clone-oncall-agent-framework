@@ -145,7 +145,7 @@ def _file_text(raw: str) -> tuple[str, str]:
 
 
 def create_repository_tools(  # noqa: C901
-    mcp_tools: list[ToolDef], repository_cache: RepositoryCache | None = None, *, github_reader=None
+    mcp_tools: list[ToolDef], repository_cache: RepositoryCache | None = None, *, github_reader=None, warm_revision=None
 ) -> list[ToolDef]:
     remote = {tool.name: tool for tool in mcp_tools}
     if (
@@ -165,7 +165,13 @@ def create_repository_tools(  # noqa: C901
             revisions = state.setdefault("_repository_revisions", {})
             key = (repo, ref)
             if key not in revisions:
-                revisions[key] = repository_cache.resolve(repo, ref)
+                try:
+                    revisions[key] = repository_cache.resolve(repo, ref)
+                except RepositoryCacheError:
+                    if warm_revision is None or not re.fullmatch(r"[0-9a-fA-F]{40}", ref):
+                        raise
+                    warm_revision(repo, ref, state)
+                    revisions[key] = repository_cache.resolve(repo, ref)
             return revisions[key]
 
     def call(name: str, args: dict, *, file_summary: bool = False) -> str:

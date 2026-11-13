@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
@@ -15,6 +16,8 @@ from mcp.client.streamable_http import streamablehttp_client
 
 from src.config import CoralogixMcpConfig
 from src.integrations.read_only_mcp_client import is_read_only_tool_name
+from src.integrations.repository_diagnostics import repository_diagnostic
+from src.llm.run_context import current_request_context
 from src.services.metrics import call_mcp, mcp_connection
 
 logger = logging.getLogger(__name__)
@@ -41,6 +44,7 @@ _MAX_SUMMARY_CHARS = 6000
 _MAX_METRIC_OUTPUT_CHARS = 24000
 _MAX_METRIC_SERIES = 20
 _MAX_METRIC_SAMPLES = 50
+_MAX_PROMQL_POINTS = 5000
 _PROMQL_STEP_RE = re.compile(r"^\d+(?:ms|s|m|h|d|w)$")
 _MAX_SUMMARY_FIELDS = 40
 _IMPORTANT_FIELD_RE = re.compile(
@@ -268,7 +272,7 @@ class CoralogixMcpClient:
             return "Error: step must be a Prometheus duration such as 30s, 5m, or 1h"
         if not 1 <= limit <= 200:
             return "Error: metric sample limit must be 1-200"
-        window, error = _resolve_window(minutes=5, start_time=start, end_time=end)
+        window, error = _metric_window(start, end, step)
         if error:
             return f"Error: {error}"
         if window is None:
@@ -294,9 +298,9 @@ class CoralogixMcpClient:
                 call_mcp(self._session, tool_name, args, provider="coralogix_" + self._config.environment),
                 self._loop,
             ).result(timeout=60)
-            if getattr(result, "isError", False):
-                return "Error: Coralogix PromQL query failed"
             raw = "\n".join(str(getattr(item, "text", item)) for item in getattr(result, "content", []))
+            if getattr(result, "isError", False):
+                return "Error: Coralogix PromQL backend rejected query: " + repository_diagnostic(raw)
             return _summarize_metric_evidence(raw)
         except TimeoutError:
             logger.warning(
@@ -429,6 +433,30 @@ def _sanitize_discovered_value(value: Any, field_name: str = "") -> Any:
     return value
 
 
+def _metric_window(start, end, step):
+    start_time, error = _parse_metric_time(start)
+    if error:
+        return None, error
+    end_time, error = _parse_metric_time(end)
+    if error:
+        return None, error
+    assert start_time is not None and end_time is not None
+    if end_time <= start_time:
+        return None, "Metric end must be after start"
+    match = re.fullmatch(r"(\d+)(ms|s|m|h|d|w)", step.strip())
+    if not match or int(match[1]) == 0:
+        return None, "Metric step must be a positive Prometheus duration"
+    seconds = int(match[1]) * {"ms": 0.001, "s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}[match[2]]
+    points = int((end_time - start_time).total_seconds() / seconds) + 1
+    if points > _MAX_PROMQL_POINTS:
+        return (
+            None,
+            f"Local PromQL evaluation budget exceeded ({points} points per series; maximum {_MAX_PROMQL_POINTS}). "
+            "Increase step or split the range; no request was sent.",
+        )
+    return (start_time, end_time), None
+
+
 def _parse_metric_time(value: str) -> tuple[datetime | None, str | None]:
     try:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
@@ -438,8 +466,6 @@ def _parse_metric_time(value: str) -> tuple[datetime | None, str | None]:
         return None, "time must include a timezone"
     parsed = parsed.astimezone(timezone.utc)
     now = datetime.now(timezone.utc)
-    if parsed < now - _MAX_HISTORICAL_LOOKBACK:
-        return None, "metric query time is limited to the last 30 days"
     if parsed > now + timedelta(minutes=5):
         return None, "metric query time cannot be more than five minutes in the future"
     return parsed, None
@@ -451,26 +477,41 @@ def _summarize_metric_evidence(raw_result: str) -> str:
     try:
         parsed = json.loads(raw_result)
     except (TypeError, ValueError):
-        return raw_result[:_MAX_METRIC_OUTPUT_CHARS]
-    safe = _sanitize_metric_value(parsed)
-    rendered = json.dumps(safe, ensure_ascii=False, default=str)
-    if len(rendered) > _MAX_METRIC_OUTPUT_CHARS:
-        return rendered[:_MAX_METRIC_OUTPUT_CHARS] + "…[metric result truncated]"
-    return rendered
+        full = repository_diagnostic(raw_result, max_chars=2_000_000)
+        preview = full[:_MAX_METRIC_OUTPUT_CHARS]
+    else:
+        full = json.dumps(_sanitize_metric_value(parsed, bounded=False), ensure_ascii=False, default=str)
+        preview = json.dumps(_sanitize_metric_value(parsed), ensure_ascii=False, default=str)[:_MAX_METRIC_OUTPUT_CHARS]
+    if preview != full:
+        run = current_request_context.get(None)
+        if run is not None and len(raw_result) <= 2_000_000 and len(full) <= 2_000_000:
+            key = "metric-" + hashlib.sha256(full.encode()).hexdigest()[:24]
+            run.request_state.setdefault("_evidence_outputs", {})[key] = full
+            preview += (
+                f"\n[Metric preview shortened; full evidence_id={key}. Use read_investigation_evidence; "
+                "do not calculate full-period totals from this preview.]"
+            )
+        else:
+            preview += "\n[Metric preview shortened; aggregate or narrow the query. Full result is not retained.]"
+    return preview
 
 
-def _sanitize_metric_value(value: Any, field_name: str = "") -> Any:
+def _sanitize_metric_value(value: Any, field_name: str = "", *, bounded=True) -> Any:
     if field_name and _SENSITIVE_FIELD_RE.search(field_name):
         return "[redacted]"
     if isinstance(value, dict):
         return {
-            str(key): _sanitize_metric_value(item, str(key))
+            str(key): _sanitize_metric_value(item, str(key), bounded=bounded)
             for key, item in value.items()
             if not _SENSITIVE_FIELD_RE.search(str(key))
         }
     if isinstance(value, list):
-        maximum = _MAX_METRIC_SERIES if field_name.lower() in {"result", "series"} else _MAX_METRIC_SAMPLES
-        items = [_sanitize_metric_value(item) for item in value[:maximum]]
+        maximum = (
+            (_MAX_METRIC_SERIES if field_name.lower() in {"result", "series"} else _MAX_METRIC_SAMPLES)
+            if bounded
+            else len(value)
+        )
+        items = [_sanitize_metric_value(item, bounded=bounded) for item in value[:maximum]]
         if len(value) > maximum:
             items.append(f"[{len(value) - maximum} additional items omitted]")
         return items

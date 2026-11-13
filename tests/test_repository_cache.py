@@ -423,6 +423,83 @@ class RepositoryCacheTests(unittest.TestCase):
         self.assertNotIn("test-pat-secret", repr(config))
         self.assertEqual(len(APPROVED_REPOSITORIES), 28)
 
+    def test_historical_warming_coalesces_and_preserves_other_readers_and_fetch_head(self):
+        from src.integrations.repository_revision_warmer import RepositoryRevisionWarmer
+
+        head = self.advance()
+        self.cache.refresh(self.repo)
+        reader = RepositoryCache(str(self.cache.root), read_only=True)
+        before = (self.cache._repo(self.repo) / "FETCH_HEAD").read_text()
+        with self.assertRaises(RepositoryCacheError):
+            reader.resolve(self.repo, self.old)
+        warmer = RepositoryRevisionWarmer(self.cache)
+        self.addCleanup(self.cache.close)
+        actual_popen = subprocess.Popen
+        fetches = []
+
+        def fixture_popen(args, **kwargs):
+            if isinstance(args, list) and "protocol.file.allow=never" in args:
+                args = ["protocol.file.allow=always" if arg == "protocol.file.allow=never" else arg for arg in args]
+                if "--no-write-fetch-head" in args:
+                    fetches.append(args)
+            return actual_popen(args, **kwargs)
+
+        with patch("src.integrations.repository_cache.subprocess.Popen", side_effect=fixture_popen):
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                results = list(pool.map(lambda _: warmer.ensure(self.repo, self.old, {}), range(4)))
+        self.assertEqual(len(results), 4)
+        self.assertEqual(len(fetches), 1)
+        self.assertEqual(reader.resolve(self.repo), head)
+        self.assertEqual((self.cache._repo(self.repo) / "FETCH_HEAD").read_text(), before)
+        self.assertIn('Enabled = "old"', reader.read_file(self.repo, self.old, "config.go")[0])
+        self.assertIn('Enabled = "new"', reader.read_file(self.repo, head, "config.go")[0])
+        self.assertTrue((self.cache._repo(self.repo) / "refs/cache/commits" / self.old).exists())
+
+    def test_warming_never_runs_in_readonly_reader_and_stops_at_disk_admission(self):
+        from src.integrations.repository_revision_warmer import RepositoryRevisionWarmer
+
+        reader = RepositoryCache(str(self.cache.root), read_only=True)
+        with self.assertRaisesRegex(RepositoryCacheError, "sync writer"):
+            RepositoryRevisionWarmer(reader).warm(self.repo, self.old)
+        with patch("src.integrations.repository_revision_warmer.cache_bytes", return_value=10**12):
+            with self.assertRaisesRegex(RepositoryCacheError, "disk admission"):
+                RepositoryRevisionWarmer(self.cache).warm(self.repo, "f" * 40)
+
+    def test_warming_caps_query_queue_and_retained_revisions(self):
+        from src.integrations.repository_revision_warmer import RepositoryRevisionWarmer
+
+        warmer = RepositoryRevisionWarmer(self.cache, max_per_query=1, wait_seconds=0)
+        warmer._thread = Mock()  # Leave queue pending to exercise admission bounds.
+        state = {}
+        with self.assertRaisesRegex(RepositoryCacheError, "pending"):
+            warmer.ensure(self.repo, "a" * 40, state)
+        with self.assertRaisesRegex(RepositoryCacheError, "pending"):
+            warmer.ensure(self.repo, "a" * 40, state)
+        self.assertEqual(warmer._queue.qsize(), 1)
+        with self.assertRaisesRegex(RepositoryCacheError, "investigation"):
+            warmer.ensure(self.repo, "b" * 40, state)
+        for digit in "bcdef01":
+            with self.assertRaisesRegex(RepositoryCacheError, "pending"):
+                warmer.ensure(self.repo, digit * 40, {})
+        with self.assertRaisesRegex(RepositoryCacheError, "queue is full"):
+            warmer.ensure(self.repo, "2" * 40, {})
+        retained = self.cache._repo(self.repo) / "refs/cache/commits"
+        retained.mkdir(parents=True)
+        (retained / self.old).write_text(self.old + "\n")
+        with self.assertRaisesRegex(RepositoryCacheError, "commit cap"):
+            RepositoryRevisionWarmer(self.cache, max_commits=1).warm(self.repo, "f" * 40)
+
+    def test_warming_cancels_fetch_when_disk_monitor_trips(self):
+        process = Mock(pid=12345)
+        process.poll.return_value = None
+        with patch("src.integrations.repository_cache.subprocess.Popen", return_value=process):
+            with patch("src.integrations.repository_revision_warmer.cache_bytes", return_value=100):
+                with patch("src.integrations.repository_cache.os.killpg") as kill:
+                    with self.assertRaisesRegex(RepositoryCacheError, "monitored disk"):
+                        self.cache._bounded_fetch(["git"], {}, None, 10)
+        kill.assert_called_once()
+        process.wait.assert_called_once_with(timeout=5)
+
 
 if __name__ == "__main__":
     unittest.main()

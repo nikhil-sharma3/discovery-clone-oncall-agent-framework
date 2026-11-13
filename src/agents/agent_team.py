@@ -50,6 +50,7 @@ from src.integrations.hive_schema_client import HiveSchemaClient
 from src.integrations.launchdarkly_read_client import ReadOnlyLaunchDarklyClient
 from src.integrations.read_only_mcp_client import ReadOnlyMcpClient
 from src.integrations.repository_cache import RepositoryCache
+from src.integrations.repository_revision_warmer import RepositoryRevisionWarmer
 from src.integrations.rovo_mcp_client import RovoMcpClient
 from src.llm.agent_audit_hooks import LLMUsageAuditHooks
 from src.llm.tool_call_runtime import QuotaMap
@@ -100,6 +101,7 @@ class AgentTeam:
         self._memory_enabled = memory_db is not None
         self._repository_cache = None
         self._repository_sync = None
+        self._revision_warmer = None
         if config.repository_cache_enabled:
             self._repository_cache = RepositoryCache(config.repository_cache_dir, read_only=True)
             if config.github_pat:
@@ -109,6 +111,13 @@ class AgentTeam:
                     config.repository_cache_refresh_seconds,
                     read_only=False,
                 )
+                if config.repository_cache_warm_enabled:
+                    self._revision_warmer = RepositoryRevisionWarmer(
+                        self._repository_sync,
+                        max_commits=config.repository_cache_warm_max_commits,
+                        max_per_query=config.repository_cache_warm_max_per_query,
+                        max_bytes=config.repository_cache_warm_max_mib * 1024**2,
+                    )
                 self._repository_sync.start()
                 atexit.register(self._repository_sync.close)
         self._hive_tools = create_hive_schema_tools(HiveSchemaClient(config.hive_cdn, ca_bundle=config.hive_cdn_ca_bundle))
@@ -142,7 +151,10 @@ class AgentTeam:
         self._mcp_tool_defs.extend(create_github_read_tools(github_reader, repository_fallback_tools))
         self._mcp_tool_defs.extend(
             create_repository_tools(
-                repository_fallback_tools, self._repository_cache, github_reader=github_reader if config.github_pat else None
+                repository_fallback_tools,
+                self._repository_cache,
+                github_reader=github_reader if config.github_pat else None,
+                warm_revision=self._revision_warmer.ensure if self._revision_warmer else None,
             )
         )
         self._mcp_tool_defs.extend(create_runtime_scope_tools())

@@ -7,6 +7,8 @@ import fnmatch
 import logging
 import os
 import re
+import shutil
+import signal
 import subprocess
 import tempfile
 import threading
@@ -96,7 +98,7 @@ class RepositoryCache:
             finally:
                 fcntl.flock(lock, fcntl.LOCK_UN)
 
-    def _run(self, repo: str, *args: str, network: bool = False, allowed_codes=(0,)) -> bytes:  # noqa: C901
+    def _run(self, repo: str, *args: str, network: bool = False, allowed_codes=(0,), budget_bytes=None) -> bytes:  # noqa: C901
         # No investigation can checkout/reset/stash/merge or move refs directly.
         # After initial bare creation, fetch is the only Git mutation permitted.
         if not args or args[0] not in {
@@ -158,8 +160,17 @@ class RepositoryCache:
             try:
                 # Spool output to disk so broad grep results cannot exhaust RAM.
                 with tempfile.TemporaryFile() as output:
-                    result = subprocess.run(
-                        command, env=env, stdout=output, stderr=subprocess.PIPE, timeout=180 if network else 30, check=False
+                    result = (
+                        self._bounded_fetch(command, env, output, budget_bytes)
+                        if budget_bytes is not None
+                        else subprocess.run(
+                            command,
+                            env=env,
+                            stdout=output,
+                            stderr=subprocess.PIPE,
+                            timeout=180 if network else 30,
+                            check=False,
+                        )
                     )
                     if result.returncode not in allowed_codes:
                         if logger.isEnabledFor(logging.DEBUG):
@@ -188,6 +199,32 @@ class RepositoryCache:
                     type(error).__name__,
                 )
                 raise RepositoryCacheError(f"Git {args[0]} could not complete for hotstar/{repo}.") from error
+
+    def _bounded_fetch(self, command, env, output, budget_bytes):
+        from src.integrations.repository_revision_warmer import cache_bytes
+
+        with tempfile.TemporaryFile() as errors:
+            process = subprocess.Popen(command, env=env, stdout=output, stderr=errors, start_new_session=True)
+            try:
+                deadline = time.monotonic() + 60
+                while process.poll() is None:
+                    if self._stop.is_set() or time.monotonic() >= deadline:
+                        raise RepositoryCacheError("Historical warming stopped or exceeded its 60-second fetch deadline")
+                    if cache_bytes(self.root) >= budget_bytes or shutil.disk_usage(self.root).free < 256 * 1024**2:
+                        raise RepositoryCacheError("Historical warming crossed its monitored disk budget")
+                    try:
+                        process.wait(timeout=0.5)
+                    except subprocess.TimeoutExpired:
+                        pass
+                errors.seek(0)
+                return subprocess.CompletedProcess(command, process.returncode, stderr=errors.read(8192))
+            finally:
+                if process.poll() is None:
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    process.wait(timeout=5)
 
     def _url(self, repo: str) -> str:
         return f"https://github.com/hotstar/{repo}.git"
