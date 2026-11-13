@@ -1,0 +1,21 @@
+src/agents/tools/knowledge_tools.py
+  s_192641f25be75f::t_7e0cc30cfda71d 12,107-108,146
+tests/test_learning_facts.py
+  s_192641f25be75f::t_7e0cc30cfda71d 65-73
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "028e3c7c33ee025e17ac2e05ac849db532085f67",
+  "prompts": {},
+  "sessions": {
+    "s_192641f25be75f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a2db-624b-72e0-8f77-be55ca019426",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
