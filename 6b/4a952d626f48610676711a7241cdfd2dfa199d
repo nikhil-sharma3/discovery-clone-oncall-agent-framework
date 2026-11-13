@@ -1,0 +1,90 @@
+tests/test_tool_catalog.py
+  s_192641f25be75f::t_1a4ea2ed58ca17 1-102,104-107,109-172
+  s_192641f25be75f::t_2bd4d9910e360a 103,108
+src/agents/tools/knowledge_tools.py
+  s_192641f25be75f::t_afc1c70c5f1851 102,138,157-158
+configs/default.yaml
+  s_192641f25be75f::t_afc1c70c5f1851 46-49
+src/agents/tool_selection.py
+  s_192641f25be75f::t_afc1c70c5f1851 1,4-5,13-16,19-21
+src/agents/agent_routing_config.py
+  s_192641f25be75f::t_bbfb05c96939b3 146-147
+  s_192641f25be75f::t_afc1c70c5f1851 148,239,241-242
+src/agents/learning_workflow.py
+  s_192641f25be75f::t_afc1c70c5f1851 20
+src/llm/tool_call_runtime.py
+  s_192641f25be75f::t_22b077817aeea6 250-253
+  s_192641f25be75f::t_bbfb05c96939b3 215-216,218
+  s_192641f25be75f::t_8ea007ad58c2bc 217
+src/agents/investigation.py
+  s_192641f25be75f::t_afc1c70c5f1851 44,70
+src/llm/tool_to_function.py
+  s_192641f25be75f::t_bbfb05c96939b3 10,56-58,68-77
+src/config.py
+  s_192641f25be75f::t_afc1c70c5f1851 214-216
+  s_192641f25be75f::t_22b077817aeea6 398-406
+src/agents/tools/knowledge_search.py
+  s_192641f25be75f::t_afc1c70c5f1851 141
+src/llm/agent_factory.py
+  s_192641f25be75f::t_bbfb05c96939b3 9,25
+src/llm/tool_catalog.py
+  s_192641f25be75f::t_bbfb05c96939b3 1-63
+src/agents/agent_team.py
+  s_192641f25be75f::t_afc1c70c5f1851 202,205
+  s_192641f25be75f::t_bbfb05c96939b3 56,179
+  s_192641f25be75f::t_4df33534884237 55,178,186-189,344
+README.md
+  s_192641f25be75f::t_acf90227dafed0 82,254-260
+src/agents/knowledge_agent.py
+  s_192641f25be75f::t_2e6e01bbdbf1de 16,70-71
+src/agents/orchestrator_agent.py
+  s_192641f25be75f::t_57365868b56b32 134-136,140
+src/agents/prompts.py
+  s_192641f25be75f::t_92ea3161377d2f 53-55
+src/agents/tools/learning_facts.py
+  s_192641f25be75f::t_573fc0b136ab7e 45
+src/agents/verification_agent.py
+  s_192641f25be75f::t_2141441d035b9e 22,166-168,209,220
+src/llm/tool_quotas.py
+  s_192641f25be75f::t_0598f2965ba7d9 1-22
+tests/test_atlassian_agent.py
+  s_192641f25be75f::t_2e7ea7f6c43461 13,18
+tests/test_coralogix_agent.py
+  s_192641f25be75f::t_f24f265c27281a 29,46
+tests/test_deployment_agent.py
+  s_192641f25be75f::t_78d5ce0c5ff8b4 58,65,68,70,73
+tests/test_eks_integration.py
+  s_192641f25be75f::t_a18b85b19025ef 119
+tests/test_gateway_and_harness.py
+  s_192641f25be75f::t_7aee15cb29a2d2 51,56,58
+tests/test_github_actions_reader.py
+  s_192641f25be75f::t_f6a14a7bb96ce4 90,95
+tests/test_investigation_completion.py
+  s_192641f25be75f::t_ba4056d215195f 27-30,32,35-36,66,68-74,76,80-83,85,257,260,267-271,277
+tests/test_investigation_regressions.py
+  s_192641f25be75f::t_e94c8146b001fc 33-36
+tests/test_repository_evidence.py
+  s_192641f25be75f::t_45e02edb84585c 45
+tests/test_research_policy.py
+  s_192641f25be75f::t_442dfef39bda9d 47
+tests/test_slack_links.py
+  s_192641f25be75f::t_f60dcf4fe56af4 66,69,71
+tests/test_slack_mcp.py
+  s_192641f25be75f::t_5fc490764c15c7 64,114,118,120
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "6b4a952d626f48610676711a7241cdfd2dfa199d",
+  "prompts": {},
+  "sessions": {
+    "s_192641f25be75f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a2db-624b-72e0-8f77-be55ca019426",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
