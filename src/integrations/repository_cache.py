@@ -14,6 +14,9 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+from src.integrations.repository_diagnostics import (
+    repository_diagnostic as _git_diagnostic,
+)
 from src.services.metrics import repository_counts, repository_refresh
 from src.settings import setting
 
@@ -159,6 +162,14 @@ class RepositoryCache:
                         command, env=env, stdout=output, stderr=subprocess.PIPE, timeout=180 if network else 30, check=False
                     )
                     if result.returncode not in allowed_codes:
+                        if logger.isEnabledFor(logging.DEBUG):
+                            logger.debug(
+                                "Repository Git failure repo=hotstar/%s operation=%s exit=%s stderr=%s",
+                                repo,
+                                args[0],
+                                result.returncode,
+                                _git_diagnostic(result.stderr or b"", self._token),
+                            )
                         # Git stderr may contain credentials or response headers.
                         raise RepositoryCacheError(
                             f"Git {args[0]} failed for hotstar/{repo} (exit {result.returncode}). "
@@ -170,6 +181,12 @@ class RepositoryCache:
                         raise RepositoryCacheError("Repository result exceeds 2 MB; narrow the file or search path.")
                     return data
             except (subprocess.TimeoutExpired, OSError) as error:
+                logger.debug(
+                    "Repository Git could not complete repo=hotstar/%s operation=%s reason=%s",
+                    repo,
+                    args[0],
+                    type(error).__name__,
+                )
                 raise RepositoryCacheError(f"Git {args[0]} could not complete for hotstar/{repo}.") from error
 
     def _url(self, repo: str) -> str:
@@ -370,14 +387,16 @@ class RepositoryCache:
                         ready += 1
                         ready_repos.add(repo)
                         repository_counts(len(ready_repos), len(APPROVED_REPOSITORIES))
-                    except RepositoryCacheError as error:
+                    except (RepositoryCacheError, OSError) as error:
                         try:
                             self._commit(repo, "refs/cache/default")
                             ready_repos.add(repo)
-                        except RepositoryCacheError:
+                        except (RepositoryCacheError, OSError):
                             ready_repos.discard(repo)
                         repository_counts(len(ready_repos), len(APPROVED_REPOSITORIES))
-                        logger.warning("Repository cache refresh: %s", error)
+                        logger.warning(
+                            "Repository cache refresh repo=hotstar/%s: %s", repo, _git_diagnostic(str(error), self._token)
+                        )
                 logger.debug("Repository cache refresh complete: %d/%d repositories ready", ready, len(APPROVED_REPOSITORIES))
                 self._stop.wait(self.refresh_seconds)
 

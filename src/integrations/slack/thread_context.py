@@ -7,12 +7,20 @@ import re
 
 from slack_sdk.errors import SlackApiError
 
-from src.agents.thread_context import build_thread_query
+from src.agents.thread_context import ThreadNotes, build_thread_query
 
 logger = logging.getLogger(__name__)
 
 
 class SlackThreadContextMixin:
+    def _remember_thread_note(self, channel_id, thread_ts, message_ts, result):
+        note = result.get("investigation_context")
+        if not message_ts or not note:
+            return
+        if not hasattr(self, "_investigation_notes"):
+            self._investigation_notes = ThreadNotes()
+        self._investigation_notes.put((channel_id, thread_ts, message_ts), note)
+
     @staticmethod
     def _visible_thread_messages(thread_history: list[dict], current_ts: str = "") -> list[dict]:
         return [
@@ -68,7 +76,12 @@ class SlackThreadContextMixin:
         current_ts: str = "",
     ) -> str:
         transcript = await self._thread_transcript(thread_history, current_ts)
-        return build_thread_query(current_query, transcript)
+        notes = {
+            index: message["_investigation_context"]
+            for index, message in enumerate(self._visible_thread_messages(thread_history, current_ts))
+            if message.get("_investigation_context")
+        }
+        return build_thread_query(current_query, transcript, notes)
 
     async def _read_thread(self, channel_id: str, thread_ts: str) -> list[dict]:
         def _fetch() -> list[dict]:

@@ -8,7 +8,7 @@ from src.agents.tools.knowledge_prompts import LEARNING_JUDGE_PROMPT
 
 logger = logging.getLogger(__name__)
 
-MIN_LEARNING_CONTENT_CHARS = 250
+MIN_LEARNING_CONTENT_CHARS = 20
 
 
 def evaluate_learning_quality(
@@ -22,7 +22,7 @@ def evaluate_learning_quality(
     if len(content or "") < MIN_LEARNING_CONTENT_CHARS:
         return False, (f"content too short ({len(content or '')} chars; min {MIN_LEARNING_CONTENT_CHARS})")
     if llm is None:
-        return True, "no LLM configured; deferred to human review"
+        return False, "factual-support judge unavailable; nothing saved"
 
     payload = json.dumps(
         {
@@ -41,9 +41,11 @@ def evaluate_learning_quality(
             raise_errors=True,
         )
     except Exception as exc:
-        logger.warning("[save_learning] judge failed (allowing): %s", exc)
-        return True, f"judge error (allowing): {exc}"
+        logger.warning("[save_learning] factual-support judge failed; nothing saved: %s", type(exc).__name__)
+        return False, "factual-support judge failed; nothing saved"
 
+    if not isinstance(result, dict):
+        return False, "factual-support judge returned an invalid result; nothing saved"
     decision = str(result.get("decision") or "").lower().strip()
     reason = str(result.get("reason") or "").strip() or "(no reason)"
     if decision == "approve":

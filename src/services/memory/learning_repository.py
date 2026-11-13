@@ -5,6 +5,7 @@ from typing import Any, cast
 
 from sqlalchemy import delete, func, select
 
+from src.agents.tools.learning_facts import fact_metadata, facts_content
 from src.db.models import AgentMemory
 from src.services.memory.postgres_memory_base import PostgresMemoryRepository
 
@@ -24,7 +25,11 @@ class LearningRepository(PostgresMemoryRepository):
         category: str,
         db_key: str,
         when_to_use: str = "",
+        facts: list[dict] | None = None,
     ) -> str:
+        provenance = fact_metadata(facts)
+        assert facts is not None
+        content = "Observed at: " + provenance["observed_at"] + "\n" + facts_content(facts, include_quotes=False)
         embed_text = f"{title}\n{when_to_use}" if when_to_use else title
         record = AgentMemory(
             database_key=db_key,
@@ -33,7 +38,7 @@ class LearningRepository(PostgresMemoryRepository):
             embedding_query=self._embed_one(embed_text),
             question=title,
             content=content,
-            metadata_json={"status": "pending", "when_to_use": when_to_use},
+            metadata_json={"status": "pending", "when_to_use": when_to_use, **provenance},
         )
 
         with self._transaction() as session:
@@ -70,6 +75,7 @@ class LearningRepository(PostgresMemoryRepository):
         filters = [
             AgentMemory.memory_type == "knowledge",
             AgentMemory.metadata_json["status"].astext == "approved",
+            AgentMemory.metadata_json["evidence_checked"].astext == "true",
             distance < 1 - self.similarity_threshold,
         ]
         if db_key:
@@ -126,6 +132,8 @@ class LearningRepository(PostgresMemoryRepository):
                 return False
 
             metadata = dict(cast(dict[str, Any] | None, record.metadata_json) or {})
+            if status == "approved" and not metadata.get("evidence_checked"):
+                raise ValueError("Legacy learning has no checked investigation evidence; repropose it from source facts")
             metadata["status"] = status
             record.metadata_json = cast(Any, metadata)
 
@@ -148,6 +156,8 @@ class LearningRepository(PostgresMemoryRepository):
         filters = [AgentMemory.memory_type == "knowledge"]
         if status:
             filters.append(AgentMemory.metadata_json["status"].astext == status)
+        if status == "approved":
+            filters.append(AgentMemory.metadata_json["evidence_checked"].astext == "true")
         if db_key:
             filters.append(AgentMemory.database_key == db_key)
 
@@ -165,6 +175,7 @@ class LearningRepository(PostgresMemoryRepository):
                     status_column,
                     when_column,
                     AgentMemory.created_at,
+                    AgentMemory.metadata_json,
                 )
                 .where(*filters)
                 .order_by(AgentMemory.created_at.desc())
@@ -182,6 +193,7 @@ class LearningRepository(PostgresMemoryRepository):
                 "status": row.status,
                 "when_to_use": row.when_to_use or "",
                 "created_at": (row.created_at.isoformat() if row.created_at else None),
+                "provenance": row.metadata_json or {},
             }
             for row in rows
         ]

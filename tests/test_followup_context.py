@@ -1,0 +1,137 @@
+import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+from pydantic import ValidationError
+
+from src.agents.agent_router import AgentRouter
+from src.agents.thread_context import (
+    ThreadNotes,
+    build_thread_query,
+    compact_thread,
+    investigation_note,
+)
+from src.api.query_routes import prepare_thread_question
+from src.integrations.slack.agent import SlackAgentMixin
+from src.integrations.slack.thread_context import SlackThreadContextMixin
+
+
+def context_note():
+    return {
+        "version": 1,
+        "observed_at": "2026-11-13T01:00:00+00:00",
+        "agent": "auth_services",
+        "status": "blocked",
+        "checks": [
+            {"id": "config", "status": "checked", "finding": "Config key is feature.enabled"},
+            {"id": "targeting", "status": "blocked", "finding": "LD authentication required"},
+        ],
+        "source_revisions": [{"repo": "um-token-validator", "commit": "a" * 40}],
+        "source_files": [{"repo": "um-token-validator", "path": "app/config.go"}],
+        "scope": "prod-sgp",
+        "truncated": False,
+    }
+
+
+class FollowupContextTests(unittest.TestCase):
+    def test_compaction_keeps_every_user_message_latest_answers_sources_and_blockers(self):
+        transcript = [
+            "[user]: only prod SGP; do not change anything",
+            "[assistant]: " + "older explanation " * 1000,
+            "[user]: check targeting",
+            "[assistant]: latest evidence",
+            "[user]: explain that",
+            "[assistant]: latest reply",
+        ]
+        compact, replaced = compact_thread(transcript, {1: context_note()})
+        self.assertEqual(replaced, 1)
+        output = "\n".join(compact)
+        for value in (
+            transcript[0],
+            transcript[2],
+            transcript[3],
+            transcript[4],
+            transcript[5],
+            "app/config.go",
+            "a" * 40,
+            "LD authentication required",
+        ):
+            self.assertIn(value, output)
+        self.assertLess(len(output), len("\n".join(transcript)) // 2)
+        self.assertEqual(compact_thread(transcript)[0], transcript)
+        incomplete = {**context_note(), "truncated": True}
+        self.assertEqual(compact_thread(transcript, {1: incomplete})[1], 0)
+
+    def test_api_roundtrip_validates_notes_and_reports_actual_context_size(self):
+        history = [
+            {"role": "assistant", "content": "old " * 5000, "investigation_context": context_note()},
+            {"role": "assistant", "content": "recent"},
+            {"role": "assistant", "content": "latest"},
+        ]
+        query, metadata = prepare_thread_question({"question": "check PP too", "thread_history": history})
+        self.assertEqual(metadata["messages_compacted"], 1)
+        self.assertLess(metadata["approx_context_tokens"], metadata["original_context_tokens"])
+        self.assertIn("prod-sgp", query)
+        self.assertIn("new scope", query)
+        self.assertTrue(query.endswith("check PP too"))
+        with self.assertRaises((ValidationError, ValueError)):
+            prepare_thread_question(
+                {
+                    "question": "next",
+                    "thread_history": [
+                        {
+                            "role": "assistant",
+                            "content": "old",
+                            "investigation_context": {**context_note(), "checks": [{"large": "x" * 9000}]},
+                        }
+                    ],
+                }
+            )
+        fresh, _ = prepare_thread_question({"question": "unrelated question"})
+        self.assertNotIn("app/config.go", fresh)
+
+    def test_notes_are_built_from_checklist_and_revisions_not_raw_tool_payloads(self):
+        state = {
+            "_investigations": {"auth_services": {"checks": context_note()["checks"]}},
+            "_repository_revisions": {("um-token-validator", "HEAD"): "a" * 40},
+            "_repository_files": {("um-token-validator", "app/config.go", "HEAD"): ("private full source", "blob")},
+        }
+        note = investigation_note(
+            SimpleNamespace(request_state=state, agent_role="auth_services", verifications=[{"status": "blocked"}])
+        )
+        self.assertIn("app/config.go", str(note))
+        self.assertNotIn("private full source", str(note))
+        self.assertEqual(note["checks"][1]["status"], "blocked")
+
+    def test_history_keywords_do_not_force_followup_routing(self):
+        query = build_thread_query("and PP?", ["[assistant]: Coralogix query metrics"])
+        self.assertIsNone(AgentRouter._route_by_clear_ownership(query))
+        query = build_thread_query("read Jira BFS-627", ["[assistant]: Coralogix query metrics"])
+        self.assertEqual(AgentRouter._route_by_clear_ownership(query), "atlassian")
+
+    def test_slack_notes_are_bounded_expire_and_are_isolated_by_thread(self):
+        clock = [0]
+        notes = ThreadNotes(limit=2, ttl=10, clock=lambda: clock[0])
+        for message in ("1", "2", "3"):
+            notes.put(("channel", "thread", message), context_note())
+        self.assertIsNone(notes.get(("channel", "thread", "1")))
+        self.assertIsNone(notes.get(("channel", "different-thread", "3")))
+        self.assertIsNotNone(notes.get(("channel", "thread", "3")))
+        clock[0] = 11
+        self.assertIsNone(notes.get(("channel", "thread", "3")))
+
+
+class SlackFollowupContextTests(unittest.IsolatedAsyncioTestCase):
+    async def test_slack_threads_reuse_only_their_posted_message_notes(self):
+        class Client(SlackAgentMixin, SlackThreadContextMixin):
+            pass
+
+        client = Client()
+        client._get_bot_user_id = AsyncMock(return_value="BOT")
+        client._read_thread = AsyncMock(return_value=[{"ts": "2", "user": "BOT", "text": "Prior response"}])
+        client._remember_thread_note("channel", "thread", "2", {"investigation_context": context_note()})
+        history = await client._load_query_context("channel", "thread", True)
+        query = await client._build_thread_query("and PP?", history)
+        self.assertIn("app/config.go", query)
+        other = await client._load_query_context("channel", "other-thread", True)
+        self.assertNotIn("app/config.go", await client._build_thread_query("unrelated", other))

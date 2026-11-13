@@ -47,7 +47,8 @@ _KNOWLEDGE_ROLE_PROMPT = (
     "limits research to approved learnings or says not to use Rovo, use only "
     "search_knowledge. If a learning review follows a completed similarity search, "
     "do not search again.\n"
-    "Save only reusable platform findings with a supported cause and resolution; "
+    "Save only reusable hard facts with exact quotes from successful investigation sources. "
+    "Never save assumptions, hypotheses, inferred causes or unverified resolutions; "
     "never save blocked investigations, one-off transcripts, tool failures, or "
     "unsupported conclusions. Report only what sources return."
 )

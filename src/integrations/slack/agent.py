@@ -42,7 +42,14 @@ class SlackAgentMixin:
     ) -> list[dict]:
         if not is_thread_reply:
             return []
-        return await self._read_thread(channel_id, thread_ts)
+        messages = await self._read_thread(channel_id, thread_ts)
+        notes = getattr(self, "_investigation_notes", None)
+        if notes is None:
+            return messages
+        return [
+            {**message, "_investigation_context": notes.get((channel_id, thread_ts, message.get("ts")))}
+            for message in messages
+        ]
 
     async def _rate_limited_response(self) -> tuple[str, dict] | None:
         usage = await asyncio.to_thread(self.services.rate_limiter.get_current_usage)
@@ -173,13 +180,14 @@ class SlackAgentMixin:
         }
         text = self._format_response(result)
         blocks = self._clarification_blocks(result, clarification_id)
-        await self._reply_in_thread(
+        posted_ts = await self._reply_in_thread(
             channel_id=channel_id,
             thread_ts=thread_ts,
             text=text,
             user_id=user_id,
             blocks=blocks,
         )
+        self._remember_thread_note(channel_id, thread_ts, posted_ts, result)
         await self._record_audit_and_tokens(
             query=query,
             result=result,
@@ -304,12 +312,13 @@ class SlackAgentMixin:
             user_email=user_email,
         )
         response_text = self._format_response(result)
-        await self._reply_in_thread(
+        posted_ts = await self._reply_in_thread(
             channel_id=channel_id,
             thread_ts=thread_ts,
             text=response_text,
             user_id=user_id,
         )
+        self._remember_thread_note(channel_id, thread_ts, posted_ts, result)
         logger.debug(
             "[slack] reply posted channel=%s thread=%s len=%d",
             channel_id,

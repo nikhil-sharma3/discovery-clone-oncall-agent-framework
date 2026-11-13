@@ -6,6 +6,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from src.agents.tools.knowledge_search import search_agentic, search_vector
+from src.agents.tools.learning_facts import LearningFact, facts_content, grounded_facts
 from src.agents.tools.learning_quality import evaluate_learning_quality
 from src.agents.tools.tool_def import ToolDef
 from src.services.memory.agent_memory_postgres import KNOWLEDGE_DB_KEY
@@ -40,7 +41,14 @@ class SaveLearningInput(BaseModel):
             "Short description of when to apply this reusable service or platform finding. This is used for search matching."
         ),
     )
-    content: str = Field(description="Full learning content — root cause, debugging steps, key findings, resolution")
+    facts: list[LearningFact] = Field(
+        min_length=1,
+        max_length=6,
+        description=(
+            "Only directly observed facts, each with exact investigation-source excerpts. "
+            "No assumptions, hypotheses or unsupported causes."
+        ),
+    )
 
 
 def create_knowledge_tools(  # noqa: C901
@@ -79,9 +87,14 @@ def create_knowledge_tools(  # noqa: C901
         except Exception as exc:
             return f"Error searching knowledge: {exc}"
 
-    def save_learning(title: str, content: str, when_to_use: str = "") -> str:
+    def save_learning(title: str, facts: list[dict], when_to_use: str = "") -> str:
         if not memory_db:
             return "Error: memory DB not available"
+        try:
+            verified_facts = grounded_facts(facts)
+        except ValueError as error:
+            return f"Learning rejected: {error}"
+        content = facts_content(verified_facts)
         approved, reason = evaluate_learning_quality(
             llm,
             title,
@@ -110,6 +123,7 @@ def create_knowledge_tools(  # noqa: C901
                 category="debugging",
                 db_key=KNOWLEDGE_DB_KEY,
                 when_to_use=when_to_use,
+                facts=verified_facts,
             )
         except Exception as exc:
             return f"Error saving learning: {exc}"
@@ -136,16 +150,10 @@ def create_knowledge_tools(  # noqa: C901
         ToolDef(
             name="save_learning",
             description=(
-                "Save a reusable debugging-runbook finding to the knowledge base as "
-                "'pending'. ONLY call this when the investigation produced a CONCRETE "
-                "root cause + reusable resolution (or a generic platform behaviour rule "
-                "that would help future investigations). Do NOT save: "
-                "(a) blocked-investigation summaries, (b) resource-specific "
-                "transcripts that won't generalize, (c) tool-failure notes, or "
-                "(d) hedging with no actionable finding. Content must be ≥250 chars "
-                "and contain an actual root cause + resolution. Category is fixed to "
-                "'debugging'. Saved as 'pending' — a user must approve via PATCH "
-                "/learnings/<id> before it appears in search."
+                "Propose up to six reusable hard facts as pending knowledge. Each statement needs "
+                "exact quotes from successful investigation tool results. No assumptions, hypotheses, "
+                "unverified root causes, inferred causality or timeless claims about runtime snapshots. "
+                "The factual-support check must pass; approval is still required through PATCH /learnings/<id>."
             ),
             func=save_learning,
             args_schema=SaveLearningInput,

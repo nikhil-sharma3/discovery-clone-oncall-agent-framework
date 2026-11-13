@@ -15,6 +15,17 @@ from src.llm.run_context import current_request_context
 QuestionType = Literal["implementation", "current_configuration", "current_deployment", "incident", "review", "documentation"]
 
 
+CAPABILITY_PREFIXES = {
+    "github_actions": ("github_actions_",),
+    "github_repository": ("github_", "repository_"),
+    "harness": ("harness_",),
+    "eks": ("eks_",),
+    "coralogix": ("query_coralogix_", "coralogix_"),
+    "atlassian": ("rovo_", "search_atlassian", "search_jira", "search_confluence"),
+    "launchdarkly": ("ld_",),
+}
+
+
 class EvidenceCheck(BaseModel):
     id: str = Field(min_length=1, max_length=60)
     question: str = Field(min_length=1, max_length=300)
@@ -22,6 +33,15 @@ class EvidenceCheck(BaseModel):
     evidence_tools: list[str] = Field(default_factory=list, max_length=8)
     finding: str = Field(default="", max_length=700)
     next_check: str = Field(default="", max_length=400)
+    missing_capability: (
+        Literal["github_actions", "github_repository", "harness", "eks", "coralogix", "atlassian", "launchdarkly"] | None
+    ) = Field(
+        default=None,
+        description=(
+            "For a blocked check only: capability genuinely absent from the tool catalog. "
+            "The server verifies absence; do not cite unrelated file reads as capability evidence."
+        ),
+    )
 
 
 class InvestigationInput(BaseModel):
@@ -167,6 +187,15 @@ def create_investigation_tools() -> list[ToolDef]:
                     "blocker or the clarification needed. An "
                     "unattempted source is not unavailable."
                 )
+            capability = item.get("missing_capability")
+            if capability and item["status"] == "blocked":
+                matches = sorted(name for name in available if name.startswith(CAPABILITY_PREFIXES[capability]))
+                if matches:
+                    return (
+                        f"Error: {capability} is available through {matches}. "
+                        "Attempt the relevant reader; do not repeat a missing-tool claim."
+                    )
+                continue
             if item["status"] == "blocked" and (
                 not item["evidence_tools"]
                 or not any(name in failed or name not in available for name in item["evidence_tools"])

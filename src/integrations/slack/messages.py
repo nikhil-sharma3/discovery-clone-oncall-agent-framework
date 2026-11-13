@@ -36,7 +36,7 @@ class SlackMessagesMixin:
         user_id: str,
         *,
         blocks: list[dict] | None = None,
-    ) -> None:
+    ) -> str | None:
         """Post a reply in a thread. Splits across multiple messages if the
         text exceeds Slack's per-message limit so the full response is always
         delivered (never truncated). When ``blocks`` is provided, posts a
@@ -46,32 +46,37 @@ class SlackMessagesMixin:
             try:
 
                 def _call_blocks():
-                    self._webclient.chat_postMessage(
+                    return self._webclient.chat_postMessage(
                         channel=channel_id,
                         thread_ts=thread_ts or None,
                         text=text,
                         blocks=blocks,
                     )
 
-                await loop.run_in_executor(None, _call_blocks)
+                response = await loop.run_in_executor(None, _call_blocks)
+                return response.get("ts") if isinstance(response.get("ts"), str) else None
             except SlackApiError as e:
                 logger.error("[slack] failed to post message: %s", e)
             return
 
+        last_ts = None
         for chunk in self._chunk_for_slack(text):
             try:
 
                 def _call(c=chunk):
-                    self._webclient.chat_postMessage(
+                    return self._webclient.chat_postMessage(
                         channel=channel_id,
                         thread_ts=thread_ts or None,
                         text=c,
                     )
 
-                await loop.run_in_executor(None, _call)
+                response = await loop.run_in_executor(None, _call)
+                last_ts = response.get("ts") if isinstance(response.get("ts"), str) else None
             except SlackApiError as e:
                 logger.error("[slack] failed to post message: %s", e)
                 return
+
+        return last_ts
 
     @staticmethod
     def _chunk_for_slack(text: str, max_len: int = 38000) -> list[str]:

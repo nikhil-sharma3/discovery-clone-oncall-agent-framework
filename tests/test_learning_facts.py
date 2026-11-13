@@ -1,0 +1,108 @@
+import unittest
+from contextlib import nullcontext
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+from src.agents.tools.knowledge_tools import create_knowledge_tools
+from src.api.learning_routes import register_learning_routes
+from src.api.types import AgentFlask
+from src.llm.run_context import AgentRunContext, current_request_context
+from src.services.memory.learning_repository import LearningRepository
+
+QUOTE = 'if request.Platform == "kepler" { return applyEnrichment(request) }'
+
+
+class FactLearningTests(unittest.TestCase):
+    def setUp(self):
+        self.context = AgentRunContext(
+            tool_calls_log=[
+                {
+                    "tool": "repository_read_files",
+                    "input": {"files": [{"repo": "service", "path": "app/config.go", "ref": "a" * 40}]},
+                    "output": "resolved commit: " + "a" * 40 + "\n" + QUOTE,
+                }
+            ]
+        )
+        token = current_request_context.set(self.context)
+        self.addCleanup(current_request_context.reset, token)
+        self.memory = Mock()
+        self.memory.save_learning.return_value = "learning-id"
+        self.judge = Mock()
+        self.judge.json_response.return_value = {"decision": "approve", "reason": "explicit code branch"}
+
+    def save(self, judge="default", quote=QUOTE, tool="repository_read_files"):
+        tools = create_knowledge_tools(self.memory, self.judge if judge == "default" else judge, picker_model_id="test-model")
+        save = next(item for item in tools if item.name == "save_learning")
+        return save.invoke(
+            {
+                "title": "Platform branch at inspected revision",
+                "facts": [
+                    {
+                        "statement": "The inspected code calls applyEnrichment when request.Platform is kepler.",
+                        "evidence": [{"tool": tool, "quote": quote}],
+                    }
+                ],
+            }
+        )
+
+    def test_matched_fact_retains_source_path_revision_and_waits_for_approval(self):
+        self.assertIn("PENDING", self.save())
+        saved = self.memory.save_learning.call_args.kwargs
+        source = saved["facts"][0]["evidence"][0]["source"]
+        self.assertEqual(source["files"][0]["path"], "app/config.go")
+        self.assertEqual(source["resolved_commits"], ["a" * 40])
+        self.assertEqual(saved["facts"][0]["evidence"][0]["quote"], QUOTE)
+
+    def test_invented_quotes_and_failed_sources_cannot_be_saved(self):
+        self.assertIn("rejected", self.save(quote="A fabricated source excerpt that never appeared"))
+        self.context.tool_calls_log[0]["output"] = "Error: source unavailable " + QUOTE
+        self.assertIn("rejected", self.save())
+        self.judge.json_response.assert_not_called()
+        self.memory.save_learning.assert_not_called()
+
+    def test_agent_conclusions_are_not_independent_evidence(self):
+        self.context.tool_calls_log = [{"tool": "delegate_to_core", "output": QUOTE}]
+        self.assertIn("not independent source evidence", self.save(tool="delegate_to_core"))
+        self.memory.save_learning.assert_not_called()
+
+    def test_synthesized_code_answers_are_not_source_evidence(self):
+        self.context.tool_calls_log = [{"tool": "sourcebot_ask_codebase", "output": QUOTE}]
+        self.assertIn("not independent source evidence", self.save(tool="sourcebot_ask_codebase"))
+        self.memory.save_learning.assert_not_called()
+
+    def test_absent_failed_and_invalid_judges_fail_closed(self):
+        self.assertIn("rejected", self.save(judge=None))
+        self.judge.json_response.side_effect = RuntimeError("unavailable")
+        self.assertIn("rejected", self.save())
+        self.judge.json_response.side_effect = None
+        self.judge.json_response.return_value = None
+        self.assertIn("rejected", self.save())
+        self.memory.save_learning.assert_not_called()
+
+    def test_unsupported_causal_inference_rejected_by_factual_review(self):
+        self.judge.json_response.return_value = {"decision": "reject", "reason": "causality is not established by the quote"}
+        self.assertIn("causality is not established", self.save())
+        self.memory.save_learning.assert_not_called()
+
+    def test_persistence_rejects_free_form_records_before_embedding_or_writes(self):
+        repository = LearningRepository.__new__(LearningRepository)
+        repository._embed_one = Mock()
+        with self.assertRaisesRegex(ValueError, "Free-form"):
+            repository.save_learning(title="Guess", content="Probably a cache issue", category="debugging", db_key="agent")
+        repository._embed_one.assert_not_called()
+
+    def test_legacy_approval_requires_checked_evidence(self):
+        repository = LearningRepository.__new__(LearningRepository)
+        session = Mock()
+        session.execute.return_value.scalar_one_or_none.return_value = SimpleNamespace(metadata_json={"status": "pending"})
+        repository._transaction = lambda: nullcontext(session)
+        with self.assertRaisesRegex(ValueError, "no checked investigation evidence"):
+            repository.update_learning_status("legacy-id", "approved")
+
+    def test_free_form_api_cannot_bypass_investigation_evidence(self):
+        app = AgentFlask(__name__)
+        app.services = SimpleNamespace(memory_db_manager=SimpleNamespace(get=lambda: self.memory))
+        register_learning_routes(app)
+        response = app.test_client().post("/learnings", json={"title": "Guess", "content": "Probably Redis"})
+        self.assertEqual(response.status_code, 400)
+        self.memory.save_learning.assert_not_called()

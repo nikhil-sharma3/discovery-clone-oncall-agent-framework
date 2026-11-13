@@ -11,6 +11,7 @@ from src.agents.db_registry import DBRegistry
 from src.agents.investigation import completion_gap
 from src.agents.query_result import QueryResult
 from src.agents.research_policy import wants_external_documentation
+from src.agents.thread_context import investigation_note
 from src.config import Config
 from src.integrations.mcp_auth import append_authentication_note, authentication_notes
 from src.llm.progress import ProgressCallback, report_progress
@@ -280,6 +281,8 @@ class OrchestratorAgent:
                 "exhausted": bool(ctx.request_state.get("_research_budget_exhausted")),
             },
         }
+        if note := investigation_note(ctx):
+            result["investigation_context"] = note
         if error:
             result["error"] = True
         if auth_notes:

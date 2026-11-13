@@ -24,6 +24,11 @@ from src.agents.tools.api_tool_loader import load_api_tools
 from src.agents.tools.auth_context import create_auth_context_tools
 from src.agents.tools.coralogix_context import create_coralogix_context_tools
 from src.agents.tools.coralogix_tools import create_coralogix_tools
+from src.agents.tools.github_actions_tools import create_github_actions_tools
+from src.agents.tools.github_read_tools import (
+    create_github_read_tools,
+    pat_first_github_tools,
+)
 from src.agents.tools.gql_context import create_gql_context_tools
 from src.agents.tools.hive_schema import create_hive_schema_tools
 from src.agents.tools.launchdarkly_tools import create_launchdarkly_tools
@@ -39,6 +44,8 @@ from src.agents.tools.url_tools import create_url_tools
 from src.agents.verification_agent import VerificationAgent
 from src.config import Config
 from src.integrations.coralogix_mcp_client import CoralogixMcpClient
+from src.integrations.github_actions_read_client import GitHubActionsReadClient
+from src.integrations.github_read_client import GitHubReadClient
 from src.integrations.hive_schema_client import HiveSchemaClient
 from src.integrations.launchdarkly_read_client import ReadOnlyLaunchDarklyClient
 from src.integrations.read_only_mcp_client import ReadOnlyMcpClient
@@ -126,8 +133,18 @@ class AgentTeam:
             ),
             *(tool for client in remote_mcp_clients.values() for tool in create_remote_mcp_tools(client)),
             *create_search_tools(rovo_mcp),
+            *create_github_actions_tools(GitHubActionsReadClient(config.github_pat)),
         ]
-        self._mcp_tool_defs.extend(create_repository_tools(self._mcp_tool_defs, self._repository_cache))
+        github_reader = GitHubReadClient(config.github_pat)
+        repository_fallback_tools = list(self._mcp_tool_defs)
+        if config.github_pat:
+            self._mcp_tool_defs = pat_first_github_tools(self._mcp_tool_defs, github_reader)
+        self._mcp_tool_defs.extend(create_github_read_tools(github_reader, repository_fallback_tools))
+        self._mcp_tool_defs.extend(
+            create_repository_tools(
+                repository_fallback_tools, self._repository_cache, github_reader=github_reader if config.github_pat else None
+            )
+        )
         self._mcp_tool_defs.extend(create_runtime_scope_tools())
         self._mcp_tool_defs.extend(create_investigation_tools())
         self._knowledge = {
@@ -188,7 +205,7 @@ class AgentTeam:
         for role, tool_defs in self._direct_tool_defs.items():
             selection_query = query
             if role == "deployment":
-                selection_query += " deployment running image commit"
+                selection_query += " deployment running image commit actions workflow"
             elif role == "atlassian":
                 selection_query += " jira confluence"
             elif role == "coralogix":

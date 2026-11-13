@@ -175,7 +175,9 @@ class AgentRouter:
     @staticmethod
     def _route_by_clear_ownership(query: str) -> AgentRole | None:
         """Route unambiguous service ownership before asking the LLM classifier."""
-        text = re.sub(r"[^a-z0-9]+", " ", (query or "").lower()).strip()
+        # History and notes supply context to the model classifier, not literal routing keywords.
+        query = (query or "").rsplit("## Current question\n", 1)[-1]
+        text = re.sub(r"[^a-z0-9]+", " ", query.lower()).strip()
         research_route = _route_research_request(query or "", text)
         if research_route:
             return research_route

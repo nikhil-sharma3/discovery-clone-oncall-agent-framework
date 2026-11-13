@@ -234,6 +234,8 @@ def select_mcp_tool_names(query: str, names: list[str]) -> set[str]:  # noqa: C9
         providers.update(("github", "sourcebot"))
 
     selected: set[str] = {name for name in candidates if name.startswith("repository_")}
+    if words & {"actions", "workflow", "workflows", "job", "jobs", "ci", "build", "pipeline"}:
+        selected.update(name for name in candidates if name.startswith("github_actions_"))
     for provider in providers:
         selected.update(_select_provider_tools(provider, candidates, words))
     if {"repository_search", "repository_read_files"}.issubset(candidates):
@@ -267,7 +269,9 @@ def _select_provider_tools(provider: str, names: list[str], words: set[str]) -> 
             preferred = ("get_commit", "get_file_contents", "list_commits")
         else:
             preferred = ("search_code", "get_file_contents")
-        return _ranked(names, lambda name: name.startswith("github_"), preferred, len(preferred))
+        return _ranked(names, lambda name: name.startswith("github_"), preferred, len(preferred)) | (
+            set(names) & {"github_read"}
+        )
     if provider == "sourcebot":
         preferred = (
             ("get_diff", "grep", "read_file", "list_tree")

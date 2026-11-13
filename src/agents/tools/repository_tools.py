@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import re
 import threading
 from typing import Any
@@ -16,6 +17,7 @@ from src.integrations.repository_cache import (
     RepositoryCacheError,
     RepositoryFileNotFound,
 )
+from src.integrations.repository_diagnostics import repository_diagnostic
 from src.llm.run_context import current_request_context
 
 _ROLES = [
@@ -29,7 +31,47 @@ _ROLES = [
     "coralogix",
     "core",
 ]
-_ERRORS = ("error:", "tool error", "mcp tool reported an error", "tool execution failed")
+logger = logging.getLogger(__name__)
+_ERRORS = (
+    "error:",
+    "tool error",
+    "mcp tool reported an error",
+    "tool execution failed",
+    "authentication required",
+    "unauthorized",
+    "unauthenticated",
+)
+
+
+def _diagnostic(stage, repo="", ref="", path="", *, reason="", fallback="", error_type=""):
+    if not logger.isEnabledFor(logging.DEBUG):
+        return
+    event = {
+        "event": "repository_diagnostic",
+        "stage": stage,
+        "repo": repository_diagnostic(repo),
+        "ref": repository_diagnostic(ref),
+        "path": repository_diagnostic(path),
+        "reason": repository_diagnostic(str(reason)),
+        "fallback": fallback,
+        "error_type": error_type,
+    }
+    logger.debug("Repository evidence: %s", json.dumps(event))
+    context = current_request_context.get(None)
+    if context is not None:
+        context.request_state.setdefault("trace", []).append(event)
+
+
+def _provider_error(result):
+    if result.lower().startswith(_ERRORS):
+        return result
+    try:
+        data = json.loads(result)
+    except (ValueError, TypeError):
+        return ""
+    if isinstance(data, dict) and data.get("error"):
+        return str(data["error"])
+    return ""
 
 
 class FileRead(BaseModel):
@@ -103,10 +145,15 @@ def _file_text(raw: str) -> tuple[str, str]:
 
 
 def create_repository_tools(  # noqa: C901
-    mcp_tools: list[ToolDef], repository_cache: RepositoryCache | None = None
+    mcp_tools: list[ToolDef], repository_cache: RepositoryCache | None = None, *, github_reader=None
 ) -> list[ToolDef]:
     remote = {tool.name: tool for tool in mcp_tools}
-    if repository_cache is None and not remote.get("github_get_file_contents") and not remote.get("sourcebot_read_file"):
+    if (
+        repository_cache is None
+        and github_reader is None
+        and not remote.get("github_get_file_contents")
+        and not remote.get("sourcebot_read_file")
+    ):
         return []
 
     def snapshot(repo: str, ref: str) -> str:
@@ -122,13 +169,68 @@ def create_repository_tools(  # noqa: C901
             return revisions[key]
 
     def call(name: str, args: dict, *, file_summary: bool = False) -> str:
+        pat_error = None
+        if github_reader is not None and name in {"github_get_file_contents", "github_search_code"}:
+            try:
+                result = (
+                    github_reader.repository("get_file_contents", args)
+                    if name == "github_get_file_contents"
+                    else github_reader.search(args)
+                )
+                current_request_context.get().tool_calls_log.append(
+                    {
+                        "tool": name.replace("github_", "github_pat_", 1),
+                        "input": args,
+                        "output": (
+                            f"PAT fetched full file ({len(result)} characters); selected code returned by repository reader."
+                        )
+                        if file_summary
+                        else result,
+                        "internal": True,
+                    }
+                )
+                return result
+            except Exception as error:
+                pat_error = repository_diagnostic(str(error))
+                current_request_context.get().tool_calls_log.append(
+                    {
+                        "tool": name.replace("github_", "github_pat_", 1),
+                        "input": args,
+                        "output": "Error: " + pat_error,
+                        "internal": True,
+                    }
+                )
+                _diagnostic(
+                    "github_pat_failed",
+                    args.get("repo", ""),
+                    args.get("ref", "HEAD"),
+                    args.get("path", ""),
+                    reason=error,
+                    fallback="github_mcp",
+                    error_type=type(error).__name__,
+                )
         tool = remote.get(name)
+        repo = args.get("repo", "")
+        if not repo:
+            match = re.search(r"repo:hotstar/([A-Za-z0-9_.-]+)", args.get("query", ""))
+            repo = match.group(1) if match else ""
+        ref, path = args.get("sha", args.get("ref", "HEAD")), args.get("path", "")
         if tool is None:
-            return f"Error: {name} is unavailable"
-        result = tool.invoke(args)
+            result = f"Error: {name} is unavailable"
+        else:
+            try:
+                result = tool.invoke(args)
+            except Exception as error:
+                result = f"Error: {name} raised {type(error).__name__}: {repository_diagnostic(str(error))}"
+        error = _provider_error(result)
+        if error and pat_error:
+            result = f"Error: PAT read failed: {pat_error}; GitHub MCP fallback failed: {error}"
+            error = result
+        if error:
+            _diagnostic(name + ":failed", repo, ref, path, reason=error)
         ctx = current_request_context.get()
         summary = result
-        if file_summary and not result.lower().startswith(_ERRORS):
+        if file_summary and not error:
             summary = (
                 f"Fetched file through GitHub MCP ({len(result)} characters); full file cached privately. "
                 "Selected content is returned by the repository evidence tools."
@@ -146,6 +248,7 @@ def create_repository_tools(  # noqa: C901
             if key in cache:
                 return cache[key]
             if key in failures:
+                _diagnostic("cached_failure_reused", key[0], ref, path, reason=failures[key])
                 if isinstance(failures[key], RepositoryFileNotFound):
                     raise failures[key]
                 raise ValueError(f"Previously unavailable in this investigation: {failures[key]}")
@@ -156,11 +259,25 @@ def create_repository_tools(  # noqa: C901
                     cache[key] = repository_cache.read_file(key[0], resolved_ref, path)
                     return cache[key]
                 except RepositoryFileNotFound as error:
+                    _diagnostic(
+                        "cache_file_missing", key[0], resolved_ref, path, reason=error, error_type=type(error).__name__
+                    )
                     failures[key] = error
                     raise
-                except RepositoryCacheError:
+                except RepositoryCacheError as error:
+                    _diagnostic(
+                        "cache_read_failed",
+                        key[0],
+                        resolved_ref,
+                        path,
+                        reason=error,
+                        fallback="github",
+                        error_type=type(error).__name__,
+                    )
                     # Keep the pinned revision on remote fallbacks as well.
                     pass
+            else:
+                _diagnostic("cache_unavailable", key[0], ref, path, reason="Local cache is not configured", fallback="github")
             args = {"owner": "hotstar", "repo": key[0], "path": path}
             if re.fullmatch("[0-9a-fA-F]{40}", resolved_ref):
                 args["sha"] = resolved_ref
@@ -168,10 +285,20 @@ def create_repository_tools(  # noqa: C901
                 args["ref"] = resolved_ref
             raw = call("github_get_file_contents", args, file_summary=True)
             try:
-                if raw.lower().startswith(_ERRORS):
-                    raise ValueError(raw[:400])
+                if error := _provider_error(raw):
+                    raise ValueError(error[:400])
                 cache[key] = _file_text(raw)
+                _diagnostic("github_file_fallback", key[0], resolved_ref, path, reason="completed")
             except ValueError as error:
+                _diagnostic(
+                    "github_file_decode_failed",
+                    key[0],
+                    resolved_ref,
+                    path,
+                    reason=error,
+                    fallback="sourcebot",
+                    error_type=type(error).__name__,
+                )
                 failures[key] = str(error)
                 raise
             return cache[key]
@@ -201,6 +328,13 @@ def create_repository_tools(  # noqa: C901
                         "offset": item.start_line,
                         "limit": min(120, max(1, (item.end_line or item.start_line + 119) - item.start_line + 1)),
                     },
+                )
+                _diagnostic(
+                    "sourcebot_file_fallback",
+                    repo,
+                    fallback_ref,
+                    item.path,
+                    reason="failed" if _provider_error(fallback) else "completed; partial evidence",
                 )
                 results.append(
                     f"{repo}/{item.path}: GitHub unavailable: {error}\nSourcebot fallback (partial):\n{fallback[:7000]}"
@@ -252,7 +386,17 @@ def create_repository_tools(  # noqa: C901
                 result = repository_cache.search(repo, commit, query, path)
                 searches[search_key] = result
                 return result
-            except RepositoryCacheError:
+            except RepositoryCacheError as error:
+                pinned = ref != "HEAD" or (repo, ref) in state.get("_repository_revisions", {})
+                _diagnostic(
+                    "cache_search_failed",
+                    repo,
+                    ref,
+                    path,
+                    reason=error,
+                    fallback="none; preserve pinned revision" if pinned else "github",
+                    error_type=type(error).__name__,
+                )
                 if ref != "HEAD" or (repo, ref) in state.get("_repository_revisions", {}):
                     return (
                         "Error: Search unavailable for the pinned "
@@ -262,11 +406,14 @@ def create_repository_tools(  # noqa: C901
                         "matches."
                     )
         elif ref != "HEAD":
+            _diagnostic("cache_unavailable", repo, ref, path, reason="Revision-specific search requires the local cache")
             return (
                 "Error: Revision-specific search requires the "
                 "repository cache; use repository_read_files "
                 "for exact revision reads."
             )
+        if repository_cache is None:
+            _diagnostic("cache_unavailable", repo, ref, path, reason="Local cache is not configured", fallback="github")
         # Current full-file evidence wins over either search index.
         cached_hits = []
         for (cached_repo, filename, cached_ref), (body, sha) in state.get("_repository_files", {}).items():
@@ -303,7 +450,7 @@ def create_repository_tools(  # noqa: C901
             usable = False
         if usable and not primary.lower().startswith(_ERRORS):
             result = (
-                "GitHub MCP search identified files:\n"
+                "GitHub search identified files:\n"
                 + primary[:6000]
                 + (
                     "\nUse repository_read_files to inspect them; "
@@ -312,10 +459,21 @@ def create_repository_tools(  # noqa: C901
                 )
             )
         elif remote.get("sourcebot_grep") is not None:
+            _diagnostic(
+                "github_search_fallback",
+                repo,
+                ref,
+                path,
+                reason=_provider_error(primary) or "No usable file paths; response is empty or not a file-hit list",
+                fallback="sourcebot",
+            )
             args = {"repo": f"github.com/hotstar/{repo}", "pattern": re.escape(query), "limit": 20}
             if path:
                 args["path"] = path
             fallback = call("sourcebot_grep", args)
+            _diagnostic(
+                "sourcebot_search_fallback", repo, ref, path, reason="failed" if _provider_error(fallback) else "completed"
+            )
             result = (
                 "GitHub search returned no usable paths; Sourcebot fallback executed.\n"
                 + "GitHub:\n"
@@ -331,7 +489,7 @@ def create_repository_tools(  # noqa: C901
             )
         else:
             result = (
-                "GitHub MCP search:\n"
+                "GitHub search:\n"
                 + primary[:6000]
                 + "\nNo Sourcebot fallback is configured. Refine the search or read known files directly."
             )
@@ -347,6 +505,9 @@ def create_repository_tools(  # noqa: C901
         try:
             return json.dumps(repository_cache.list_files(repo, snapshot(repo, ref), path, pattern, offset, limit))
         except RepositoryCacheError as error:
+            _diagnostic(
+                "cache_list_failed", repo, ref, path, reason=error, fallback="remote readers", error_type=type(error).__name__
+            )
             return f"Error: {error} Use remote repository readers for uncached revisions."
 
     def diff(repo: str, base_ref: str, head_ref: str = "HEAD", path: str = "") -> str:
@@ -356,6 +517,15 @@ def create_repository_tools(  # noqa: C901
         try:
             return repository_cache.diff(repo, snapshot(repo, base_ref), snapshot(repo, head_ref), path)
         except RepositoryCacheError as error:
+            _diagnostic(
+                "cache_diff_failed",
+                repo,
+                head_ref,
+                path,
+                reason=error,
+                fallback="remote diff readers",
+                error_type=type(error).__name__,
+            )
             return f"Error: {error} Use remote PR/diff readers for uncached revisions; no local fetch is performed."
 
     return [
@@ -365,7 +535,7 @@ def create_repository_tools(  # noqa: C901
             description=(
                 "Preferred code/wiki reader. Batch up to six "
                 "paths. Uses shared local Git objects first, "
-                "GitHub MCP then Sourcebot fallback. HEAD "
+                "Direct GitHub PAT, then GitHub MCP and Sourcebot fallback. HEAD "
                 "pins the default-branch commit per "
                 "investigation; historical refs never switch "
                 "a shared checkout. Returns numbered excerpts "

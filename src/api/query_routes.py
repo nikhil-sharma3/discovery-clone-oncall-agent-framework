@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from flask import Response, jsonify, render_template, request, stream_with_context
 
 from src.agents.agent_routing_config import AGENT_CATALOG, ALLOWED_KEYS
-from src.agents.thread_context import build_thread_query
+from src.agents.thread_context import build_thread_query, compact_thread, validated_note
 from src.api.query_jobs import JobCapacityError, JobConflictError, QueryJobs
 from src.api.types import AgentFlask
 from src.settings import setting
@@ -36,6 +36,7 @@ def prepare_thread_question(body: dict) -> tuple[str, dict]:
     if not isinstance(history, list) or len(history) > MAX_THREAD_MESSAGES:
         raise ValueError(f"thread_history must contain at most {MAX_THREAD_MESSAGES} messages; start a new thread")
     transcript = []
+    notes = {}
     characters = len(question)
     for message in history:
         if (
@@ -49,15 +50,24 @@ def prepare_thread_question(body: dict) -> tuple[str, dict]:
         content = message["content"].strip()
         characters += len(content)
         transcript.append(f"[{message['role']}]: {content}")
+        if message["role"] == "assistant" and message.get("investigation_context") is not None:
+            notes[len(transcript) - 1] = validated_note(message["investigation_context"])
     if characters > MAX_THREAD_CHARACTERS:
         raise ValueError(f"Conversation exceeds {MAX_THREAD_CHARACTERS} characters; start a new thread")
+    compact, replaced = compact_thread(transcript, notes)
+    context_characters = len(question) + sum(map(len, compact))
     if transcript:
-        question = build_thread_query(question, transcript)
+        question = build_thread_query(question, transcript, notes)
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     return (
         f"Current time: {now}. Use this as the reference for relative time calculations, not as a historical cutoff. "
         f"Live reads made during this investigation are current evidence.\n\n{question}",
-        {"previous_messages": len(history), "approx_context_tokens": (characters + 3) // 4},
+        {
+            "previous_messages": len(history),
+            "approx_context_tokens": (context_characters + 3) // 4,
+            "messages_compacted": replaced,
+            "original_context_tokens": (characters + 3) // 4,
+        },
     )
 
 

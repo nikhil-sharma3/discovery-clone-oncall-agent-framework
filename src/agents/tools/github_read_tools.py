@@ -1,0 +1,186 @@
+"""PAT-first read resources, with explicit MCP fallback and cached full evidence."""
+
+import hashlib
+import json
+from dataclasses import replace
+from typing import Literal, get_args
+
+from pydantic import BaseModel, Field
+
+from src.agents.agent_context import AgentRole
+from src.agents.tools.tool_def import ToolDef
+from src.integrations.repository_diagnostics import repository_diagnostic
+from src.llm.run_context import current_request_context
+
+
+class GitHubResourceInput(BaseModel):
+    repo: str
+    resource: Literal[
+        "repository",
+        "commit",
+        "commit_status",
+        "hooks",
+        "workflows",
+        "branches",
+        "releases",
+        "tags",
+        "pull_requests",
+        "pull_request",
+        "pr_files",
+        "pr_comments",
+        "pr_review_comments",
+        "pr_reviews",
+        "pr_diff",
+    ]
+    number: int | None = Field(default=None, ge=1)
+    ref: str = Field(default="HEAD", max_length=200)
+    page: int = Field(default=1, ge=1)
+    per_page: int = Field(default=20, ge=1, le=50)
+
+
+def _fallback_response(reason, result):
+    failed = (
+        result.lstrip().lower().startswith(("error", "tool error", "mcp tool reported an error", "authentication required"))
+    )
+    prefix = "Error: " if failed else ""
+    return prefix + f"PAT read failed: {reason}\nGitHub MCP fallback:\n" + result
+
+
+def create_github_read_tools(client, mcp_tools):
+    remote = {tool.name: tool for tool in mcp_tools}
+
+    def read(**args):
+        try:
+            raw, more = client.read_resource(**args)
+            # Hook config can contain sensitive settings; never expose it to agents.
+            if args["resource"] == "hooks":
+                raw = json.dumps(
+                    {
+                        "config_redacted": True,
+                        "hooks": [
+                            {
+                                key: item[key]
+                                for key in ("id", "name", "active", "events", "created_at", "updated_at")
+                                if key in item
+                            }
+                            for item in json.loads(raw)
+                        ],
+                    }
+                )
+            context = current_request_context.get(None)
+            key = "github-rest-" + hashlib.sha256(raw.encode()).hexdigest()[:24]
+            if context is not None:
+                context.request_state.setdefault("_evidence_outputs", {})[key] = raw
+            return json.dumps(
+                {
+                    "provider": "github_pat",
+                    "page": args["page"],
+                    "has_next_page": more,
+                    "characters": len(raw),
+                    "evidence_id": key if context else None,
+                    "excerpt": raw[:12000],
+                    "excerpt_shortened": len(raw) > 12000,
+                    "read_more": (
+                        "Use read_investigation_evidence with evidence_id and offset/pattern; "
+                        "full response retained for this investigation."
+                    ),
+                }
+            )
+        except Exception as error:
+            resource = args["resource"]
+            fallback = (
+                remote.get("github_get_commit")
+                if resource == "commit"
+                else remote.get("github_pull_request_read")
+                if resource in {"pull_request", "pr_files", "pr_comments", "pr_review_comments", "pr_reviews", "pr_diff"}
+                else None
+            )
+            reason = repository_diagnostic(str(error), client._token)
+            if fallback is None:
+                return (
+                    f"Error: GitHub PAT read failed ({type(error).__name__}): {reason}. "
+                    "No equivalent MCP fallback is configured."
+                )
+            fallback_args = {"owner": "hotstar", "repo": args["repo"]}
+            if resource == "commit":
+                fallback_args["sha"] = args["ref"]
+            else:
+                fallback_args.update(
+                    {
+                        "pullNumber": args["number"],
+                        "method": {
+                            "pull_request": "get",
+                            "pr_files": "get_files",
+                            "pr_comments": "get_comments",
+                            "pr_review_comments": "get_review_comments",
+                            "pr_reviews": "get_reviews",
+                            "pr_diff": "get_diff",
+                        }[resource],
+                    }
+                )
+            return _fallback_response(reason, fallback.invoke(fallback_args))
+
+    return [
+        ToolDef(
+            name="github_read",
+            description=(
+                "PAT-first GET-only GitHub reads: repository/commit metadata, commit statuses, hooks metadata, workflows, "
+                "branches/releases/tags and PR details/files/review comments/diffs. Complete responses are kept as "
+                "request-local evidence; read further excerpts using read_investigation_evidence. Follow has_next_page. "
+                "GitHub MCP is only a fallback after a failed PAT read; missing PAT uses the available MCP equivalent. "
+                "No write operation is exposed."
+            ),
+            func=read,
+            args_schema=GitHubResourceInput,
+            agent_roles=list(get_args(AgentRole)),
+        )
+    ]
+
+
+_PAT_NAMES = {
+    "github_get_file_contents",
+    "github_search_code",
+    "github_get_commit",
+    "github_pull_request_read",
+    "github_list_branches",
+    "github_list_commits",
+    "github_list_tags",
+    "github_list_releases",
+    "github_list_pull_requests",
+}
+
+
+def pat_first_github_tools(tools, client):
+    result = []
+    for tool in tools:
+        if tool.name not in _PAT_NAMES:
+            result.append(tool)
+            continue
+
+        def invoke(_tool=tool, **args):
+            try:
+                raw = client.named(_tool.name, args)
+                run = current_request_context.get(None)
+                evidence_id = "github-rest-" + hashlib.sha256(raw.encode()).hexdigest()[:24]
+                if run is not None:
+                    run.request_state.setdefault("_evidence_outputs", {})[evidence_id] = raw
+                if len(raw) <= 12000:
+                    return raw
+                return json.dumps(
+                    {
+                        "provider": "github_pat",
+                        "excerpt": raw[:12000],
+                        "characters": len(raw),
+                        "excerpt_shortened": True,
+                        "evidence_id": evidence_id if run else None,
+                        "read_more": "Use read_investigation_evidence; complete response is retained for this investigation.",
+                    }
+                )
+            except Exception as error:
+                reason = repository_diagnostic(str(error), client._token)
+                return _fallback_response(reason, _tool.invoke(args))
+
+        result.append(
+            replace(tool, func=invoke, description="PAT-first GET reader; GitHub MCP only on PAT failure. " + tool.description)
+        )
+    return result

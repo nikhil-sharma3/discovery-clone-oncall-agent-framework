@@ -245,7 +245,7 @@
         const saved = JSON.parse(sessionStorage.getItem(storageKey) || "[]");
         if (Array.isArray(saved) && saved.every(message =>
           ["user", "assistant"].includes(message?.role) && typeof message.content === "string")) {
-          threadHistory = saved.map(({ role, content, query_id }) => ({ role, content, query_id }));
+          threadHistory = saved.map(({ role, content, query_id, investigation_context }) => ({ role, content, query_id, investigation_context }));
         }
       } catch (_error) { /* Browser storage may be unavailable; keep this tab in memory. */ }
       const pendingKey = "core-oncall-playground-pending-v1";
@@ -577,6 +577,7 @@
         }
         if (data.query_id) addChip(`Query · ${data.query_id.slice(0, 8)}`);
         if (data.thread_context?.previous_messages) addChip(`${data.thread_context.previous_messages} prior messages included`);
+        if (data.thread_context?.messages_compacted) addChip(`${data.thread_context.messages_compacted} older replies compacted · ~${data.thread_context.approx_context_tokens} context tokens`);
         metaBox.dataset.visible = "true";
 
         const { llm_requests: _llmRequests, ...tokenSummary } = data.token_usage || {};
@@ -592,6 +593,7 @@
           investigation: data.investigation,
           research_budget: data.research_budget,
           thread_context: data.thread_context,
+          investigation_context: data.investigation_context,
           error: data.error,
         }, null, 2);
         detailsContent.textContent = lastRunDetails;
@@ -633,7 +635,7 @@
         metaBox.dataset.visible = "false";
         details.dataset.visible = "false";
 
-        const payload = { question, thread_history: threadHistory.map(({ role, content }) => ({ role, content })) };
+        const payload = { question, thread_history: threadHistory.map(({ role, content, investigation_context }) => ({ role, content, investigation_context })) };
         if (agentRoleField.value) payload.agent_role = agentRoleField.value;
 
         try {
@@ -657,7 +659,7 @@
           }
           const text = typeof data.response === "string" ? data.response : JSON.stringify(data.response ?? data, null, 2);
           if (!data.error && text.trim() && !threadHistory.some(message => message.query_id === data.query_id)) {
-            threadHistory.push({ role: "user", content: question }, { role: "assistant", content: text, query_id: data.query_id });
+            threadHistory.push({ role: "user", content: question }, { role: "assistant", content: text, query_id: data.query_id, investigation_context: data.investigation_context });
             saveThread();
             questionField.value = "";
           }

@@ -1,3 +1,13 @@
+GitHub Actions failures: use github_actions_read for the linked run/job and failed
+step log before reading workflow source. GITHUB_PAT powers this REST reader even
+when GitHub MCP advertises no Actions tools. A PAT permission grant is not proof
+that a read succeeded: attempt the reader and report its actual result. Use the
+run's head_sha for matching workflow/Makefile/source; HEAD may have changed.
+Compare other runs only when recurrence matters. Log excerpts are bounded windows,
+not full log coverage; inspect another byte window if the first error is outside
+it. Never rerun/cancel/dispatch or modify workflow, status or webhook without the
+user explicitly confirming that specific write. No write tool is exposed here.
+
 Deployment investigation context
 
 Use EKS MCP for current cluster state. A running pod's container image and imageID
@@ -114,3 +124,8 @@ Nonproduction:
 Shared nonprod/load cluster usage means cluster name alone may not distinguish
 the requested environment; resolve the workload/namespace and configuration.
 Do not extrapolate namespaces or service placement to clusters not listed here.
+
+If a required integration is genuinely absent, mark its check blocked with
+missing_capability (for example github_actions). This is checked against the
+server catalog without a tool call. Do not invent a successful tool-access
+check, cite unrelated file reads, or repeatedly reword a rejected checklist.

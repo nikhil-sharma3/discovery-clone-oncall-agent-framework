@@ -26,8 +26,15 @@ def _successful_evidence(tool_calls: list[dict], evidence_tools: set[str]) -> li
     for call in tool_calls:
         if call.get("tool") not in evidence_tools:
             continue
+        if call.get("tool") in {
+            "search_knowledge",
+            "save_learning",
+            "update_investigation",
+            "read_investigation_evidence",
+        } or str(call.get("tool", "")).startswith("delegate_to_"):
+            continue
         output = str(call.get("output") or "").strip()
-        if not output or output.lower().startswith(("error:", "tool error")):
+        if not output or output.lower().startswith(("error:", "tool error", "authentication required", "unauthorized")):
             continue
         if call.get("tool") == "fetch_urls":
             try:
@@ -39,6 +46,7 @@ def _successful_evidence(tool_calls: list[dict], evidence_tools: set[str]) -> li
         evidence.append(
             {
                 "tool": call.get("tool"),
+                "input": call.get("input") or {},
                 "output": output[:2_000],
             }
         )
@@ -67,7 +75,7 @@ async def _review_learning(
     solution: str,
     evidence: list[dict],
 ) -> None:
-    context = AgentRunContext(request_state={}, tool_calls_log=[])
+    context = AgentRunContext(request_state={"_learning_evidence": evidence}, tool_calls_log=[])
     context_token = current_request_context.set(context)
     tracker, tracker_token = bind_token_tracker()
     hooks = LLMUsageAuditHooks()
@@ -96,7 +104,8 @@ async def _review_learning(
             (
                 "The approved-learning search confirmed there is no similar "
                 "learning. Decide whether this investigation established a concrete, "
-                "reusable platform finding with a root cause and resolution. If so, "
+                "reusable hard fact directly supported by the supplied source evidence. No assumptions "
+                "or inferred root causes. Cite each fact with an exact quote and its tool name. If so, "
                 "call save_learning exactly once. Otherwise do not call it. Do not "
                 "search again and never save blocked investigations, one-off query "
                 "results, tool failures, or hedge-only conclusions.\n\n"

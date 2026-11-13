@@ -75,7 +75,7 @@ class RepositoryEvidence(unittest.TestCase):
         output = self.tools["repository_search"].invoke(
             {"repo": "um-token-validator", "query": "enabled_platforms", "path": "wiki"}
         )
-        self.assertIn("GitHub MCP search identified files", output)
+        self.assertIn("GitHub search identified files", output)
         q = self.search.call_args.args[0]["query"]
         self.assertIn("repo:hotstar/um-token-validator", q)
         self.assertIn("path:wiki", q)
