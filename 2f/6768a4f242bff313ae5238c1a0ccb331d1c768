@@ -1,0 +1,26 @@
+src/agents/context/core.md
+  s_192641f25be75f::t_fa8bdf5f567e90 1-70
+src/agents/agent_routing_config.py
+  s_192641f25be75f::t_fa8bdf5f567e90 297-298
+  s_192641f25be75f::t_93ba4087bb128e 299
+docs/core-architecture-sources.md
+  s_192641f25be75f::t_93ba4087bb128e 1-57
+.gitignore
+  s_192641f25be75f::t_59f0b0e66f7850 44
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "2f6768a4f242bff313ae5238c1a0ccb331d1c768",
+  "prompts": {},
+  "sessions": {
+    "s_192641f25be75f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a2db-624b-72e0-8f77-be55ca019426",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
