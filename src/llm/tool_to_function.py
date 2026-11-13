@@ -55,7 +55,12 @@ def to_function_tool(  # noqa: C901
         selected_names = selection.get(tool_selection_scope)
         if selected_names is None:
             selected_names = select_mcp_tool_names("", [tool.name])
-        return tool.name in selected_names
+        # Schemas discovered by one teammate are available to collaborators on
+        # the same request, without changing their bound tools or access policy.
+        return (
+            tool.name in selected_names
+            or tool.name in request_state.get("_mcp_activated_tools", set())
+        )
 
     return FunctionTool(
         name=tool.name,

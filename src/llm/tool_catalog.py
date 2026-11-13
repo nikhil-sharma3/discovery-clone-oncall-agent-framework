@@ -34,6 +34,10 @@ def create_tool_catalog(tools: list[ToolDef], scope: str) -> ToolDef:
             scope, select_mcp_tool_names("", list(catalog)),
         )
         selected.update(activate)
+        # Discovery is request-wide: a collaborating agent may need a schema
+        # first discovered by CORE or another teammate. Each agent still has
+        # its own bound tool set and access checks in to_function_tool.
+        state.setdefault("_mcp_activated_tools", set()).update(activate)
         needle = search.casefold().strip()
         matches = [
             {"name": name, "provider": mcp_provider_for_tool(name), "description": tool.description[:180]}
@@ -54,7 +58,8 @@ def create_tool_catalog(tools: list[ToolDef], scope: str) -> ToolDef:
         description=(
             "Search the complete permitted read-only tool catalogue by name/provider/description. "
             "Use an empty search and pagination to browse all tools. Activate exact names to load their schemas "
-            "on the next turn; names are not restricted by the wording of the investigation. "
+            "on the next turn for this agent and collaborating agents that have the tool bound; "
+            "names are not restricted by the wording of the investigation. "
             "If a needed tool is not currently bound, discover and activate it before claiming it is unavailable."
         ),
         args_schema=DiscoverToolsInput,
