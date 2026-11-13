@@ -2,7 +2,7 @@
 
 import logging
 
-from flask import jsonify, request
+from flask import jsonify, render_template, request
 
 from src.api.types import AgentFlask
 
@@ -22,6 +22,10 @@ def _pagination() -> tuple[int, int] | None:
 
 
 def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
+    @app.get("/learnings/review")
+    def learning_review():
+        return render_template("learnings.html")
+
     memory_db = app.services.memory_db_manager.get()
     if memory_db is None:
 
@@ -95,8 +99,6 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
                     "message": f"Learning {status}",
                 }
             )
-        except ValueError as error:
-            return jsonify({"error": str(error)}), 400
         except ValueError as error:
             return jsonify({"error": str(error)}), 400
         except Exception:

@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f4f3ef">
+  <title>Learning review · CORE On-call Agent</title>
+  <style>
+    :root { --ink:#203027; --muted:#69776e; --line:#dfe4df; --paper:#f4f3ef;
+      --green:#176b55; --soft:#eaf4ef; --lime:#d7f06a; --red:#a33d30; }
+    * { box-sizing:border-box; }
+    body { margin:0; color:var(--ink); background:radial-gradient(ellipse at 12% 0%,#d7f06335,transparent 34rem),var(--paper);
+      font:15px/1.55 Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+    button,input,select { font:inherit; }
+    button,a,input,select { -webkit-tap-highlight-color:transparent; }
+    button { cursor:pointer; }
+    button:disabled { cursor:not-allowed; opacity:.45; }
+    :focus-visible { outline:3px solid #7cb69f; outline-offset:3px; }
+    [hidden] { display:none!important; }
+    .shell { width:min(1180px,calc(100% - 40px)); margin:auto; padding:34px 0 56px; }
+    .topbar,.brand,nav,.toolbar,.actions,.pagination,.list-heading { display:flex; align-items:center; gap:12px; }
+    .topbar { justify-content:space-between; margin-bottom:42px; }
+    .brand { font-weight:760; letter-spacing:-.03em; }
+    .brand-mark { display:grid; place-items:center; width:34px; height:34px; border-radius:11px; background:var(--ink); color:var(--lime); }
+    nav a { color:var(--muted); text-decoration:none; padding:8px 12px; border-radius:9px; font-size:13px; }
+    nav a[aria-current] { background:var(--ink); color:white; }
+    .eyebrow { color:var(--green); font-size:12px; font-weight:750; letter-spacing:.12em; text-transform:uppercase; margin:0 0 8px; }
+    h1 { font-size:clamp(32px,5vw,48px); line-height:1.1; letter-spacing:-.05em; margin:0; }
+    .intro { color:var(--muted); margin:12px 0 26px; max-width:680px; }
+    .toolbar { flex-wrap:wrap; margin-bottom:18px; }
+    .field { display:flex; flex-direction:column; gap:5px; }
+    label,.label { font-size:12px; font-weight:650; color:var(--muted); }
+    input[type=text],select { min-height:40px; border:1px solid var(--line); border-radius:9px; padding:8px 12px; background:white; color:var(--ink); }
+    input[type=checkbox] { width:17px; height:17px; accent-color:var(--green); cursor:pointer; flex-shrink:0; }
+    .toolbar button { align-self:flex-end; }
+    button { border:1px solid var(--line); border-radius:9px; background:white; color:var(--ink); padding:9px 13px; font-weight:650; font-size:13px; }
+    button:hover:not(:disabled) { background:#f2f6f1; }
+    button.primary { background:var(--green); border-color:var(--green); color:white; }
+    button.primary:hover:not(:disabled) { background:#10523f; }
+    button.reject { color:var(--red); }
+    .notice { padding:12px 15px; border:1px solid #c8dfd1; border-radius:10px; background:var(--soft); margin-bottom:18px; white-space:pre-wrap; }
+    .notice[data-error=true] { background:#fff0ee; border-color:#e9c6bf; color:#813326; }
+    .workspace { display:grid; grid-template-columns:360px minmax(0,1fr); gap:18px; align-items:start; }
+    .panel { min-width:0; border:1px solid var(--line); border-radius:18px; background:white; overflow:hidden; box-shadow:0 18px 48px #202f270a; }
+    .list-heading { padding:16px; justify-content:space-between; border-bottom:1px solid var(--line); }
+    .list-heading h2 { font-size:14px; margin:0; }
+    .select-page { display:flex; align-items:center; gap:7px; white-space:nowrap; }
+    .bulk { padding:12px 16px; background:#f9faf7; border-bottom:1px solid var(--line); }
+    .bulk .actions { gap:7px; margin-top:8px; }
+    .bulk p { margin:0; color:var(--muted); font-size:12px; }
+    #learning-list { max-height:620px; overflow:auto; }
+    .learning-row { display:flex; align-items:flex-start; gap:10px; padding:14px 16px; border-bottom:1px solid #edf0ed; }
+    .learning-row[data-active=true] { background:var(--soft); box-shadow:inset 3px 0 var(--green); }
+    .learning-row input { margin-top:4px; }
+    .row-open { padding:0; border:0; background:none!important; text-align:left; flex:1; min-width:0; font-weight:400; }
+    .row-title { font-size:14px; font-weight:700; line-height:1.4; overflow-wrap:anywhere; }
+    .row-meta { color:var(--muted); font-size:11px; margin:7px 0; overflow-wrap:anywhere; }
+    .badge { display:inline-block; border-radius:20px; padding:3px 8px; font-size:11px; font-weight:700; background:#f0f3ef; color:var(--muted); }
+    .badge[data-status=approved] { background:var(--soft); color:var(--green); }
+    .badge[data-status=pending] { background:#fff4d6; color:#87651f; }
+    .badge[data-status=rejected] { background:#fff0ee; color:var(--red); }
+    .badge.legacy { margin-left:5px; background:#fff0ee; color:var(--red); }
+    .pagination { justify-content:space-between; padding:13px 16px; color:var(--muted); font-size:12px; }
+    .pagination .actions { gap:6px; }
+    .pagination button { padding:5px 10px; }
+    .empty { padding:60px 24px; text-align:center; color:var(--muted); }
+    .empty h2 { margin:0 0 8px; color:var(--ink); font-size:19px; }
+    .empty p { font-size:13px; margin:0; }
+    .detail { padding:25px; min-height:480px; overflow-wrap:anywhere; }
+    .detail h2 { margin:12px 0; font-size:24px; line-height:1.25; letter-spacing:-.025em; }
+    .detail h3 { font-size:14px; margin:23px 0 8px; }
+    .detail p { white-space:pre-wrap; }
+    .detail-meta { color:var(--muted); font-size:12px; }
+    .detail-actions { padding-bottom:20px; border-bottom:1px solid var(--line); margin:18px 0; }
+    .fact { border:1px solid var(--line); border-radius:12px; padding:16px; margin-top:13px; }
+    .fact p { margin:0 0 13px; font-size:14px; }
+    .tool { font:11px/1.5 ui-monospace,SFMono-Regular,monospace; color:var(--green); }
+    blockquote { margin:8px 0 12px; padding:10px 13px; border-left:3px solid #a6cbb7; background:#f6f9f4;
+      white-space:pre-wrap; font-size:12px; color:#48584e; }
+    details { margin:9px 0; font-size:12px; }
+    summary { cursor:pointer; color:var(--muted); }
+    pre { font:12px/1.6 ui-monospace,SFMono-Regular,monospace; white-space:pre-wrap; overflow-wrap:anywhere; background:#f5f7f3; padding:12px; border-radius:9px; }
+    .source-link { color:var(--green); font-size:12px; }
+    @media(max-width:800px) { .workspace { grid-template-columns:1fr; } #learning-list { max-height:370px; }
+      .shell { width:calc(100% - 24px); padding-top:20px; } .topbar { gap:15px; flex-wrap:wrap; margin-bottom:28px; }
+      nav { gap:2px; } .detail { padding:20px; } }
+  </style>
+</head>
+<body>
+<main class="shell">
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark">C</span>CORE On-call Agent</div>
+    <nav aria-label="Workbench"><a href="{{ request.script_root }}/playground">Playground</a>
+      <a href="{{ request.script_root }}/learnings/review" aria-current="page">Learnings</a></nav>
+  </header>
+  <p class="eyebrow">Shared knowledge</p>
+  <h1>Review what we learn.</h1>
+  <p class="intro">Check the facts and their source evidence. Approve useful findings for future investigations, or reject what should not be retained.</p>
+  <form class="toolbar" id="filters">
+    <div class="field"><label for="status-filter">Status</label><select id="status-filter">
+      <option value="pending">Pending review</option><option value="approved">Approved</option>
+      <option value="rejected">Rejected</option><option value="">All statuses</option></select></div>
+    <div class="field"><label for="scope-filter">Knowledge scope</label><input id="scope-filter" type="text" placeholder="All scopes" maxlength="256"></div>
+    <button type="submit" id="refresh">Refresh</button>
+  </form>
+  <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+  <section class="workspace" aria-label="Learning review">
+    <div class="panel">
+      <div class="list-heading"><h2 id="result-count">Learnings</h2>
+        <label class="select-page"><input id="select-page" type="checkbox" disabled>Select page</label></div>
+      <div class="bulk"><p id="selection-count">Nothing selected</p>
+        <div class="actions"><button class="primary" id="approve-selected" disabled>Approve selected</button>
+          <button class="reject" id="reject-selected" disabled>Reject selected</button></div>
+        <p id="selection-hint" hidden style="margin-top:8px">Approval requires checked source evidence for every selected learning.</p>
+      </div>
+      <div id="learning-list" aria-live="polite"><div class="empty">Loading learnings…</div></div>
+      <div class="pagination"><span id="page-info">—</span><div class="actions">
+        <button id="previous" aria-label="Previous page" disabled>←</button>
+        <button id="next" aria-label="Next page" disabled>→</button></div></div>
+    </div>
+    <div class="panel"><div class="detail" id="detail"><div class="empty">
+      <h2>Select a learning</h2><p>Its facts, scope and evidence will appear here.</p></div></div></div>
+  </section>
+</main>
+<script>
+(() => {
+  "use strict";
+  const root = {{ request.script_root | tojson }};
+  const api = root + "/learnings";
+  const $ = id => document.getElementById(id);
+  const pageSize = 25;
+  let rows = [], total = 0, offset = 0, active = null, busy = false, generation = 0, loadError = "";
+  const selected = new Set();
+  function node(tag, text, className) {
+    const item = document.createElement(tag);
+    if (text !== undefined) item.textContent = String(text);
+    if (className) item.className = className;
+    return item;
+  }
+  function message(text, error = false) {
+    $("notice").textContent = text;
+    $("notice").dataset.error = String(error);
+    $("notice").hidden = !text;
+  }
+  function date(value) {
+    const parsed = new Date(value);
+    return value && !Number.isNaN(parsed.valueOf()) ? parsed.toLocaleString() : "Unknown time";
+  }
+  function checked(row) { return row.provenance?.evidence_checked === true; }
+  function badge(status) {
+    const item = node("span", status || "Unknown status", "badge");
+    item.dataset.status = status;
+    return item;
+  }
+  function controls() {
+    const chosen = rows.filter(row => selected.has(row.memory_id));
+    const unverified = chosen.some(row => !checked(row));
+    $("selection-count").textContent = chosen.length ? chosen.length + " selected on this page" : "Nothing selected";
+    $("selection-hint").hidden = !unverified;
+    $("approve-selected").disabled = busy || unverified || !chosen.some(row => row.status !== "approved");
+    $("reject-selected").disabled = busy || !chosen.some(row => row.status !== "rejected");
+    $("select-page").disabled = busy || !rows.length;
+    $("select-page").checked = !!rows.length && chosen.length === rows.length;
+    $("select-page").indeterminate = chosen.length > 0 && chosen.length < rows.length;
+    $("previous").disabled = busy || offset === 0;
+    $("next").disabled = busy || offset + rows.length >= total;
+    for (const id of ["status-filter", "scope-filter", "refresh"]) $(id).disabled = busy;
+  }
+  function renderList() {
+    const list = $("learning-list");
+    list.replaceChildren();
+    if (!rows.length) {
+      const empty = node("div", undefined, "empty");
+      empty.append(node("h2", loadError ? "Review unavailable" : "No " + ($("status-filter").value || "matching") + " learnings"),
+        node("p", loadError ? "The learning list could not be loaded. See the message above, then try Refresh." :
+          "New source-backed findings appear after an investigation proposes them."));
+      list.append(empty);
+    }
+    for (const row of rows) {
+      const container = node("div", undefined, "learning-row");
+      container.dataset.active = String(active === row.memory_id);
+      container.dataset.id = row.memory_id;
+      const checkbox = node("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = selected.has(row.memory_id);
+      checkbox.disabled = busy;
+      checkbox.setAttribute("aria-label", "Select " + row.title);
+      checkbox.addEventListener("change", () => {
+        if (checkbox.checked) selected.add(row.memory_id); else selected.delete(row.memory_id);
+        controls();
+      });
+      const open = node("button", undefined, "row-open");
+      open.setAttribute("aria-pressed", String(active === row.memory_id));
+      open.append(node("div", row.title || "Untitled learning", "row-title"),
+        node("div", [row.category, row.db_key, date(row.created_at)].filter(Boolean).join(" · "), "row-meta"),
+        badge(row.status));
+      if (!checked(row)) open.append(node("span", "Evidence missing", "badge legacy"));
+      open.addEventListener("click", () => {
+        active = row.memory_id;
+        for (const item of list.children) {
+          const isActive = item.dataset.id === active;
+          item.dataset.active = String(isActive);
+          item.querySelector("button")?.setAttribute("aria-pressed", String(isActive));
+        }
+        renderDetail();
+      });
+      container.append(checkbox, open);
+      list.append(container);
+    }
+    $("result-count").textContent = total + (total === 1 ? " learning" : " learnings");
+    $("page-info").textContent = total ? `${offset + 1}–${offset + rows.length} of ${total}` : "0 results";
+    controls();
+  }
+  function addSource(parent, source) {
+    if (!source || typeof source !== "object") return;
+    if (typeof source.url === "string") {
+      try {
+        const url = new URL(source.url);
+        if (["https:", "http:"].includes(url.protocol)) {
+          const link = node("a", "Open source ↗", "source-link");
+          link.href = url.href; link.target = "_blank"; link.rel = "noopener noreferrer";
+          parent.append(link);
+        }
+      } catch (_) { /* Source text remains available below. */ }
+    }
+    const details = node("details");
+    details.append(node("summary", "Source details"), node("pre", JSON.stringify(source, null, 2)));
+    parent.append(details);
+  }
+  function renderDetail() {
+    const panel = $("detail"), row = rows.find(item => item.memory_id === active);
+    panel.replaceChildren();
+    if (!row) {
+      const empty = node("div", undefined, "empty");
+      empty.append(node("h2", "Select a learning"), node("p", "Its facts, scope and evidence will appear here."));
+      panel.append(empty); return;
+    }
+    panel.append(badge(row.status), node("h2", row.title || "Untitled learning"),
+      node("div", [row.category, "Scope: " + (row.db_key || "unspecified"), "Created: " + date(row.created_at)].join(" · "), "detail-meta"));
+    const actions = node("div", undefined, "actions detail-actions");
+    for (const [status, label, css] of [["approved", "Approve", "primary"], ["rejected", "Reject", "reject"]]) {
+      const button = node("button", label, css);
+      button.disabled = busy || row.status === status || (status === "approved" && !checked(row));
+      button.addEventListener("click", () => decide([row], status));
+      actions.append(button);
+    }
+    panel.append(actions);
+    if (!checked(row)) panel.append(node("p", "This learning has no checked investigation evidence. It can be rejected, but cannot be approved.", "notice"));
+    if (row.when_to_use) panel.append(node("h3", "When to use"), node("p", row.when_to_use));
+    const provenance = row.provenance || {};
+    if (provenance.observed_at) panel.append(node("p", "Evidence observed: " + date(provenance.observed_at), "detail-meta"));
+    const facts = Array.isArray(provenance.facts) ? provenance.facts.filter(fact => fact && typeof fact === "object") : [];
+    if (facts.length) {
+      panel.append(node("h3", "Facts & supporting evidence"));
+      for (const fact of facts) {
+        const card = node("section", undefined, "fact");
+        card.append(node("p", fact.statement || ""));
+        for (const citation of (Array.isArray(fact.evidence) ? fact.evidence : []).filter(item => item && typeof item === "object")) {
+          card.append(node("div", citation.tool || "Source", "tool"), node("blockquote", citation.quote || ""));
+          addSource(card, citation.source);
+        }
+        panel.append(card);
+      }
+    } else panel.append(node("h3", "Stored content"), node("pre", row.content || "No stored content"));
+    panel.append(node("p", "Learning ID: " + row.memory_id, "detail-meta"));
+  }
+  async function request(url, options = {}) {
+    const response = await fetch(url, {cache: "no-store", ...options});
+    let data;
+    try { data = await response.json(); } catch (_) { throw new Error("The service returned an unreadable response. Please retry."); }
+    if (!response.ok) throw new Error(typeof data.error === "string" ? data.error : "Request failed (" + response.status + ").");
+    return data;
+  }
+  async function load(clearMessage = true) {
+    const ticket = ++generation;
+    busy = true; controls(); renderDetail();
+    if (clearMessage) message("");
+    $("learning-list").setAttribute("aria-busy", "true");
+    try {
+      const params = new URLSearchParams({limit: String(pageSize), offset: String(offset)});
+      if ($("status-filter").value) params.set("status", $("status-filter").value);
+      if ($("scope-filter").value.trim()) params.set("db_key", $("scope-filter").value.trim());
+      const data = await request(api + "?" + params);
+      if (ticket !== generation) return;
+      if (!Array.isArray(data.learnings)) throw new Error("The service returned an invalid learning list.");
+      rows = data.learnings; total = Number(data.total) || 0; loadError = "";
+      for (const id of selected) if (!rows.some(row => row.memory_id === id)) selected.delete(id);
+      if (!rows.some(row => row.memory_id === active)) active = rows[0]?.memory_id || null;
+    } catch (error) {
+      if (ticket !== generation) return;
+      rows = []; total = 0; active = null; loadError = error.message; selected.clear(); message(error.message, true);
+    } finally {
+      if (ticket === generation) {
+        busy = false; $("learning-list").setAttribute("aria-busy", "false"); renderList(); renderDetail();
+      }
+    }
+  }
+  async function decide(items, status) {
+    if (busy) return;
+    const targets = items.filter(row => row.status !== status);
+    if (!targets.length) return;
+    if (status === "approved" && targets.some(row => !checked(row))) {
+      message("Select only learnings with checked source evidence to approve.", true); return;
+    }
+    busy = true; controls(); renderList(); renderDetail(); message("");
+    const failed = []; let done = 0;
+    for (const row of targets) {
+      try {
+        await request(api + "/" + encodeURIComponent(row.memory_id), {
+          method: "PATCH", headers: {"Content-Type": "application/json"}, body: JSON.stringify({status})
+        });
+        selected.delete(row.memory_id); done++;
+      } catch (error) { failed.push((row.title || row.memory_id) + ": " + error.message); }
+    }
+    offset = 0;
+    await load(false);
+    const summary = `${done} learning${done === 1 ? "" : "s"} ${status}.`;
+    const refreshError = $("notice").dataset.error === "true" ? $("notice").textContent : "";
+    message([summary, ...failed, refreshError].filter(Boolean).join("\n"), !!failed.length || !!refreshError);
+  }
+  $("filters").addEventListener("submit", event => { event.preventDefault(); offset = 0; selected.clear(); load(); });
+  $("status-filter").addEventListener("change", () => { offset = 0; selected.clear(); load(); });
+  $("select-page").addEventListener("change", event => {
+    selected.clear(); if (event.target.checked) for (const row of rows) selected.add(row.memory_id);
+    renderList();
+  });
+  $("approve-selected").addEventListener("click", () => decide(rows.filter(row => selected.has(row.memory_id)), "approved"));
+  $("reject-selected").addEventListener("click", () => decide(rows.filter(row => selected.has(row.memory_id)), "rejected"));
+  $("previous").addEventListener("click", () => { offset = Math.max(0, offset - pageSize); selected.clear(); load(); });
+  $("next").addEventListener("click", () => { offset += pageSize; selected.clear(); load(); });
+  load();
+})();
+</script>
+</body>
+</html>

@@ -38,6 +38,9 @@
       .topbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 46px; }
       .brand { display: flex; align-items: center; gap: 12px; font-weight: 760; letter-spacing: -.03em; }
       .brand-mark { display: grid; width: 34px; height: 34px; place-items: center; border-radius: 11px; background: var(--ink); color: var(--lime); font-size: 14px; }
+      .workbench-nav { display: flex; align-items: center; gap: 8px; }
+      .workbench-nav a { color: var(--green); text-decoration: none; padding: 8px 12px; border-radius: 9px; font-size: 13px; }
+      .workbench-nav a[aria-current] { background: var(--ink); color: white; }
       .env-pill { display: inline-flex; align-items: center; gap: 8px; padding: 7px 11px; border: 1px solid var(--line); border-radius: 999px; background: rgb(255 255 255 / 72%); color: var(--muted); font-size: 12px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; }
       .env-dot { width: 7px; height: 7px; border-radius: 50%; background: #68a879; box-shadow: 0 0 0 3px rgb(104 168 121 / 15%); }
 
@@ -151,7 +154,10 @@
     <main class="shell">
       <header class="topbar">
         <div class="brand"><span class="brand-mark">C</span><span>CORE On-call Agent</span></div>
-        <span class="env-pill"><span class="env-dot"></span>Local playground</span>
+        <nav class="workbench-nav" aria-label="Workbench">
+          <a href="{{ request.script_root }}/playground" aria-current="page">Playground</a>
+          <a href="{{ request.script_root }}/learnings/review">Learnings</a>
+        </nav>
       </header>
 
       <section class="intro" aria-labelledby="page-title">
