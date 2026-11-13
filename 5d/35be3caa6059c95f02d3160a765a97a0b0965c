@@ -1,0 +1,25 @@
+tests/test_database_connection.py
+  s_192641f25be75f::t_a680ddb32820a4 1-18
+configs/default.yaml
+  s_192641f25be75f::t_36f1f2a5b76df9 2,53,58
+src/db/database.py
+  s_192641f25be75f::t_36f1f2a5b76df9 4,20
+README.md
+  s_192641f25be75f::t_5394ef586e4382 64,81,158,166,174,222-223,226
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "5d35be3caa6059c95f02d3160a765a97a0b0965c",
+  "prompts": {},
+  "sessions": {
+    "s_192641f25be75f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a2db-624b-72e0-8f77-be55ca019426",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
