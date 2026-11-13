@@ -148,14 +148,18 @@ async def partial_agent_failure(ctx: Any, error: Exception, *, agent: Any) -> st
     return fallback
 
 
-def guarded_delegation(tool: Any, *, target: str, maximum: int) -> Any:  # noqa: C901
+def guarded_delegation(tool: Any, *, target: str, maximum: int, initial_assignment: bool = False) -> Any:  # noqa: C901
     """Guard SDK agent-as-tool calls, including nested and parallel delegation."""
     invoke = tool.on_invoke_tool
     original_enabled = getattr(tool, "is_enabled", True)
 
     def is_enabled(ctx: Any, agent: Any) -> Any:
         run = ctx.context
-        if target in run.active_agents or target in run.request_state.get("_active_agent_roles", set()):
+        if (
+            target in run.active_agents
+            or target in run.request_state.get("_active_agent_roles", set())
+            or target in run.request_state.get("_planned_agent_roles", set())
+        ):
             return False
         return original_enabled(ctx, agent) if callable(original_enabled) else original_enabled
 
@@ -176,7 +180,9 @@ def guarded_delegation(tool: Any, *, target: str, maximum: int) -> Any:  # noqa:
         completed = state.setdefault("_collaboration_results", {})
         active = state.setdefault("_collaboration_active", set())
         active_roles = state.setdefault("_active_agent_roles", set())
-        if identity in active or target in active_roles or target in run.active_agents:
+        if not initial_assignment and target in state.get("_planned_agent_roles", set()):
+            return "This agent already has a scheduled task. Preserve your findings; the scheduler will pass them on."
+        if identity in active or (not initial_assignment and target in active_roles) or target in run.active_agents:
             reason = "That agent is already investigating this question. Use existing findings; do not delegate in a circle."
             record_stop(state, "active_duplicate", reason)
             return reason
@@ -184,7 +190,7 @@ def guarded_delegation(tool: Any, *, target: str, maximum: int) -> Any:  # noqa:
             reason = "This question was already delegated with unchanged evidence. Reuse the result; do not repeat it."
             record_stop(state, "unchanged_evidence", reason)
             return reason + "\n" + completed[cache_key]
-        if not reserve_round(state, maximum):
+        if not initial_assignment and not reserve_round(state, maximum):
             reason = (
                 "The shared collaboration round limit is "
                 "reached. Collate supported findings and "
@@ -200,7 +206,8 @@ def guarded_delegation(tool: Any, *, target: str, maximum: int) -> Any:  # noqa:
             {
                 "event": "agent_collaboration",
                 "target": target,
-                "round": state["collaboration_rounds_used"],
+                "round": state.get("collaboration_rounds_used", 0),
+                "initial_assignment": initial_assignment,
             }
         )
         findings = state.setdefault("_collaboration_findings", [])

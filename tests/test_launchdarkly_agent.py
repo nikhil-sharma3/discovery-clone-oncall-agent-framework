@@ -7,7 +7,6 @@ import requests
 from pydantic import ValidationError
 
 from src.agents.agent_context import AgentRole
-from src.agents.agent_router import AgentRouter
 from src.agents.agent_routing_config import AGENT_CATALOG, SERVICE_AGENT_PROMPTS
 from src.agents.agent_team import AgentTeam
 from src.agents.launchdarkly_projects import SERVICE_PROJECTS, LaunchDarklyProject
@@ -376,15 +375,6 @@ class LaunchDarklyAgentTests(unittest.TestCase):
         self.assertIn("launchdarkly", get_args(AgentRole))
         self.assertIn("launchdarkly", AGENT_CATALOG)
         self.assertIn("hs-core-pc-error-lib", SERVICE_AGENT_PROMPTS["launchdarkly"])
-        self.assertEqual(
-            AgentRouter._route_by_clear_ownership("List LaunchDarkly projects"),
-            "launchdarkly",
-        )
-        self.assertEqual(
-            AgentRouter._route_by_clear_ownership("Check Auth enrichment LD flags"),
-            "auth_services",
-        )
-        self.assertEqual(AgentRouter._route_by_clear_ownership("Check PComp LD flags"), "pcomp")
         for role in get_args(AgentRole):
             with (
                 patch("src.agents.agent_team.load_api_tools", return_value=[]),

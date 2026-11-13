@@ -14,17 +14,6 @@ from src.agents.tools.remote_mcp_tools import (
 
 
 class DeploymentAgentTests(unittest.TestCase):
-    def test_deployment_intent_precedes_service_ownership(self):
-        route = AgentRouter._route_by_clear_ownership
-        for query in (
-            "Which commit is deployed for PComp in QA?",
-            "Check Auth Gateway rollout in production",
-            "Why did the GQL Harness pipeline fail?",
-            "What image is PComp running in dev?",
-        ):
-            self.assertEqual(route(query), "deployment", query)
-        self.assertEqual(route("Why does Auth Gateway reject expired tokens?"), "auth_services")
-        self.assertEqual(route("Explain PComp server side caching"), "pcomp")
 
     def test_roles_have_prompts_and_repository_scope(self):
         roles = set(get_args(AgentRole))

@@ -5,7 +5,6 @@ from unittest.mock import patch
 from agents.exceptions import MaxTurnsExceeded
 
 from src.agents.agent_context import AgentContext
-from src.agents.agent_router import AgentRouter
 from src.agents.response_formatter import ResponseFormatter
 from src.agents.service_agent import ServiceAgent
 from src.agents.tool_selection import select_mcp_tool_names
@@ -16,22 +15,6 @@ from src.llm.tool_call_runtime import _dedup_result
 
 
 class InvestigationRegressions(unittest.TestCase):
-    def test_technology_keywords_do_not_establish_service_ownership(self):
-        route = AgentRouter._route_by_clear_ownership
-        for question in (
-            "what metrics i can use for getting how many gql queries are deduped",
-            "GraphQL query deduplication metrics",
-            "widget query de-duplication count",
-            "GraphQL metrics",
-            "How are queries batched?",
-        ):
-            self.assertIsNone(route(question))
-        for question in (
-            "Apollo Router query deduplication metric",
-            "Rust GQL router in-flight subgraph dedupe",
-            "GraphQL DDS timeouts",
-        ):
-            self.assertEqual(route(question), "gql_router")
 
     def test_github_exclusions_cannot_supply_repository_scope(self):
         allowed = {"um-token-validator", "seceng-gateway-enrich-service"}

@@ -33,12 +33,15 @@ _SHARED_AGENT_ROLES = [
     "coralogix",
     "core",
 ]
+_UPDATED_DATE_FIELDS = ("updatedAt", "updated", "lastModified", "lastModifiedDate", "lastmodified", "modifiedAt")
 _BASE_FIELD_GROUPS = (
     ("title", ("title", "name")),
     ("key", ("key",)),
     ("url", ("url", "webUrl", "link")),
     ("type", ("type",)),
     ("status", ("status",)),
+    ("created", ("createdAt", "created", "createdDate")),
+    ("updated", _UPDATED_DATE_FIELDS),
 )
 _SEARCH_FIELD_GROUPS = (
     *_BASE_FIELD_GROUPS,
@@ -96,8 +99,11 @@ def _format_item(
 ) -> str:
     if not isinstance(item, dict):
         return _as_text(item)
-    nested = item.get("fields")
-    flat = {**item, **nested} if isinstance(nested, dict) else item
+    nested, metadata = item.get("fields"), item.get("metadata")
+    flat = {**(metadata if isinstance(metadata, dict) else {}), **item, **(nested if isinstance(nested, dict) else {})}
+    version = flat.get("version")
+    if isinstance(version, dict) and not any(flat.get(key) for key in _UPDATED_DATE_FIELDS):
+        flat["updated"] = version.get("createdAt") or version.get("when")
     lines: list[str] = []
     for output_name, aliases in field_groups:
         value = next(

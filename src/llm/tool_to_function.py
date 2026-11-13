@@ -28,7 +28,7 @@ def to_function_tool(  # noqa: C901
     ) -> str:
         if is_external_documentation_tool(tool.name) and not documentation_enabled(ctx.context.request_state):
             return (
-                "Error: External documentation research was not requested. Use repository evidence for code/config questions."
+                "Error: External documentation research was explicitly disabled by the user for this investigation."
             )
         try:
             arguments = json.loads(arguments_json)

@@ -8,6 +8,7 @@ from typing import Any
 
 from agents import Agent
 from src.agents.collaboration import partial_agent_failure
+from src.agents.prompts import SOURCE_FRESHNESS_RULES
 from src.agents.tools.knowledge_tools import create_knowledge_tools
 from src.config import Config
 from src.llm.agent_factory import build_tool_agent
@@ -27,7 +28,8 @@ _TOOL_QUOTAS = {
 _TOOL_QUOTAS["save_learning"] = (1, "learning_saves", "learning save")
 
 _KNOWLEDGE_ROLE_PROMPT = (
-    "When approved-memory search/save tools are absent, skip that disabled source "
+    SOURCE_FRESHNESS_RULES + "\n\n"
+    + "When approved-memory search/save tools are absent, skip that disabled source "
     "and use the available repository/documentation tools. "
     "Focus on approved learnings, repository LLM Wiki and reusable findings. "
     "Consult delegate_to_atlassian for a focused Jira/Confluence question when available. For code/config or flag-key "

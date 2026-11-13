@@ -8,9 +8,9 @@ from src.agents.agent_context import AgentContext, AgentRole
 from src.agents.agent_router import AgentRouter
 from src.agents.agent_team import AgentTeam
 from src.agents.db_registry import DBRegistry
-from src.agents.investigation import completion_gap
 from src.agents.query_result import QueryResult
-from src.agents.research_policy import wants_external_documentation
+from src.agents.research_policy import allows_external_documentation
+from src.agents.conversation import social_reply
 from src.agents.thread_context import investigation_note
 from src.config import Config
 from src.integrations.mcp_auth import append_authentication_note, authentication_notes
@@ -53,8 +53,8 @@ class OrchestratorAgent:
     ) -> QueryResult:
         """Process a query with an isolated tracker when the caller has none.
 
-        When ``agent_role`` is set, automatic routing is skipped and that
-        agent handles the query.
+        An explicit ``agent_role`` selects the initial investigator; CORE still
+        collates findings before verification and response formatting.
         """
         with token_tracker_scope() as tracker:
             before = tracker.get_totals()
@@ -92,35 +92,13 @@ class OrchestratorAgent:
         agent_role: AgentRole | None = None,
         progress_callback: ProgressCallback | None = None,
     ) -> QueryResult:
-        report_progress(progress_callback, "routing", "Choosing the right agent")
-        if agent_role is not None:
-            decision, agent = self._router.resolve_forced(agent_role)
-        else:
-            decision, agent = self._router.resolve(query)
-        agent_info = self._agent_info(agent, decision.route)
-
-        route_label = decision.route.replace("_", " ").title()
-        report_progress(
-            progress_callback,
-            "routed",
-            f"Routed to {route_label}; investigation is starting",
-        )
-
-        route_key = decision.route
-        logger.debug(
-            "[orchestrator] routing to %s key=%s len=%d",
-            type(agent).__name__,
-            route_key,
-            len(query or ""),
-        )
-
         ctx = AgentContext(
             query=query or "",
-            agent_role=route_key,
+            agent_role="core",
             request_state={
                 "query": query or "",
-                "_external_documentation_requested": wants_external_documentation(query or ""),
-                "agent_role": route_key,
+                "_external_documentation_allowed": allows_external_documentation(query or ""),
+                "agent_role": "core",
                 "trace": [],
                 "rovo_mcp_calls": 0,
                 "db_calls": 0,
@@ -130,6 +108,19 @@ class OrchestratorAgent:
             },
             progress_callback=progress_callback,
         )
+        if reply := social_reply(query):
+            ctx.request_state["_short_circuit"] = "social_reply"
+            report_progress(progress_callback, "complete", "Reply ready")
+            return self._build_result(
+                ctx, reply, agent_info={"agent": "conversation", "model": None, "orchestrator": True},
+            )
+        report_progress(progress_callback, "routing", "Planning the team's tasks and dependencies")
+        plan = self._router.plan(query, forced_role=agent_role, ctx=ctx)
+        ctx.request_state["_task_plan"] = plan.to_dict()
+        route_key = plan.tasks[0].agent if len(plan.tasks) == 1 else "core"
+        agent_info = self._router.get_info()
+        agent_info.update(orchestrator=True, routed_agent=route_key)
+        report_progress(progress_callback, "routed", f"Planned {len(plan.tasks)} focused agent task(s)")
         try:
             # Initial investigation, at most the shared budget of research
             # follow-ups, and one tool-free correction before the final audit.
@@ -140,7 +131,7 @@ class OrchestratorAgent:
                         "followup",
                         f"Checking an evidence gap (follow-up {agent_run - 1})",
                     )
-                selection_query = query or ""
+                selection_query = (query or "") + "\n" + "\n".join(task.task for task in plan.tasks)
                 if ctx.verifications:
                     latest = ctx.verifications[-1]
                     selection_query += "\n" + " ".join(
@@ -159,7 +150,16 @@ class OrchestratorAgent:
                     "Selected relevant tools from the cached MCP catalog",
                 )
                 correction_only = bool(ctx.verifications and ctx.verifications[-1].get("correction_only"))
-                draft = self._router.collate(ctx, ctx.draft or "") if correction_only else agent.run(ctx)
+                if correction_only:
+                    draft = self._router.collate(ctx, ctx.draft or "")
+                else:
+                    findings = (
+                        self._router.execute_plan(ctx, plan)
+                        if agent_run == 1
+                        else self._router.follow_up(ctx)
+                    )
+                    report_progress(progress_callback, "collating", "CORE is collating the team's findings")
+                    draft = self._router.collate(ctx, findings)
                 if not draft:
                     logger.warning(
                         "[orchestrator] empty draft on agent run %d; stopping",
@@ -171,9 +171,6 @@ class OrchestratorAgent:
                         agent_info=agent_info,
                     )
 
-                if route_key != "core" and not correction_only and completion_gap(ctx) is None:
-                    report_progress(progress_callback, "collating", "CORE is collating the team's findings")
-                    draft = self._router.collate(ctx, draft)
                 ctx.draft = draft
                 report_progress(
                     progress_callback,
@@ -194,7 +191,10 @@ class OrchestratorAgent:
                         progress_callback=progress_callback,
                     )
                     # Blocked/clarification/limit answers are not reusable resolved learnings.
-                    question_type = ctx.request_state.get("_investigations", {}).get(ctx.agent_role, {}).get("question_type")
+                    question_type = next(
+                        (ledger.get("question_type") for ledger in ctx.request_state.get("_investigations", {}).values()
+                         if ledger.get("question_type") == "incident"), None,
+                    )
                     if ctx.verifications and ctx.verifications[-1].get("status") == "complete" and question_type == "incident":
                         try:
                             self._team.schedule_learning_review(
@@ -234,13 +234,6 @@ class OrchestratorAgent:
             )
             return result
 
-    @staticmethod
-    def _agent_info(service_agent: Any, route: str) -> dict[str, Any]:
-        info = service_agent.get_info()
-        info["orchestrator"] = True
-        info["routed_agent"] = route
-        return info
-
     def get_tools_info(self) -> list:
         return self._team.get_tools_info()
 
@@ -273,8 +266,10 @@ class OrchestratorAgent:
             "collaboration": {
                 "rounds_used": ctx.request_state.get("collaboration_rounds_used", 0),
                 "max_rounds": self._config.collaboration_max_rounds,
-                "stop_reason": ctx.verifications[-1].get("stop_reason") if ctx.verifications else None,
+                "stop_reason": (ctx.verifications[-1].get("stop_reason") if ctx.verifications
+                                else ctx.request_state.get("_short_circuit")),
             },
+            "task_plan": ctx.request_state.get("_task_plan", {}),
             "investigation": ctx.request_state.get("_investigations", {}),
             "research_budget": {
                 "max_input_tokens": self._config.investigation_max_input_tokens,

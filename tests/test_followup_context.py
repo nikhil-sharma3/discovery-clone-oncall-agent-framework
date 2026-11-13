@@ -4,10 +4,8 @@ from unittest.mock import AsyncMock
 
 from pydantic import ValidationError
 
-from src.agents.agent_router import AgentRouter
 from src.agents.thread_context import (
     ThreadNotes,
-    build_thread_query,
     compact_thread,
     investigation_note,
 )
@@ -102,12 +100,6 @@ class FollowupContextTests(unittest.TestCase):
         self.assertIn("app/config.go", str(note))
         self.assertNotIn("private full source", str(note))
         self.assertEqual(note["checks"][1]["status"], "blocked")
-
-    def test_history_keywords_do_not_force_followup_routing(self):
-        query = build_thread_query("and PP?", ["[assistant]: Coralogix query metrics"])
-        self.assertIsNone(AgentRouter._route_by_clear_ownership(query))
-        query = build_thread_query("read Jira BFS-627", ["[assistant]: Coralogix query metrics"])
-        self.assertEqual(AgentRouter._route_by_clear_ownership(query), "atlassian")
 
     def test_slack_notes_are_bounded_expire_and_are_isolated_by_thread(self):
         clock = [0]

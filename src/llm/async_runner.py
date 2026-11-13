@@ -21,10 +21,8 @@ the process, so connection reuse works correctly and no async event
 primitives ever escape their owning loop.
 
 Trade-offs:
-- All async agent work serializes on the one event loop. This is
-  fine here because the openai-agents SDK already uses cooperative
-  scheduling internally (anyio locks), so concurrent calls would have
-  been serialized anyway at the LLM-call boundary.
+- Async agent work shares one event loop. Independent tasks overlap while
+  awaiting model/tool I/O; the investigation scheduler limits concurrency.
 - Flask handlers remain synchronous (``def``) — they block on the
   dedicated loop via ``future.result()``.
 - The background thread is daemonized so it dies with the process.

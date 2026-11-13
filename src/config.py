@@ -213,6 +213,9 @@ class Config:
     agent_max_turns: int = 24
     investigation_max_input_tokens: int = 400_000
     collaboration_max_rounds: int = 3
+    router_max_tasks: int = 4
+    router_max_parallel_agents: int = 3
+    router_max_turns: int = 6
     hive_cdn: dict[str, HiveCdnTarget] = field(default_factory=dict)
     hive_cdn_ca_bundle: str = ""
     metrics_port: int = 9090
@@ -406,6 +409,16 @@ class Config:
                 minimum=0,
                 maximum=50,
                 setting="COLLABORATION_MAX_ROUNDS",
+            ),
+            router_max_tasks=_bounded_int(
+                get("ROUTER_MAX_TASKS", "4"), default=4, minimum=1, maximum=9, setting="ROUTER_MAX_TASKS",
+            ),
+            router_max_parallel_agents=_bounded_int(
+                get("ROUTER_MAX_PARALLEL_AGENTS", "3"),
+                default=3, minimum=1, maximum=9, setting="ROUTER_MAX_PARALLEL_AGENTS",
+            ),
+            router_max_turns=_bounded_int(
+                get("ROUTER_MAX_TURNS", "6"), default=6, minimum=1, maximum=12, setting="ROUTER_MAX_TURNS",
             ),
         )
 

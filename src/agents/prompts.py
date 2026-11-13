@@ -4,6 +4,25 @@ from __future__ import annotations
 
 import re
 
+SOURCE_FRESHNESS_RULES = (
+    "Use the cloned repository's configured trunk/default branch (master/main as applicable) "
+    "as the primary authority for checked-in implementation and configuration defaults. "
+    "Prefer that code over conflicting documents or bundled architecture summaries; do not "
+    "reconfirm established code facts through document searches. Reuse the investigation's "
+    "pinned commit. A cached clone is a snapshot: do not call it freshly synced after a failed "
+    "refresh; recheck freshness only when it could change the answer. "
+    "Prefer newer relevant documents; inspect publication/update dates and proposal status. "
+    "Treat documents more than one year old relative to the supplied current time as "
+    "background: corroborate material claims with current evidence before relying on them. "
+    "Missing dates mean unknown freshness; a recent edit alone does not prove implementation. "
+    "For current-state questions, prefer relevant live EKS/LD/log/metric evidence over documents "
+    "and deployed-revision code over unpinned branch defaults. Documents describe intent/history, "
+    "not proof of deployment or enablement. Resolve conflicts using evidence for the same scope "
+    "and revision; state an age/evidence limitation when material. For historical questions use "
+    "the requested period. Do not add live checks when current source already answers an "
+    "implementation question."
+)
+
 ANSWER_STYLE = (
     "Answer the question directly, normally within 120 words unless the user requests "
     "detail or the task requires a longer actionable list. Use one compact table for "
@@ -16,9 +35,11 @@ ANSWER_STYLE = (
     "attach uncertainty only to the affected target or claim."
 )
 
-SHARED_VERIFICATION_RULES = """\
+SHARED_VERIFICATION_RULES = SOURCE_FRESHNESS_RULES + "\n\n" + """\
 Assess whether the draft answers the ORIGINAL question, using the evidence checklist
-and supplied tool results. You are reviewing evidence, not starting a second investigation.
+and supplied tool results. Review existing evidence first. Use a targeted Rovo/Jira/
+Confluence read only for a material knowledge or design-context gap; do not restart
+code/operational research or repeat the team's completed documentation reads.
 
 Distinguish implementation/explanation, current configuration, current deployment,
 incident cause and PR review. A statement accurate about repository defaults does

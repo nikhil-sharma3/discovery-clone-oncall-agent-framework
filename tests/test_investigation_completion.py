@@ -12,6 +12,7 @@ from src.agents.investigation import (
     requested_evidence,
 )
 from src.agents.orchestrator_agent import OrchestratorAgent
+from src.agents.task_plan import single_task_plan
 from src.agents.response_formatter import ResponseFormatter
 from src.agents.tool_selection import select_mcp_tool_names
 from src.agents.verification_agent import VerificationAgent
@@ -220,7 +221,10 @@ class WorkflowTests(unittest.TestCase):
         orchestrator._config = SimpleNamespace(collaboration_max_rounds=3, investigation_max_input_tokens=400000)
         agent.get_info = Mock(return_value={"agent": "pcomp"})
         orchestrator._router = SimpleNamespace(
-            resolve=Mock(return_value=(SimpleNamespace(route="pcomp"), agent)),
+            plan=Mock(return_value=single_task_plan("pcomp", "Answer the question")),
+            execute_plan=Mock(side_effect=lambda ctx, plan: agent.run(ctx)),
+            follow_up=Mock(side_effect=agent.run),
+            get_info=Mock(return_value={"agent": "core"}),
             collate=Mock(side_effect=lambda ctx, draft: draft),
         )
         orchestrator._team = SimpleNamespace(
@@ -232,7 +236,24 @@ class WorkflowTests(unittest.TestCase):
         )
         return orchestrator
 
-    def test_static_answer_must_follow_up_and_only_collate_after_live_evidence(self):
+    def test_plan_investigate_collate_verify_then_format_order(self):
+        events = []
+        agent = SimpleNamespace(run=Mock(side_effect=lambda ctx: events.append("investigate") or "raw findings"))
+        verifier = SimpleNamespace(verify=Mock(side_effect=lambda ctx, draft: events.append("verify") or draft))
+        orchestrator = self.orchestrator(agent, verifier)
+        orchestrator._router.plan.side_effect = lambda *args, **kwargs: (
+            events.append("plan") or single_task_plan("pcomp", "Find the relevant implementation")
+        )
+        orchestrator._router.collate.side_effect = lambda ctx, draft: events.append("collate") or "collated findings"
+        orchestrator._team.formatting = SimpleNamespace(
+            format_answer=Mock(side_effect=lambda *args, **kwargs: events.append("format") or "formatted findings")
+        )
+        result = orchestrator._process_query("Explain composition").to_dict()
+        self.assertEqual(events, ["plan", "investigate", "collate", "verify", "format"])
+        self.assertEqual(result["response"], "formatted findings")
+        self.assertEqual(result["task_plan"]["tasks"][0]["agent"], "pcomp")
+
+    def test_static_answer_is_collated_but_not_accepted_until_live_evidence(self):
         calls = []
 
         def investigate(ctx):
@@ -251,7 +272,7 @@ class WorkflowTests(unittest.TestCase):
         result = orchestrator._process_query("Is the new client feature enabled?").to_dict()
         self.assertEqual(result["response"], "Enabled in the scoped flag targeting.")
         self.assertEqual(agent.run.call_count, 2)
-        self.assertEqual(orchestrator._router.collate.call_count, 1)
+        self.assertEqual(orchestrator._router.collate.call_count, 2)
         self.assertEqual(verifier._run_critic.call_count, 1)
         orchestrator._team.schedule_learning_review.assert_not_called()
 

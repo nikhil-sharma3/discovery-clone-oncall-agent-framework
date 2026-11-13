@@ -6,7 +6,6 @@ from unittest.mock import Mock
 from pydantic import ValidationError
 
 from src.agents.agent_context import AgentRole
-from src.agents.agent_router import AgentRouter
 from src.agents.agent_team import AGENT_ROLES, AgentTeam
 from src.agents.tools.coralogix_context import create_coralogix_context_tools
 from src.agents.tools.coralogix_tools import create_coralogix_tools
@@ -26,21 +25,6 @@ def telemetry_client(environment):
 
 
 class CoralogixAgentTests(unittest.TestCase):
-    def test_explicit_telemetry_requests_route_to_coralogix_without_stealing_code_or_deployment(self):
-        route = AgentRouter._route_by_clear_ownership
-        for query in (
-            "Show PComp logs in QA",
-            "Query prod GQL PromQL latency",
-            "Compare Auth Gateway error rate in prod and PP",
-            "Get PComp pod CPU metrics in prod",
-            "Search Coralogix for failing enrich requests",
-        ):
-            self.assertEqual(route(query), "coralogix", query)
-        self.assertEqual(route("Which commit is deployed for PComp?"), "deployment")
-        self.assertEqual(route("Find the metric definition in PComp code"), "pcomp")
-        self.assertIsNone(route("GraphQL query deduplication metrics"))
-        self.assertEqual(route("Why does Auth Gateway reject expired tokens?"), "auth_services")
-        self.assertEqual(route("Find the Confluence runbook for GQL metrics"), "atlassian")
 
     def test_both_connections_keep_queries_and_label_discovery_for_terse_followup(self):
         team = AgentTeam.__new__(AgentTeam)

@@ -590,6 +590,7 @@
         lastRunDetails = JSON.stringify({
           agent: data.agent,
           authentication_required: data.authentication_required,
+          task_plan: data.task_plan,
           tool_calls: (data.tool_calls || []).map(compactToolCall),
           trace: data.trace,
           prompts_and_requests: compactLlmRequests(data.token_usage?.llm_requests),

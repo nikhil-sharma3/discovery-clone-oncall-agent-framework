@@ -11,7 +11,7 @@ from agents import FunctionTool
 from src.agents.agent_context import AgentContext
 from src.agents.collaboration import partial_agent_failure, shared_evidence
 from src.agents.investigation import investigation_summary
-from src.agents.prompts import CORRECTION_TEMPLATE, strip_tool_limits
+from src.agents.prompts import CORRECTION_TEMPLATE, SOURCE_FRESHNESS_RULES, strip_tool_limits
 from src.config import Config
 from src.llm.agent_runtime import run_agent
 from src.llm.agents_provider import build_agent
@@ -71,7 +71,12 @@ class ServiceAgent:
                 instructions=(
                     "You are CORE, collating the supplied team findings. Preserve facts, "
                     "citations, evidence scope and material unresolved checks. Add no claims "
-                    'or research. Return concise Markdown in JSON {"draft": "..."}.'
+                    'or research. Return concise Markdown in JSON {"draft": "..."}. '
+                    "Answer directly, normally within 120 words; use short paragraphs/bullets "
+                    "and short source links suitable for Slack. Avoid wide tables and repeated caveats. "
+                    "Architecture orientation is not evidence of live state:\n"
+                    + self._architecture_context()
+                    + "\n\n" + SOURCE_FRESHNESS_RULES
                 ),
             ),
             f"Original user question:\n{ctx.query}\n\nTeam findings:\n{draft}\n\n"
@@ -93,6 +98,11 @@ class ServiceAgent:
             max_turns=1,
         )
         return self._parse_draft(output) or draft
+
+    @staticmethod
+    def _architecture_context() -> str:
+        from pathlib import Path
+        return Path(__file__).with_name("context").joinpath("core.md").read_text(encoding="utf-8")
 
     def build_user_message(self, ctx: AgentContext) -> str:
         parts: list[str] = []

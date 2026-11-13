@@ -38,6 +38,8 @@ _TEAM_AGENTS = (
     "auth_services",
     "deployment",
     "launchdarkly",
+    "atlassian",
+    "coralogix",
     "core",
 )
 
@@ -166,18 +168,27 @@ class VerificationAgent:
             followups_remaining=followups_remaining,
             maximum_followups=self._maximum,
             tool_context=(
-                shared_evidence(ctx.tool_calls_log) + "\n\nEvidence checklist:\n" + investigation_summary(ctx.request_state)
+                shared_evidence(ctx.tool_calls_log)
+                + "\n\nEvidence checklist:\n" + investigation_summary(ctx.request_state)
             ),
             draft=draft,
         )
         try:
+            documentation_tools = [
+                tool for tool in getattr(self._agent, "tools", [])
+                if documentation_enabled(ctx.request_state) and is_external_documentation_tool(tool.name)
+                and not ctx.request_state.get("_research_budget_exhausted")
+                and not (ctx.verifications and ctx.verifications[-1].get("correction_only"))
+                and (tool.name in {"search_atlassian", "search_confluence", "search_jira"}
+                     or "get_confluence_page" in tool.name or "get_jira_issue" in tool.name)
+            ]
             raw = run_agent(
-                self._agent.clone(tools=[]),
+                self._agent.clone(tools=documentation_tools),
                 message,
                 request_state=ctx.request_state,
                 tool_calls_log=ctx.tool_calls_log,
                 progress_callback=ctx.progress_callback,
-                max_turns=1,
+                max_turns=4 if documentation_tools else 1,
             )
             return parse_verdict(raw)
         except Exception as error:

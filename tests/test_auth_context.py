@@ -2,7 +2,6 @@ import unittest
 
 from pydantic import ValidationError
 
-from src.agents.agent_router import AgentRouter
 from src.agents.tools.auth_context import AuthContextArgs, create_auth_context_tools
 from src.agents.tools.remote_mcp_tools import SERVICE_REPOSITORIES
 from src.integrations.read_only_mcp_client import _validate_scope
@@ -13,8 +12,6 @@ class AuthContextTests(unittest.TestCase):
         self.tool = create_auth_context_tools()[0]
 
     def test_dummy_service_routes_to_auth_and_is_readable_across_relevant_roles(self):
-        for name in ("seceng-gateway-dummy-service", "gateway-dummy-service", "dummy service"):
-            self.assertEqual(AgentRouter._route_by_clear_ownership("Explain " + name), "auth_services")
         for role in ("auth_services", "core", "deployment"):
             self.assertIsNone(
                 _validate_scope(
@@ -28,9 +25,6 @@ class AuthContextTests(unittest.TestCase):
                     set(SERVICE_REPOSITORIES[role]),
                 )
             )
-        self.assertEqual(
-            AgentRouter._route_by_clear_ownership("What image is deployed for gateway-dummy-service in QA?"), "deployment"
-        )
 
     def test_selected_topics_only_and_no_duplicate_sections(self):
         text = self.tool.invoke({"topics": ["tenants", "tenants", "token_refresh"]})

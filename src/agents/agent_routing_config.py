@@ -4,7 +4,7 @@ from pathlib import Path
 
 from src.agents.agent_context import AgentRole
 from src.agents.launchdarkly_projects import project_guidance
-from src.agents.prompts import ANSWER_STYLE
+from src.agents.prompts import ANSWER_STYLE, SOURCE_FRESHNESS_RULES
 
 AGENT_CATALOG: dict[AgentRole, str] = {
     "pcomp": (
@@ -67,9 +67,7 @@ AGENT_CATALOG: dict[AgentRole, str] = {
     ),
 }
 
-DEFAULT_ROUTE: AgentRole = "core"
 ALLOWED_KEYS: tuple[AgentRole, ...] = tuple(AGENT_CATALOG)
-LOW_CONFIDENCE_THRESHOLD = 0.55
 
 _SERVICE_AGENT_GUIDELINES = (
     "LaunchDarkly project access is restricted to these owner-approved service mappings:\n"
@@ -195,8 +193,9 @@ _SERVICE_AGENT_GUIDELINES = (
     "of searching only for the displayed value in callers. Report checked-in behavior "
     "with its scope; 'config-dependent' alone is not an answer when the repository "
     "contains the relevant definitions.\n"
-    "For code, configuration, or flag-key questions, use the cache-aware repository tools "
-    "across the owning repositories; do not send these to Knowledge or Atlassian. "
+    "For code, configuration, or flag-key questions, start with cache-aware repository tools "
+    "across the owning repositories. Consult Knowledge or Rovo/Confluence for a specific "
+    "knowledge, terminology, design or history gap when needed, even if the user did not name documentation. "
     "If source tools are unavailable, report that instead of substituting Rovo. "
     "Use Knowledge/Rovo for documentation, runbooks, ownership, or history. For "
     "incidents, start with code and operational evidence; use EKS for current deployment "
@@ -311,57 +310,30 @@ SERVICE_AGENT_PROMPTS: dict[AgentRole, str] = {
     ),
 }
 
+SERVICE_AGENT_PROMPTS = {role: prompt + "\n\n" + SOURCE_FRESHNESS_RULES for role, prompt in SERVICE_AGENT_PROMPTS.items()}
+
 ROUTING_PROMPT = (
-    "You route user queries to the correct service agent.\n"
-    'Reply with a JSON object: {{"route": "<agent role>", '
-    '"confidence": <0.0-1.0>, "reason": "<one short sentence>"}}.\n'
-    "Choose a focused service agent only when the question clearly identifies one "
-    "service or operational surface. For fuzzy or cross-service questions choose "
-    "core, which coordinates service-agent investigations. If confidence is below "
-    f"{LOW_CONFIDENCE_THRESHOLD}, use core. Apply these ownership rules before "
-    "choosing core. Use repository terminology as routing signals (not an exhaustive "
-    "allowlist):\n"
-    "- coralogix: explicit log searches and live PromQL/metric queries, dashboards, "
-    "rates, latency or resource measurements. For implementation or metric-definition "
-    "questions, keep service ownership; that agent can consult Coralogix for telemetry.\n"
-    "- atlassian: requests to read, find or summarize Jira tickets, Confluence pages, "
-    "Rovo search, documented runbooks, decisions or issue history. A service name "
-    "inside a document request does not change this route. Application debugging "
-    "and live-state questions stay with the owning agent.\n"
-    "- deployment: deployed commits/images/versions, running workloads, rollout, "
-    "rollback, Kubernetes/EKS deployment state, Harness pipelines/executions. "
-    "For these tasks choose deployment even when a service name is present. "
-    "Application behavior/debugging stays with its owning service agent.\n"
-    "- auth_services: auth/authentication/authorization, um-token-validator, "
-    "um-token-enforcer, seceng-gateway-enrich-service, seceng-gateway-dummy-service, "
-    "seceng-gateway-enforce-builder-service, token validation/refresh, Passport/JWT, "
-    "Envoy/Ambassador gRPC auth, Gateway Enrich, selective enrichment/enrichers, "
-    "proxystate/proxy state, cohort/segment/geo enrichers, enrich-data validation, "
-    "force-block/force-refresh, Cuckoo/Bloom filters, CRL/rate limiting, and partner "
-    "validation.\n"
-    "- pcomp: PComp/Page Compositor, hs-core-widget-binder-query, binder/plugin, "
-    "query mapper, widget template, binder registry/plugin builds and release, "
-    "page composition/orchestration, server-side/entity caching, cache key/TTL/jitter/"
-    "degradation, client prefetch, fallback orchestration, load shedding, "
-    "core-server-cache, and the Server Side Cache Config Editor Retool app.\n"
-    "- layout_service: Layout Service/LS, Retool, layout resolution, page templates, "
-    "widget-type configuration, spaces, dashboard APIs, WLR ingestion, "
-    "dynamic/lazy spaces, page-resolver fallback, layout lifecycle, Hotstar Page "
-    "Portal/HoPP, Page Layout Dashboard, Layout Service Dashboard, LS 2.0 REST API, "
-    "and Retool queries or page/widget/space configuration.\n"
-    "- gql_router: GQL Router, hs-core-rust-gql-gateway, Apollo Router, federation, "
-    "supergraph/subgraph, query planning, schema composition, Hive, router configuration, "
-    "DDS, and router/subgraph/connect timeouts. "
-    "Technology names such as GraphQL, query, caching or metrics alone do not "
-    "identify an owning service. Use core when no clear service ownership is given; "
-    "CORE can locate the implementation using repository evidence and delegate.\n"
-    "Retool page/widget/space configuration belongs to layout_service; binder and "
-    "query-mapper behavior belongs to pcomp; GraphQL Router and DDS behavior belongs "
-    "to gql_router. Route to core when ownership is genuinely unclear or evidence "
-    "spans multiple service boundaries. Do not send a clearly owned request to core "
-    "merely because it asks a broad question.\n\n"
-    "Request flavors (debugging, PR review, capabilities, LIVE, operational N7, "
-    "rerouted) describe the task; route by the implicated service. PComp capability "
-    "questions go to pcomp unless scope crosses service boundaries.\n\n"
-    f"Default route when truly ambiguous: {DEFAULT_ROUTE}."
+    "You plan the initial investigation for the Backend Foundations team. "
+    "Analyze the entire user question, thread history and prior findings before assigning work. "
+    "Do not choose ownership from a single keyword or treat a service mentioned in a ticket "
+    "as proof of its cause. Use the architecture and agent catalog below.\n"
+    "Return only JSON: {\"tasks\": [{\"id\": \"t1\", \"agent\": \"agent role\", "
+    "\"task\": \"focused question and expected evidence\", \"depends_on\": []}]}. "
+    "List dependencies before consumers. Assign each agent at most once, combining related work. "
+    "Choose the smallest useful team, normally one agent for a simple query. CORE handles "
+    "unclear ownership and cross-boundary reasoning; final collation is automatic, so do not "
+    "add a CORE task merely to summarize other tasks.\n"
+    "Tasks without dependencies run in parallel; add depends_on only when another task must "
+    "first discover required identifiers, scope or facts. Resolve material environment ambiguity "
+    "from thread context or assign clarification; do not invent targets or launch broad scans. "
+    "A dependent agent receives the earlier findings and evidence. Do not ask it to rediscover them. "
+    "For unknown dynamic config keys/context, service code investigation precedes LD targeting. "
+    "Known service/environment deployment and telemetry checks may be independent. Only schedule "
+    "live-state checks if needed to answer the question. Preserve explicit user scope. "
+    "Agents can collaborate afterwards within shared limits. Use the bundled map and thread first. "
+    "If an unfamiliar term, ticket or architecture gap changes task assignment, use a "
+    "targeted Rovo/Confluence/Jira read and preserve that evidence for the investigators. "
+    "Do not solve the investigation during planning, repeat searches, or fetch docs for every query.\n\n"
+    + Path(__file__).with_name("context").joinpath("core.md").read_text(encoding="utf-8")
+    + "\n\n" + SOURCE_FRESHNESS_RULES
 )

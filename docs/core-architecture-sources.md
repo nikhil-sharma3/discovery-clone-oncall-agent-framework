@@ -1,8 +1,10 @@
 # CORE architecture context provenance
 
 Reviewed on 2026-11-13. `src/agents/context/core.md` is a compact orientation
-loaded only into CORE. Other agents retain their own detailed context. This
-change does not replace the entry router with a mandatory CORE planning pass.
+loaded into CORE's system prompt. Service agents retain their own detailed context.
+The router also reads this map to plan initial tasks and dependencies;
+CORE collates the resulting work before final verification. Initial planning is a
+separate lightweight router call, not a CORE research run.
 
 ## Confluence references read through Rovo
 
