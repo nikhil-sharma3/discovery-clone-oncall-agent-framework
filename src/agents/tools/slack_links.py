@@ -3,7 +3,7 @@
 import re
 from urllib.parse import parse_qs, urlsplit
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 from src.agents.tools.tool_def import ToolDef
 
@@ -46,6 +46,7 @@ def create_slack_link_tools(readers: list[ToolDef]) -> list[ToolDef]:
         except ValueError as error:
             return f'Error: {error}'
         args = {'channel_id': target['channel_id'], 'message_ts': target['thread_ts']}
+        args.update(_file_metadata_arguments(reader))
         if 'limit' in fields:
             args['limit'] = limit
         if cursor is not None:
@@ -65,6 +66,21 @@ def create_slack_link_tools(readers: list[ToolDef]) -> list[ToolDef]:
             'Extracts channel/timestamp and uses thread_ts for reply links; makes one read-only Slack MCP thread call. '
             'Preserves the linked-message timestamp. A reply may require pagination: follow returned cursors until '
             'the relevant reply is read; do not treat the first page as the full discussion. '
-            'Use focused Slack search separately for knowledge gaps or a precise link-resolution gap.'
+            'Preserves attachment metadata when supported; the thread read does not download attached files. '
+            'Use returned file IDs with a discovered read-only file tool to inspect relevant attachments. '
         ),
     )]
+
+
+def _file_metadata_arguments(reader: ToolDef) -> dict:
+    fields = reader.args_schema.model_fields
+    args = {}
+    for name, value in {'response_format': 'detailed', 'include_files': True}.items():
+        if name not in fields:
+            continue
+        try:
+            TypeAdapter(fields[name].annotation).validate_python(value)
+        except ValidationError:
+            continue
+        args[name] = value
+    return args

@@ -11,6 +11,8 @@ from agents.tool_context import ToolContext
 
 from src.agents.agent_context import AgentContext, AgentRole
 from src.agents.collaboration import guarded_delegation
+from src.agents.task_outcome import skip_unready_tasks, task_outcome
+from src.integrations.repository_diagnostics import repository_diagnostic
 from src.llm.async_runner import run_async
 from src.llm.progress import report_progress
 from src.llm.run_context import AgentRunContext
@@ -78,9 +80,11 @@ async def _execute_plan(ctx: AgentContext, plan: TaskPlan, *, agents: dict, conf
     completed: dict[str, str] = {}
     state["_planned_agent_roles"] = {task.agent for task in pending}
     state["_task_results"] = {}
+    state.setdefault("_active_agent_roles", set())
     running: dict[asyncio.Task, AgentTask] = {}
     try:
         while pending or running:
+            skip_unready_tasks(ctx, pending, completed)
             ready = [task for task in pending if all(dep in completed for dep in task.depends_on)]
             capacity = config.router_max_parallel_agents - len(running)
             for task in ready[:capacity]:
@@ -89,6 +93,8 @@ async def _execute_plan(ctx: AgentContext, plan: TaskPlan, *, agents: dict, conf
                 running[future] = task
                 pending.remove(task)
             if not running:
+                if not pending:
+                    break
                 raise ValueError("Plan has no runnable task")
             done, _ = await asyncio.wait(running, return_when=asyncio.FIRST_COMPLETED)
             for future in done:
@@ -96,11 +102,13 @@ async def _execute_plan(ctx: AgentContext, plan: TaskPlan, *, agents: dict, conf
                 try:
                     finding = str(future.result())
                 except Exception as error:
-                    finding = (
-                        f"Partial findings: {task.agent} task interrupted ({type(error).__name__}); preserve other evidence."
-                    )
+                    detail = repository_diagnostic(str(error), max_chars=600)
+                    state.setdefault("_agent_failures", {})[task.agent] = {
+                        "type": type(error).__name__, "message": detail,
+                    }
+                    finding = f"Partial findings: {task.agent} task interrupted ({type(error).__name__}: {detail})."
                 completed[task.id] = finding
-                state["_task_results"][task.id] = {"agent": task.agent, "findings": finding}
+                state["_task_results"].setdefault(task.id, task_outcome(state, task, finding))
                 state["_planned_agent_roles"].discard(task.agent)
                 state["_active_agent_roles"].discard(task.agent)
     finally:
@@ -117,7 +125,11 @@ async def _execute_plan(ctx: AgentContext, plan: TaskPlan, *, agents: dict, conf
 async def _run_task(ctx: AgentContext, task: AgentTask, *, agents: dict, maximum: int) -> str:
     state = ctx.request_state
     if state.get("_research_budget_exhausted"):
-        return f"Partial findings: {task.agent} task was not run because the shared research budget was reached."
+        finding = f"Partial findings: {task.agent} task was not run because the shared research budget was reached."
+        state["_task_results"][task.id] = {
+            "agent": task.agent, "status": "skipped", "findings": finding, "blocker": "Research budget reached.",
+        }
+        return finding
     report_progress(ctx.progress_callback, "agent_task", f"{task.agent.replace('_', ' ').title()} is investigating its task")
     state.setdefault("trace", []).append(
         {"event": "planned_task_started", "id": task.id, "agent": task.agent, "depends_on": list(task.depends_on)}
@@ -138,6 +150,8 @@ async def _run_task(ctx: AgentContext, task: AgentTask, *, agents: dict, maximum
     tool_ctx = ToolContext(run, tool_name=tool.name, tool_call_id="plan_" + task.id, tool_arguments="{}")
     try:
         result = await tool.on_invoke_tool(tool_ctx, json.dumps({"input": question}))
-        return agents[task.agent]._parse_draft(str(result))
+        finding = agents[task.agent]._parse_draft(str(result))
+        state["_task_results"][task.id] = task_outcome(state, task, finding, str(result))
+        return finding
     finally:
         state.setdefault("trace", []).append({"event": "planned_task_finished", "id": task.id, "agent": task.agent})

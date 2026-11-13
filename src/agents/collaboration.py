@@ -127,10 +127,13 @@ async def partial_agent_failure(ctx: Any, error: Exception, *, agent: Any) -> st
     evidence = shared_evidence(run.tool_calls_log)
     findings = "\n".join(run.request_state.get("_collaboration_findings", []))[-6000:]
     fallback = f"Partial findings — {reason}.\n{findings}\nEvidence excerpts (not a completed conclusion):\n{evidence}"
-    if limited:
+    if limited and not run.request_state.get("_research_budget_exhausted"):
         try:
             result = await Runner.run(
-                agent.clone(tools=[]),
+                agent.clone(tools=[], instructions=(
+                    'Summarize only supplied evidence as concise JSON {"draft": "..."}. '
+                    'Preserve source links, partial facts and the exact remaining blocker. Do not investigate.'
+                )),
                 f"Original question: {run.request_state.get('query', '')}\n"
                 f"Focused task: {run.collaboration_task}\n"
                 f"{fallback}\nMake no further calls. Return concise supported partial findings "
@@ -144,7 +147,8 @@ async def partial_agent_failure(ctx: Any, error: Exception, *, agent: Any) -> st
         except Exception:
             # A failed recovery must never discard the successful reads as well.
             pass
-    record_stop(run.request_state, "agent_limit" if limited else "agent_error", reason)
+    detail = run.request_state.get("_agent_failures", {}).get(agent.name, {})
+    record_stop(run.request_state, "agent_limit" if limited else "agent_error", reason + ": " + detail.get("message", ""))
     return fallback
 
 
@@ -236,8 +240,10 @@ def guarded_delegation(tool: Any, *, target: str, maximum: int, initial_assignme
         token = current_request_context.set(nested)
         try:
             result = str(await invoke(nested_ctx, json.dumps(enriched)))
-        except MaxTurnsExceeded:
-            result = "Partial findings — agent turn limit reached.\n" + shared_evidence(run.tool_calls_log)
+        except (MaxTurnsExceeded, ModelBehaviorError) as error:
+            from src.llm.agent_audit_hooks import LLMUsageAuditHooks
+            LLMUsageAuditHooks.record_error(nested, error)
+            result = "Partial findings — investigation interrupted.\n" + shared_evidence(run.tool_calls_log)
         finally:
             current_request_context.reset(token)
             active.discard(identity)

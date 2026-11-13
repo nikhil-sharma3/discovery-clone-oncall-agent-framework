@@ -74,7 +74,8 @@ class VerificationAgent:
         correction_only = bool(ctx.verifications and ctx.verifications[-1].get("correction_only"))
         gap = completion_gap(ctx)
         verdict = (
-            gap if gap and gap["status"] == "continue" else self._run_critic(ctx, draft, 0 if correction_only else remaining)
+            gap if gap and (gap["status"] == "continue" or state.get("_research_budget_exhausted"))
+            else self._run_critic(ctx, draft, 0 if correction_only else remaining)
         )
         if gap and gap["status"] in {"blocked", "needs_clarification"} and verdict.get("is_correct"):
             verdict = {**verdict, "is_correct": False, "status": gap["status"], "blocker": gap["blocker"]}

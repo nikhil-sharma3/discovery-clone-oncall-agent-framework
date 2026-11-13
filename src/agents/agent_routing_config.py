@@ -143,6 +143,12 @@ _SERVICE_AGENT_GUIDELINES = (
     "these already-known names through infra repositories. "
     "use Sourcebot for indexed search. If an indexed search misses a symbol or "
     "appears stale, check GitHub before concluding the code is absent.\n"
+    "When a supplied thread/ticket refers to attachments, first retrieve file metadata/IDs "
+    "from the exact thread or issue (include Jira attachment fields). Then discover and use the "
+    "available read-only file/attachment reader. Do not infer attachment contents from message text. "
+    "If access or a file reader is genuinely unavailable, name the specific artifact and blocker; "
+    "ask for that missing input once and stop tasks that require it. Reuse existing thread/issue reads. "
+    "A missing endpoint or request ID is missing evidence, not a missing EKS/Coralogix capability. "
     "Use discover_tools to find and activate any needed tool not currently bound. "
     "Its catalogue is complete; a deferred schema does not mean the tool is unavailable. "
     "Start with update_investigation: name the material checks needed to answer "
@@ -228,7 +234,8 @@ _SERVICE_AGENT_GUIDELINES = (
     "For a rerouted issue, preserve prior evidence and identify the owner and "
     "unresolved question.\n"
     'Return concise Markdown inside a JSON draft for verification: {"draft": "..."}. Use bound tools '
-    "directly; do not return tool-call JSON.\n"
+    "directly; do not return tool-call JSON. If the task cannot be completed, also include "
+    '"status": "blocked" or "needs_clarification" and "blocker": "the exact missing prerequisite".\n'
 ) + ANSWER_STYLE
 
 SERVICE_AGENT_PROMPTS: dict[AgentRole, str] = {
@@ -326,7 +333,10 @@ ROUTING_PROMPT = (
     "Tasks without dependencies run in parallel; add depends_on only when another task must "
     "first discover required identifiers, scope or facts. Resolve material environment ambiguity "
     "from thread context or assign clarification; do not invent targets or launch broad scans. "
-    "A dependent agent receives the earlier findings and evidence. Do not ask it to rediscover them. "
+    "A dependent agent receives the earlier findings and evidence only when its prerequisites succeed. "
+    "Failed, blocked or incomplete prerequisites skip dependent tasks without another model call. "
+    "Do not ask agents to rediscover existing findings. When attachments are needed, assign their retrieval "
+    "before tasks that require their contents; read-only file tools are discoverable by the assigned agent. "
     "For unknown dynamic config keys/context, service code investigation precedes LD targeting. "
     "Known service/environment deployment and telemetry checks may be independent. Only schedule "
     "live-state checks if needed to answer the question. Preserve explicit user scope. "

@@ -591,6 +591,8 @@
           agent: data.agent,
           authentication_required: data.authentication_required,
           task_plan: data.task_plan,
+          task_results: data.task_results,
+          agent_errors: data.agent_errors,
           tool_calls: (data.tool_calls || []).map(compactToolCall),
           trace: data.trace,
           prompts_and_requests: compactLlmRequests(data.token_usage?.llm_requests),

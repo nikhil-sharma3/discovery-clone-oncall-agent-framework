@@ -7,6 +7,7 @@ import json
 import logging
 
 from agents import RunHooks
+from src.integrations.repository_diagnostics import repository_diagnostic
 from src.llm.progress import report_progress
 from src.llm.run_context import AgentRunContext
 from src.services.llm.token_tracker import capture_debug_value, get_token_tracker
@@ -164,9 +165,16 @@ class LLMUsageAuditHooks(RunHooks):
 
     @staticmethod
     def record_error(run_context: AgentRunContext, error: Exception) -> None:
-        entry = run_context.audit_current_request
-        if entry is None:
-            return
-        entry["status"] = "error"
-        entry["error"] = capture_debug_value(str(error), 512)
+        detail = repository_diagnostic(str(error), max_chars=1000)
+        failure = {"type": type(error).__name__, "message": detail}
+        role = run_context.active_agents[-1] if run_context.active_agents else "unknown"
+        failures = run_context.request_state.setdefault("_agent_failures", {})
+        if failures.get(role) != failure:
+            run_context.request_state.setdefault("trace", []).append({"event": "agent_error", "agent": role, **failure})
+        failures[role] = failure
+        entry = run_context.audit_current_request or run_context.audit_prev_request
+        if entry is not None:
+            entry["status"] = "error"
+            entry["error"] = detail
+            entry["error_type"] = failure["type"]
         run_context.audit_current_request = None
