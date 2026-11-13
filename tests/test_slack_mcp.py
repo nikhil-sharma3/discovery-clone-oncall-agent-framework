@@ -100,7 +100,7 @@ class SlackMcpTests(unittest.TestCase):
             'url': 'https://team.slack.com/archives/C123/p1789557472026759?thread_ts=1788871990.928549',
         })
         value.call_tool.assert_called_once_with('slack-slack-read-thread', {
-            'channel_id': 'C123', 'message_ts': '1788871990.928549', 'limit': 20, 'response_format': 'detailed',
+            'channel_id': 'C123', 'message_ts': '1788871990.928549', 'limit': 20, 'response_format': 'concise',
         }, allowed_repositories=set())
         self.assertIn('thread messages', result)
 

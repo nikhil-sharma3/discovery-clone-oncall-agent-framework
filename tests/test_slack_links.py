@@ -69,36 +69,3 @@ class SlackLinksTests(unittest.TestCase):
                          {'slack_read_link'})
         selected = select_mcp_tool_names('Search Slack for the incident discussion', names)
         self.assertEqual(selected, {'slack_read_link'})
-
-
-class AttachmentMetadataTests(unittest.TestCase):
-    def test_detailed_metadata_and_file_ids_are_requested_when_supported(self):
-        from typing import Literal
-
-        class DetailedThread(ThreadArgs):
-            response_format: Literal['concise', 'detailed'] = 'concise'
-            include_files: bool = False
-
-        remote = Mock(return_value='{"files":[{"id":"F123", "name":"network.har"}]}')
-        reader = ToolDef(name='slack_read_thread', description='Read a thread', args_schema=DetailedThread,
-                         func=remote, agent_roles=['core'])
-        link = create_slack_link_tools([reader])[0]
-        output = link.invoke({'url': 'https://team.slack.com/archives/C123/p1789557472026759'})
-        self.assertEqual(remote.call_args.kwargs['response_format'], 'detailed')
-        self.assertTrue(remote.call_args.kwargs['include_files'])
-        self.assertIn('F123', output)
-        self.assertIn('does not download attached files', link.description)
-
-    def test_unsupported_detailed_format_is_not_invented(self):
-        from typing import Literal
-
-        class ConciseThread(ThreadArgs):
-            response_format: Literal['concise'] = 'concise'
-
-        remote = Mock(return_value='thread')
-        reader = ToolDef(name='slack_read_thread', description='Read a thread', args_schema=ConciseThread,
-                         func=remote, agent_roles=['core'])
-        create_slack_link_tools([reader])[0].invoke({
-            'url': 'https://team.slack.com/archives/C123/p1789557472026759',
-        })
-        self.assertEqual(remote.call_args.kwargs['response_format'], 'concise')

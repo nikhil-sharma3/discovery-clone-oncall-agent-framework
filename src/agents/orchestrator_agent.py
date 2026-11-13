@@ -258,11 +258,6 @@ class OrchestratorAgent:
                                 else ctx.request_state.get("_short_circuit")),
             },
             "task_plan": ctx.request_state.get("_task_plan", {}),
-            "task_results": {
-                name: {key: value for key, value in task.items() if key != "findings"}
-                for name, task in ctx.request_state.get("_task_results", {}).items()
-            },
-            "agent_errors": ctx.request_state.get("_agent_failures", {}),
             "investigation": ctx.request_state.get("_investigations", {}),
             "research_budget": {
                 "max_input_tokens": self._config.investigation_max_input_tokens,

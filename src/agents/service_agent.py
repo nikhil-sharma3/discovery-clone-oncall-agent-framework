@@ -11,13 +11,11 @@ from agents import FunctionTool
 from src.agents.agent_context import AgentContext
 from src.agents.collaboration import partial_agent_failure, shared_evidence
 from src.agents.investigation import investigation_summary
-from src.agents.task_outcome import budget_summary
 from src.agents.prompts import CORRECTION_TEMPLATE, SOURCE_FRESHNESS_RULES, strip_tool_limits
 from src.config import Config
 from src.llm.agent_runtime import run_agent
 from src.llm.agents_provider import build_agent
 from src.llm.evidence_compaction import compact_model_input
-from src.llm.investigation_budget import InvestigationBudgetExceeded
 
 logger = logging.getLogger(__name__)
 
@@ -67,43 +65,38 @@ class ServiceAgent:
 
     def collate(self, ctx: AgentContext, draft: str) -> str:
         """CORE owns final synthesis; collation cannot launch more investigation."""
-        if ctx.request_state.get("_research_budget_exhausted"):
-            return budget_summary(ctx.request_state, ctx.draft or draft)
-        try:
-            output = run_agent(
-                self._agent.clone(
-                    tools=[],
-                    instructions=(
-                        "You are CORE, collating the supplied team findings. Preserve facts, "
-                        "citations, evidence scope and material unresolved checks. Add no claims "
-                        'or research. Return concise Markdown in JSON {"draft": "..."}. '
-                        "Answer directly, normally within 120 words; use short paragraphs/bullets "
-                        "and short source links suitable for Slack. Avoid wide tables and repeated caveats. "
-                        "Architecture orientation is not evidence of live state:\n"
-                        + self._architecture_context()
-                        + "\n\n" + SOURCE_FRESHNESS_RULES
-                    ),
+        output = run_agent(
+            self._agent.clone(
+                tools=[],
+                instructions=(
+                    "You are CORE, collating the supplied team findings. Preserve facts, "
+                    "citations, evidence scope and material unresolved checks. Add no claims "
+                    'or research. Return concise Markdown in JSON {"draft": "..."}. '
+                    "Answer directly, normally within 120 words; use short paragraphs/bullets "
+                    "and short source links suitable for Slack. Avoid wide tables and repeated caveats. "
+                    "Architecture orientation is not evidence of live state:\n"
+                    + self._architecture_context()
+                    + "\n\n" + SOURCE_FRESHNESS_RULES
                 ),
-                f"Original user question:\n{ctx.query}\n\nTeam findings:\n{draft}\n\n"
-                + self._format_tool_log(ctx.tool_calls_log)
-                + "\nEvidence checklist:\n"
-                + investigation_summary(ctx.request_state)
-                + (
-                    "\nApply only these evidence-supported corrections: " + json.dumps(ctx.verifications[-1].get("issues", []))
-                    if ctx.verifications and ctx.verifications[-1].get("correction_only")
-                    else ""
-                )
-                + "\nCollate a concise final draft from these findings and evidence. "
-                "Preserve supported conclusions, citations and material blockers. "
-                "Do not add claims, expand scope, or request more investigation. "
-                'Return JSON {"draft": "..."}.',
-                request_state=ctx.request_state,
-                tool_calls_log=ctx.tool_calls_log,
-                progress_callback=ctx.progress_callback,
-                max_turns=1,
+            ),
+            f"Original user question:\n{ctx.query}\n\nTeam findings:\n{draft}\n\n"
+            + self._format_tool_log(ctx.tool_calls_log)
+            + "\nEvidence checklist:\n"
+            + investigation_summary(ctx.request_state)
+            + (
+                "\nApply only these evidence-supported corrections: " + json.dumps(ctx.verifications[-1].get("issues", []))
+                if ctx.verifications and ctx.verifications[-1].get("correction_only")
+                else ""
             )
-        except InvestigationBudgetExceeded:
-            return budget_summary(ctx.request_state, ctx.draft or draft)
+            + "\nCollate a concise final draft from these findings and evidence. "
+            "Preserve supported conclusions, citations and material blockers. "
+            "Do not add claims, expand scope, or request more investigation. "
+            'Return JSON {"draft": "..."}.',
+            request_state=ctx.request_state,
+            tool_calls_log=ctx.tool_calls_log,
+            progress_callback=ctx.progress_callback,
+            max_turns=1,
+        )
         return self._parse_draft(output) or draft
 
     @staticmethod
@@ -202,8 +195,6 @@ class ServiceAgent:
             )
         except (MaxTurnsExceeded, ModelBehaviorError) as error:
             logger.warning("[%s] investigation interrupted (%s); synthesizing gathered evidence", self._agent_key, error)
-            if ctx.request_state.get("_research_budget_exhausted"):
-                return ctx.draft or "Research budget reached. Supported evidence:\n" + shared_evidence(ctx.tool_calls_log)
             try:
                 output = run_agent(
                     self._agent.clone(tools=[]),
