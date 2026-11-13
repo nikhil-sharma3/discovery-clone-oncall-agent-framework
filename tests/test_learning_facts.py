@@ -26,6 +26,7 @@ class FactLearningTests(unittest.TestCase):
         token = current_request_context.set(self.context)
         self.addCleanup(current_request_context.reset, token)
         self.memory = Mock()
+        self.memory.find_learning_duplicate.return_value = None
         self.memory.save_learning.return_value = "learning-id"
         self.judge = Mock()
         self.judge.json_response.return_value = {"decision": "approve", "reason": "explicit code branch"}
@@ -52,6 +53,23 @@ class FactLearningTests(unittest.TestCase):
         self.assertEqual(source["files"][0]["path"], "app/config.go")
         self.assertEqual(source["resolved_commits"], ["a" * 40])
         self.assertEqual(saved["facts"][0]["evidence"][0]["quote"], QUOTE)
+
+    def test_exact_repeat_skips_quality_judge_and_preserves_existing_review_status(self):
+        self.memory.find_learning_duplicate.return_value = {"memory_id": "original", "status": "rejected"}
+        result = self.save()
+        self.assertIn("already exists", result)
+        self.assertIn("status=rejected", result)
+        self.judge.json_response.assert_not_called()
+        self.memory.save_learning.assert_not_called()
+
+    def test_unavailable_duplicate_check_fails_closed_with_a_diagnostic(self):
+        self.memory.find_learning_duplicate.side_effect = RuntimeError("fixture database unavailable")
+        with self.assertLogs("src.agents.tools.knowledge_tools", level="WARNING") as logs:
+            result = self.save()
+        self.assertIn("duplicate check unavailable", result)
+        self.assertIn("fixture database unavailable", logs.output[0])
+        self.judge.json_response.assert_not_called()
+        self.memory.save_learning.assert_not_called()
 
     def test_invented_quotes_and_failed_sources_cannot_be_saved(self):
         self.assertIn("rejected", self.save(quote="A fabricated source excerpt that never appeared"))

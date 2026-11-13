@@ -12,20 +12,22 @@ from src.llm.run_context import current_request_context
 class FactCitation(BaseModel):
     tool: str = Field(min_length=1, max_length=100)
     quote: str = Field(
-        min_length=24, max_length=1000, description="Exact contiguous excerpt from this tool's successful result."
+        min_length=24, max_length=600, description="Short exact excerpt from this tool's successful result."
     )
 
 
 class LearningFact(BaseModel):
     statement: str = Field(
         min_length=15,
-        max_length=700,
+        max_length=500,
         description="One factual statement directly supported by the citations, with its actual scope.",
     )
-    evidence: list[FactCitation] = Field(min_length=1, max_length=3)
+    evidence: list[FactCitation] = Field(min_length=1, max_length=2)
 
 
 def grounded_facts(facts):
+    if not 1 <= len(facts) <= 3:
+        raise ValueError("Propose 1-3 concise source-backed facts, not an investigation transcript")
     context = current_request_context.get(None)
     if context is None:
         raise ValueError("No investigation evidence is available")

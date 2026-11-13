@@ -75,6 +75,7 @@ async def _review_learning(
     solution: str,
     evidence: list[dict],
 ) -> None:
+    query, solution = query[:2000], solution[:4000]
     context = AgentRunContext(request_state={"_learning_evidence": evidence}, tool_calls_log=[])
     context_token = current_request_context.set(context)
     tracker, tracker_token = bind_token_tracker()
@@ -104,7 +105,9 @@ async def _review_learning(
             (
                 "The approved-learning search confirmed there is no similar "
                 "learning. Decide whether this investigation established a concrete, "
-                "reusable hard fact directly supported by the supplied source evidence. No assumptions "
+                "reusable hard fact directly supported by the supplied source evidence. Propose at most three short facts "
+                "with only the source excerpts needed to establish them; never save the investigation transcript. "
+                "No assumptions "
                 "or inferred root causes. Cite each fact with an exact quote and its tool name. If so, "
                 "call save_learning exactly once. Otherwise do not call it. Do not "
                 "search again and never save blocked investigations, one-off query "

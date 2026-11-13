@@ -5,9 +5,14 @@ from typing import Any, cast
 
 from sqlalchemy import delete, func, select
 
-from src.agents.tools.learning_facts import fact_metadata, facts_content
 from src.db.models import AgentMemory
+from src.services.memory.learning_limits import (
+    ExistingLearning,
+    fingerprint,
+    prepare_learning,
+)
 from src.services.memory.postgres_memory_base import PostgresMemoryRepository
+from src.settings import setting
 
 logger = logging.getLogger(__name__)
 
@@ -18,6 +23,23 @@ _VALID_STATUSES = frozenset({"approved", "rejected"})
 class LearningRepository(PostgresMemoryRepository):
     """Manage pending, approved, and rejected agent learnings."""
 
+    @staticmethod
+    def _existing(session, facts, db_key):
+        row = session.execute(
+            select(AgentMemory.memory_id, AgentMemory.metadata_json["status"].astext.label("status"))
+            .where(
+                AgentMemory.memory_type == "knowledge",
+                AgentMemory.database_key == db_key,
+                AgentMemory.metadata_json["fingerprint"].astext == fingerprint(facts, db_key),
+            )
+            .limit(1)
+        ).first()
+        return {"memory_id": str(row.memory_id), "status": row.status} if row else None
+
+    def find_learning_duplicate(self, facts, db_key):
+        with self._session() as session:
+            return self._existing(session, facts, db_key)
+
     def save_learning(
         self,
         title: str,
@@ -27,21 +49,39 @@ class LearningRepository(PostgresMemoryRepository):
         when_to_use: str = "",
         facts: list[dict] | None = None,
     ) -> str:
-        provenance = fact_metadata(facts)
-        assert facts is not None
-        content = "Observed at: " + provenance["observed_at"] + "\n" + facts_content(facts, include_quotes=False)
+        content, metadata = prepare_learning(title, facts, when_to_use, db_key, category)
         embed_text = f"{title}\n{when_to_use}" if when_to_use else title
-        record = AgentMemory(
-            database_key=db_key,
-            memory_type="knowledge",
-            context_type=category,
-            embedding_query=self._embed_one(embed_text),
-            question=title,
-            content=content,
-            metadata_json={"status": "pending", "when_to_use": when_to_use, **provenance},
-        )
-
         with self._transaction() as session:
+            # Serialize proposals within a scope across pods, before embeddings or writes.
+            lock_key = int.from_bytes(bytes.fromhex(fingerprint([], db_key))[:8], signed=True)
+            session.execute(select(func.pg_advisory_xact_lock(lock_key)))
+            existing = self._existing(session, facts, db_key)
+            if existing:
+                raise ExistingLearning(existing["memory_id"], existing["status"])
+            pending = (
+                session.scalar(
+                    select(func.count())
+                    .select_from(AgentMemory)
+                    .where(
+                        AgentMemory.memory_type == "knowledge",
+                        AgentMemory.database_key == db_key,
+                        AgentMemory.metadata_json["status"].astext == "pending",
+                    )
+                )
+                or 0
+            )
+            cap = max(1, min(int(setting("LEARNING_MAX_PENDING", "500")), 5000))
+            if pending >= cap:
+                raise ValueError("Pending learning queue is full; review existing proposals before saving more")
+            record = AgentMemory(
+                database_key=db_key,
+                memory_type="knowledge",
+                context_type=category,
+                embedding_query=self._embed_one(embed_text),
+                question=title,
+                content=content,
+                metadata_json=metadata,
+            )
             session.add(record)
             session.flush()
             memory_id = str(record.memory_id)

@@ -9,7 +9,13 @@ from src.agents.tools.knowledge_search import search_agentic, search_vector
 from src.agents.tools.learning_facts import LearningFact, facts_content, grounded_facts
 from src.agents.tools.learning_quality import evaluate_learning_quality
 from src.agents.tools.tool_def import ToolDef
+from src.integrations.repository_diagnostics import repository_diagnostic
 from src.services.memory.agent_memory_postgres import KNOWLEDGE_DB_KEY
+from src.services.memory.learning_limits import (
+    ExistingLearning,
+    existing_learning_message,
+    prepare_learning,
+)
 
 logger = logging.getLogger(__name__)
 _SERVICE_AGENT_ROLES = [
@@ -34,16 +40,17 @@ class SearchKnowledgeInput(BaseModel):
 
 
 class SaveLearningInput(BaseModel):
-    title: str = Field(description="Short, descriptive title for this learning (e.g. 'How to debug overdelivery')")
+    title: str = Field(min_length=1, max_length=160, description="Short descriptive title for the observed finding")
     when_to_use: str = Field(
         default="",
+        max_length=300,
         description=(
             "Short description of when to apply this reusable service or platform finding. This is used for search matching."
         ),
     )
     facts: list[LearningFact] = Field(
         min_length=1,
-        max_length=6,
+        max_length=3,
         description=(
             "Only directly observed facts, each with exact investigation-source excerpts. "
             "No assumptions, hypotheses or unsupported causes."
@@ -92,8 +99,16 @@ def create_knowledge_tools(  # noqa: C901
             return "Error: memory DB not available"
         try:
             verified_facts = grounded_facts(facts)
+            prepare_learning(title, verified_facts, when_to_use, KNOWLEDGE_DB_KEY, "debugging")
         except ValueError as error:
             return f"Learning rejected: {error}"
+        try:
+            existing = memory_db.find_learning_duplicate(verified_facts, KNOWLEDGE_DB_KEY)
+        except Exception as error:
+            logger.warning("[save_learning] duplicate check failed: %s", repository_diagnostic(str(error), max_chars=1000))
+            return "Learning not saved: duplicate check unavailable; retry when database storage is healthy."
+        if existing:
+            return existing_learning_message(existing["memory_id"], existing["status"])
         content = facts_content(verified_facts)
         approved, reason = evaluate_learning_quality(
             llm,
@@ -125,8 +140,10 @@ def create_knowledge_tools(  # noqa: C901
                 when_to_use=when_to_use,
                 facts=verified_facts,
             )
+        except ExistingLearning as existing:
+            return existing_learning_message(existing.memory_id, existing.status)
         except Exception as exc:
-            return f"Error saving learning: {exc}"
+            return f"Error saving learning: {repository_diagnostic(str(exc), max_chars=1000)}"
         return (
             f"Learning saved as PENDING (id={memory_id}). "
             f"A user must approve it via PATCH /learnings/{memory_id} "
@@ -150,7 +167,8 @@ def create_knowledge_tools(  # noqa: C901
         ToolDef(
             name="save_learning",
             description=(
-                "Propose up to six reusable hard facts as pending knowledge. Each statement needs "
+                "Propose up to three concise reusable hard facts as pending knowledge, never a transcript. "
+                "Each statement needs "
                 "exact quotes from successful investigation tool results. No assumptions, hypotheses, "
                 "unverified root causes, inferred causality or timeless claims about runtime snapshots. "
                 "The factual-support check must pass; approval is still required through PATCH /learnings/<id>."

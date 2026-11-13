@@ -2,17 +2,19 @@
 
 import json
 
+from src.agents.investigation import failed_call
 from src.services.llm.token_tracker import capture_debug_value
 from src.settings import setting
 
 
-def compact_tool_calls(calls: list[dict]) -> tuple[list[dict], dict]:
-    mode = setting("AUDIT_CAPTURE_MODE", "compact").lower()
+def compact_tool_calls(calls: list[dict], *, mode: str | None = None) -> tuple[list[dict], dict]:
+    mode = (mode or setting("AUDIT_CAPTURE_MODE", "compact")).lower()
     mode = mode if mode in {"compact", "full", "off"} else "compact"
     selected = calls if len(calls) <= 100 else calls[:50] + calls[-50:]
     budget, used, entries = 32768, 0, []
     for call in selected:
         entry = {key: call[key] for key in ("tool", "internal", "dedup", "original_output_chars") if key in call}
+        entry["success"] = not failed_call(call)
         for field in ("input", "output"):
             value = call.get(field)
             limit = min(budget - used, 8192 if mode == "full" else (1024 if field == "output" else 512))

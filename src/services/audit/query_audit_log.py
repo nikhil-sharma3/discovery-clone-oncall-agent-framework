@@ -4,7 +4,9 @@ import logging
 
 from src.db.models import QueryAuditLogRecord, QueryFeedback
 from src.services.audit.capture import compact_tool_calls
+from src.services.audit.storage_summary import bounded_text, storage_metadata
 from src.services.llm.token_tracker import capture_debug_value
+from src.services.persistence_maintenance import PersistenceMaintenance
 
 logger = logging.getLogger(__name__)
 
@@ -12,6 +14,7 @@ logger = logging.getLogger(__name__)
 class QueryAuditLog:
     def __init__(self, session_factory):
         self.session_factory = session_factory
+        self._maintenance = PersistenceMaintenance()
 
     def record(
         self,
@@ -26,6 +29,7 @@ class QueryAuditLog:
     ) -> dict:
         session = self.session_factory()
         try:
+            self._maintenance.run_if_due(session)
             cache_creation_input_tokens = int(token_usage.get("total_cache_creation_input_tokens", 0) or 0)
             cache_read_input_tokens = int(token_usage.get("total_cache_read_input_tokens", 0) or 0)
             requests = token_usage.get("llm_requests", []) or []
@@ -33,23 +37,27 @@ class QueryAuditLog:
             summaries = [
                 {key: call.get(key) for key in ("service", "model", "response_id", "raw_usage", "status")} for call in selected
             ]
-            compact_calls, audit_info = compact_tool_calls(tool_calls or [])
-            metadata = {
-                "llm_requests": summaries,
-                "llm_requests_total": len(requests),
-                "total_input_tokens": int(token_usage.get("total_input_tokens", 0) or 0),
-                "total_output_tokens": int(token_usage.get("total_output_tokens", 0) or 0),
-                "tool_calls": compact_calls,
-                "audit_capture": audit_info,
-                "verifications": capture_debug_value(verifications or [], 8192),
-                "total_cache_creation_input_tokens": cache_creation_input_tokens,
-                "total_cache_read_input_tokens": cache_read_input_tokens,
-            }
+            compact_calls, audit_info = compact_tool_calls(tool_calls or [], mode="off")
+            for call in compact_calls:
+                call["tool"] = bounded_text(call.get("tool"), 160)
+            metadata = storage_metadata(
+                {
+                    "llm_requests": summaries,
+                    "llm_requests_total": len(requests),
+                    "total_input_tokens": int(token_usage.get("total_input_tokens", 0) or 0),
+                    "total_output_tokens": int(token_usage.get("total_output_tokens", 0) or 0),
+                    "tool_calls": compact_calls,
+                    "audit_capture": audit_info,
+                    "verifications": capture_debug_value(verifications or [], 2048),
+                    "total_cache_creation_input_tokens": cache_creation_input_tokens,
+                    "total_cache_read_input_tokens": cache_read_input_tokens,
+                }
+            )
 
             record = QueryAuditLogRecord(
                 query_id=query_id,
-                question=question,
-                response=response,
+                question=bounded_text(question, 2000),
+                response=bounded_text(response, 6000),
                 metadata_json=metadata,
                 total_latency_ms=total_latency_ms,
                 email=email,
