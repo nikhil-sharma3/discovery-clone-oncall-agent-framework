@@ -8,7 +8,7 @@ from src.settings import setting
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_MODEL_ID = "openai/gpt-5.6-luna"
+DEFAULT_MODEL_ID = "openai/gpt-6-luna"
 DEFAULT_EMBEDDING_MODEL_ID = "amazon.titan-embed-text-v2:0"
 DEFAULT_BIFROST_BASE_URL = "https://bifrost-llm-proxy-alb-0.cmd.hotstar-prod.com/v1"
 DEFAULT_BIFROST_EMBEDDING_BASE_URL = "https://origin-bifrost-llm-proxy.cmd.hotstar-prod.com/v1/embeddings"

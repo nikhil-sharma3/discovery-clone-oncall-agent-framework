@@ -37,9 +37,6 @@ CREATE TABLE IF NOT EXISTS agent_memories (
     metadata_json JSONB,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
--- Remove the retired second embedding from databases created by older schemas.
-DROP INDEX IF EXISTS idx_agent_memory_embedding_sql;
-ALTER TABLE agent_memories DROP COLUMN IF EXISTS embedding_sql;
 CREATE INDEX IF NOT EXISTS idx_agent_memory_database ON agent_memories(database_key);
 CREATE INDEX IF NOT EXISTS idx_agent_memory_type ON agent_memories(memory_type);
 CREATE INDEX IF NOT EXISTS idx_agent_memory_embedding_query ON agent_memories

@@ -8,8 +8,7 @@ class DatabaseConnectionTests(unittest.TestCase):
     def test_password_delimiters_do_not_change_connection_target(self):
         password = "fixture@:/?#% password"
         with patch("src.db.database.create_engine", return_value=Mock()) as create:
-            with patch("src.db.database.event.listen"):
-                create_postgres_engine("db.example.invalid", 5432, "agent", "agent", password, ssl_mode="require")
+            create_postgres_engine("db.example.invalid", 5432, "agent", "agent", password, ssl_mode="require")
         url = create.call_args.args[0]
         self.assertEqual(url.password, password)
         self.assertEqual(url.host, "db.example.invalid")

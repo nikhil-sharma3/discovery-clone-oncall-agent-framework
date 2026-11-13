@@ -8,7 +8,11 @@ from src.api.middleware import setup_middleware
 from src.api.routes import register_routes
 from src.api.types import AgentFlask
 from src.config import Config
-from src.db.database import create_postgres_engine, get_session_factory
+from src.db.database import (
+    create_postgres_engine,
+    get_session_factory,
+    initialize_postgres_schema,
+)
 from src.llm.agents_provider import create_agents_provider
 from src.services.audit.query_audit_log import QueryAuditLog
 from src.services.disabled_persistence import (
@@ -48,6 +52,7 @@ def create_app(config: Config) -> AgentFlask:
             password=config.postgres.password,
             ssl_mode=config.postgres.ssl_mode,
         )
+        initialize_postgres_schema(engine)
         session_factory = get_session_factory(engine)
         embedding_fn = BifrostEmbeddingFunction(
             base_url=config.llm.embedding_base_url,

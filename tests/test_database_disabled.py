@@ -41,6 +41,7 @@ class DatabaseDisabledTests(unittest.TestCase):
         config = Config(databases=[], api_port=8080, postgres=PostgresConfig("unreachable", 5432, "test", "user", "unused"))
         forbidden = [
             "create_postgres_engine",
+            "initialize_postgres_schema",
             "get_session_factory",
             "BifrostEmbeddingFunction",
             "MemoryDbManager",
@@ -97,6 +98,7 @@ class DatabaseDisabledTests(unittest.TestCase):
         )
         with ExitStack() as stack:
             engine = stack.enter_context(patch("src.api.app.create_postgres_engine"))
+            initialize = stack.enter_context(patch("src.api.app.initialize_postgres_schema"))
             stack.enter_context(patch("src.api.app.get_session_factory"))
             stack.enter_context(patch("src.api.app.BifrostEmbeddingFunction"))
             memory = stack.enter_context(patch("src.api.app.MemoryDbManager"))
@@ -105,6 +107,7 @@ class DatabaseDisabledTests(unittest.TestCase):
             stack.enter_context(patch("src.api.app.create_agents_provider"))
             stack.enter_context(patch("src.api.app.OrchestratorAgent"))
             create_app(config)
+            initialize.assert_called_once_with(engine.return_value)
             for mocked in (engine, memory, audit, limiter):
                 mocked.assert_called_once()
 

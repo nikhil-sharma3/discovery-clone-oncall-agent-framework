@@ -17,6 +17,7 @@ RUN mkdir -p /app/repository-cache && chown -R 1000:1000 /app
 
 COPY --chown=1000:1000 src/ src/
 COPY --chown=1000:1000 configs/ configs/
+COPY --chown=1000:1000 schema.sql /app/schema.sql
 COPY --chown=1000:1000 --chmod=0755 entrypoint.sh /app/entrypoint.sh
 
 # Vault/deployment injects environment variables at runtime; no .env is baked in.

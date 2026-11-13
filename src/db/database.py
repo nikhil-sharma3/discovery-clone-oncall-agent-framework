@@ -1,6 +1,7 @@
 import logging
+from pathlib import Path
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine
 from sqlalchemy.engine import URL
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import QueuePool
@@ -34,15 +35,19 @@ def create_postgres_engine(
         **kwargs,
     )
 
-    def on_connect(dbapi_conn, _connection_record):
-        with dbapi_conn.cursor() as cursor:
-            cursor.execute("CREATE EXTENSION IF NOT EXISTS vector;")
-            dbapi_conn.commit()
-
-    event.listen(engine, "connect", on_connect)
-
     logger.info("✅ PostgreSQL engine created: %s:%d/%s", host, port, database)
     return engine
+
+
+def initialize_postgres_schema(engine) -> None:
+    """Initialize bundled additive DDL once at startup, serialized across pods."""
+    schema = (Path(__file__).resolve().parents[2] / "schema.sql").read_text()
+    with engine.begin() as connection:
+        connection.exec_driver_sql("SELECT pg_advisory_xact_lock(33954001)")
+        # No parameters/prepared statement: the trusted file contains multiple DDL statements.
+        with connection.connection.driver_connection.cursor() as cursor:
+            cursor.execute(schema, prepare=False)
+    logger.info("PostgreSQL schema initialization complete")
 
 
 def get_session_factory(engine) -> sessionmaker:

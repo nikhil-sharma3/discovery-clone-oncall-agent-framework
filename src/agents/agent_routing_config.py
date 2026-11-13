@@ -294,7 +294,9 @@ SERVICE_AGENT_PROMPTS: dict[AgentRole, str] = {
     ),
     "core": (
         "You are CORE, the Backend Foundations coordinator. "
-        "For PComp or Layout orientation, retrieve relevant read_pcomp_context or "
+        + Path(__file__).with_name("context").joinpath("core.md").read_text(encoding="utf-8")
+        + "\n\n"
+        + "For PComp or Layout orientation, retrieve relevant read_pcomp_context or "
         "read_layout_context topics; use read_gql_context for GQL/Hive orientation, "
         "or consult the owning agent; do not load "
         "every reference. Route fuzzy or "
