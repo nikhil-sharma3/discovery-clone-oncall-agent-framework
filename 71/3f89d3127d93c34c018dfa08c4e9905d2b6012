@@ -1,0 +1,50 @@
+Dockerfile.local
+  s_192641f25be75f::t_092c9d77a6099f 19
+tests/test_database_connection.py
+  s_192641f25be75f::t_092c9d77a6099f 11
+tests/test_database_disabled.py
+  s_192641f25be75f::t_092c9d77a6099f 44,101,110
+README.md
+  s_192641f25be75f::t_821e2b6c174e04 81,222,226
+src/db/database.py
+  s_192641f25be75f::t_092c9d77a6099f 2,4,42-50
+  s_192641f25be75f::t_dd0536aacb445a 51-52
+migrations/001_remove_retired_sql_embedding.sql
+  s_192641f25be75f::t_c24c9dacec9cff 1-4
+Dockerfile
+  s_192641f25be75f::t_092c9d77a6099f 20
+src/api/app.py
+  s_192641f25be75f::t_092c9d77a6099f 55
+  s_192641f25be75f::t_c24c9dacec9cff 11-15
+tests/test_schema_initialization.py
+  s_192641f25be75f::t_9f04ca30b61db2 1-35
+configs/default.yaml
+  s_192641f25be75f::t_653920dcc69963 23
+src/config.py
+  s_192641f25be75f::t_8d1cee43b8a7e4 11
+src/agents/context/core.md
+  s_192641f25be75f::t_fa8bdf5f567e90 1-70
+src/agents/agent_routing_config.py
+  s_192641f25be75f::t_fa8bdf5f567e90 297-298
+  s_192641f25be75f::t_93ba4087bb128e 299
+docs/core-architecture-sources.md
+  s_192641f25be75f::t_93ba4087bb128e 1-57
+.gitignore
+  s_192641f25be75f::t_59f0b0e66f7850 44
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "713f89d3127d93c34c018dfa08c4e9905d2b6012",
+  "prompts": {},
+  "sessions": {
+    "s_192641f25be75f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a2db-624b-72e0-8f77-be55ca019426",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
