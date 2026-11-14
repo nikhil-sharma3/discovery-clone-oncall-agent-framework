@@ -8,6 +8,7 @@ from agents import Agent
 
 from src.agents.agent_context import AgentContext
 from src.agents.agent_router import AgentRouter
+from src.agents.agent_routing_config import ROUTING_PROMPT
 from src.agents.collaboration import guarded_delegation
 from src.agents.service_agent import ServiceAgent
 from src.agents.task_plan import AgentTask, TaskPlan, _execute_plan, parse_plan
@@ -50,6 +51,14 @@ class PlannerTests(unittest.TestCase):
         self.assertEqual(kwargs['tools'], ["documentation reader"])
         self.assertIs(router.runtime.call_args.kwargs['tool_calls_log'], ctx.tool_calls_log)
         self.assertIs(router.runtime.call_args.kwargs['request_state'], ctx.request_state)
+
+    def test_router_keeps_source_limits_separate_from_investigation_limits(self):
+        self.assertIn("Every substantive query", ROUTING_PROMPT)
+        self.assertIn("Interpret user scope literally and narrowly", ROUTING_PROMPT)
+        self.assertIn("does not prohibit reading the referenced parent attachment", ROUTING_PROMPT)
+        self.assertIn("relevant code", ROUTING_PROMPT)
+        self.assertIn("Do not turn a source restriction into an instruction to stop", ROUTING_PROMPT)
+        self.assertIn("preserve the original goal", ROUTING_PROMPT)
 
     def test_invalid_plan_falls_back_to_one_core_investigation_without_retry(self):
         for response in (None, {'tasks': []}, {'tasks': [entry(agent='unknown')]},
