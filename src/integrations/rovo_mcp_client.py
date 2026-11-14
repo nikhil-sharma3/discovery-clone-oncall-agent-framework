@@ -22,6 +22,7 @@ SERVER_CONFLUENCE = "confluence"
 
 _DEFAULT_SITE = "hotstar.atlassian.net"
 _CALL_TIMEOUT_SECONDS = 60
+_MAX_DISCOVERED_RESULT_CHARS = 30_000
 
 _CAPABILITY_SUFFIX = {
     "search": "searchAtlassian",
@@ -90,7 +91,13 @@ class RovoMcpClient:
         )
         if error:
             return f"Error: Rovo {result_server} MCP call failed"
-        return text[:12_000]
+        if len(text) > _MAX_DISCOVERED_RESULT_CHARS:
+            return (
+                text[:_MAX_DISCOVERED_RESULT_CHARS]
+                + "\n[Atlassian MCP result shortened at 30000 characters; use focused issue/page reads "
+                "or tool pagination for more.]"
+            )
+        return text
 
     async def _start_servers(self, endpoints: dict[str, tuple[str, str]]) -> None:
         self._shutdown = asyncio.Event()
@@ -190,14 +197,14 @@ class RovoMcpClient:
             "jira",
             {
                 "jql": jql,
-                "maxResults": 6,
+                "maxResults": 20,
                 "responseContentFormat": "markdown",
             },
             server=SERVER_JIRA,
         )
 
     def search_confluence(self, cql: str) -> RovoResult:
-        return self._run_capability("confluence", {"cql": cql, "limit": 6}, server=SERVER_CONFLUENCE)
+        return self._run_capability("confluence", {"cql": cql, "limit": 20}, server=SERVER_CONFLUENCE)
 
     def fetch_confluence(self, page_id: str) -> RovoResult:
         page_id = str(page_id).strip()

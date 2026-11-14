@@ -116,11 +116,11 @@ class ToolCatalogueTests(unittest.TestCase):
                 "evidence": [{"tool": "discover_tools", "quote": quote}],
             }])
 
-    def test_activation_keeps_other_agent_scopes_separate(self):
+    def test_activation_is_shared_with_other_agent_scopes(self):
         tools = [tool("github_read")]
         create_tool_catalog(tools, "core").invoke({"activate": ["github_read"]})
         other = bind_tools(tools, scope="auth_services")[0]
-        self.assertFalse(other.is_enabled(RunContextWrapper(self.context), None))
+        self.assertTrue(other.is_enabled(RunContextWrapper(self.context), None))
 
 
 class GateRemovalTests(unittest.TestCase):

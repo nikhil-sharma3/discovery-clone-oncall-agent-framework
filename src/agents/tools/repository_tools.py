@@ -445,7 +445,9 @@ def create_repository_tools(  # noqa: C901
         q = f"{json.dumps(query, ensure_ascii=False)} repo:hotstar/{repo}"
         if path:
             q += " path:" + path
-        primary = call("github_search_code", {"query": q, "perPage": 5, "fields": ["name", "path", "sha"]})
+        # Retrieve a useful candidate set and preserve the provider's result
+        # fields; the model can then select exact files for full reads.
+        primary = call("github_search_code", {"query": q, "perPage": 20})
         try:
             data = json.loads(primary)
             items = data.get("items", []) if isinstance(data, dict) else data
@@ -457,7 +459,12 @@ def create_repository_tools(  # noqa: C901
         if usable and not primary.lower().startswith(_ERRORS):
             result = (
                 "GitHub search identified files:\n"
-                + primary[:6000]
+                + primary[:12000]
+                + (
+                    "\n[GitHub search output shortened; use the returned paths to read relevant files.]"
+                    if len(primary) > 12000
+                    else ""
+                )
                 + (
                     "\nUse repository_read_files to inspect them; "
                     "partial search results with usable paths do "
@@ -473,7 +480,7 @@ def create_repository_tools(  # noqa: C901
                 reason=_provider_error(primary) or "No usable file paths; response is empty or not a file-hit list",
                 fallback="sourcebot",
             )
-            args = {"repo": f"github.com/hotstar/{repo}", "pattern": re.escape(query), "limit": 20}
+            args = {"repo": f"github.com/hotstar/{repo}", "pattern": re.escape(query), "limit": 40}
             if path:
                 args["path"] = path
             fallback = call("sourcebot_grep", args)
@@ -485,7 +492,12 @@ def create_repository_tools(  # noqa: C901
                 + "GitHub:\n"
                 + primary[:2000]
                 + "\nSourcebot:\n"
-                + fallback[:4500]
+                + fallback[:8000]
+                + (
+                    "\n[Sourcebot output shortened; read relevant matching files for full context.]"
+                    if len(fallback) > 8000
+                    else ""
+                )
                 + (
                     "\nRead discovered files with "
                     "repository_read_files. Do not repeat this "

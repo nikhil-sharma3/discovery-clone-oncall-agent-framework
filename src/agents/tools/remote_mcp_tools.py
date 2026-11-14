@@ -17,7 +17,9 @@ _MAX_REMOTE_DESCRIPTION_CHARS = 500
 
 
 def _slack_read_arguments(arguments: dict, fields: frozenset) -> dict:
-    defaults = {"response_format": "concise", "include_context": False, "limit": 20}
+    # Preserve metadata and surrounding context by default. Callers can still
+    # request a smaller page or omit context when they explicitly need that.
+    defaults = {"response_format": "full", "include_context": True, "limit": 100}
     for key, value in defaults.items():
         if key in fields:
             arguments.setdefault(key, value)
@@ -210,9 +212,11 @@ def create_remote_mcp_tools(  # noqa: C901
                 "services/environments, inspect resource metadata with harness_describe, then get "
                 "records by exact identifiers. Pass a resource_type/search_term to describe instead "
                 "of dumping the entire resource catalogue. "
-                "For target stage outcomes prefer harness_diagnose with options.execution_id, "
-                "summary=true, include_yaml=false, include_logs=false; full execution reads can exceed "
-                "the server response limit. The deploy resource is AI-SRE activity, not CD instance inventory. "
+                "For target stage outcomes use harness_diagnose with options.execution_id and request the "
+                "available execution details needed to establish stage outcomes, resolved inputs, artifacts, "
+                "and logs. Do not suppress YAML or logs by default; narrow to the relevant execution/stages "
+                "or paginate when the server response limit is reached. The deploy resource is AI-SRE activity, "
+                "not CD instance inventory. "
             )
         if client.config.server == "harness" and canonical_name == "diagnose":
             base += "Use this read-only diagnostic when Harness execution evidence is relevant to the investigation. "
@@ -262,25 +266,22 @@ def create_remote_mcp_tools(  # noqa: C901
                     arguments["aws_region"] = region
             if client.config.server == "sourcebot" and _canonical_name == "grep":
                 try:
-                    requested = int(arguments.get("limit", 20))
+                    requested = int(arguments.get("limit", 100))
                 except (TypeError, ValueError):
-                    requested = 20
-                arguments["limit"] = max(1, min(requested, 40))
+                    requested = 100
+                arguments["limit"] = max(1, min(requested, 100))
             elif client.config.server == "github" and _canonical_name == "search_code":
                 try:
-                    requested = int(arguments.get("perPage", 10))
+                    requested = int(arguments.get("perPage", 20))
                 except (TypeError, ValueError):
-                    requested = 10
-                arguments["perPage"] = max(1, min(requested, 10))
-                arguments.setdefault("fields", ["name", "path", "sha"])
-            elif client.config.server == "github" and _canonical_name == "get_file_contents":
-                arguments.setdefault("fields", ["name", "path", "type", "sha"])
+                    requested = 20
+                arguments["perPage"] = max(1, min(requested, 20))
             elif client.config.server == "harness" and _canonical_name == "search":
                 try:
-                    requested = int(arguments.get("max_per_type", 5))
+                    requested = int(arguments.get("max_per_type", 20))
                 except (TypeError, ValueError):
-                    requested = 5
-                arguments["max_per_type"] = max(1, min(requested, 5))
+                    requested = 20
+                arguments["max_per_type"] = max(1, min(requested, 20))
             return client.call_tool(
                 _remote_name,
                 arguments,

@@ -11,7 +11,7 @@ from src.agents.tools.tool_def import ToolDef
 class SlackLinkInput(BaseModel):
     url: str = Field(max_length=4000, description='Slack message permalink: https://workspace.slack.com/archives/C.../p...')
     cursor: str | None = Field(default=None, description='Returned pagination cursor, when more of the thread is needed.')
-    limit: int = Field(default=20, ge=1, le=1000)
+    limit: int = Field(default=100, ge=1, le=1000)
 
 
 def parse_slack_permalink(url: str) -> dict[str, str]:
@@ -40,7 +40,7 @@ def create_slack_link_tools(readers: list[ToolDef]) -> list[ToolDef]:
     if not {'channel_id', 'message_ts'} <= set(fields):
         return []
 
-    def read_link(url: str, cursor: str | None = None, limit: int = 20) -> str:
+    def read_link(url: str, cursor: str | None = None, limit: int = 100) -> str:
         try:
             target = parse_slack_permalink(url)
         except ValueError as error:
@@ -63,6 +63,9 @@ def create_slack_link_tools(readers: list[ToolDef]) -> list[ToolDef]:
         description=(
             'Read a supplied Slack message/thread permalink directly. Prefer this over workspace search or URL fetching. '
             'Extracts channel/timestamp and uses thread_ts for reply links; makes one read-only Slack MCP thread call. '
+            'Uses full formatting and surrounding context to retain attachment metadata (file ID, MIME type, and size). '
+            'If an attachment '
+            'is material to the question, discover and activate slack_read_file, then read it by file ID. '
             'Preserves the linked-message timestamp. A reply may require pagination: follow returned cursors until '
             'the relevant reply is read; do not treat the first page as the full discussion. '
             'Use focused Slack search separately for knowledge gaps or a precise link-resolution gap.'

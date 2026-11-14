@@ -26,7 +26,7 @@ class SlackLinksTests(unittest.TestCase):
         url = 'https://teamivy-workspace.slack.com/archives/C097CCATJS2/p1789557472026759'
         result = self.tool.invoke({'url': url})
         self.remote.assert_called_once_with(channel_id='C097CCATJS2', message_ts='1789557472.026759',
-                                            limit=20, cursor=None)
+                                            limit=100, cursor=None)
         self.assertIn(url, result)
         self.assertIn('Linked message: 1789557472.026759', result)
         self.assertEqual(self.tool.agent_roles, self.reader.agent_roles)

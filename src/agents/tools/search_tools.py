@@ -52,8 +52,8 @@ _LOOKUP_FIELD_GROUPS = (
     ("content", ("content", "body", "text", "description")),
 )
 _COMPACTION_POLICIES = {
-    False: (_SEARCH_FIELD_GROUPS, 6, 700, 8_000),
-    True: (_LOOKUP_FIELD_GROUPS, 1, 12_000, 12_000),
+    False: (_SEARCH_FIELD_GROUPS, 15, 1_300, 24_000),
+    True: (_LOOKUP_FIELD_GROUPS, 1, 24_000, 24_000),
 }
 
 _LABELED_LINE_RE = re.compile(r"^([A-Za-z][A-Za-z0-9_-]{0,30}):\s*(.*)$")
@@ -137,8 +137,19 @@ def _compact(raw: str, *, lookup: bool) -> str:
     except json.JSONDecodeError:
         return _compact_labeled_text(raw, lookup=lookup)[:total_chars]
 
-    entries = [_format_item(item, field_groups)[:item_chars] for item in _result_items(payload)[:max_items]]
-    return "\n\n---\n\n".join(entry for entry in entries if entry)[:total_chars]
+    items = _result_items(payload)
+    entries = []
+    for item in items[:max_items]:
+        entry = _format_item(item, field_groups)
+        if len(entry) > item_chars:
+            entry = entry[:item_chars] + "\n[Item excerpt shortened; fetch the issue/page for full content.]"
+        entries.append(entry)
+    rendered = "\n\n---\n\n".join(entry for entry in entries if entry)
+    if len(items) > max_items:
+        rendered += f"\n[{len(items) - max_items} additional search results not shown; refine the query or paginate.]"
+    if len(rendered) > total_chars:
+        rendered = rendered[:total_chars] + "\n[Atlassian result preview shortened; fetch the issue/page for full content.]"
+    return rendered
 
 
 def _compact_labeled_text(raw: str, *, lookup: bool) -> str:
@@ -159,7 +170,8 @@ def _compact_labeled_text(raw: str, *, lookup: bool) -> str:
 
     if lines:
         return "\n".join(lines)
-    return f"snippet: {raw[:350].strip()}" if raw.strip() else ""
+    excerpt_limit = 12_000 if lookup else 2_000
+    return f"snippet: {raw[:excerpt_limit].strip()}" if raw.strip() else ""
 
 
 def _render(result: RovoResult, *, lookup: bool) -> str:

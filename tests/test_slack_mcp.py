@@ -77,9 +77,9 @@ class SlackMcpTests(unittest.TestCase):
         self.assertNotIn('unrelated guide', read.description)
         read.invoke({'query': 'incident'})
         args = value.call_tool.call_args.args[1]
-        self.assertEqual(args['limit'], 20)
-        self.assertEqual(args['response_format'], 'concise')
-        self.assertFalse(args['include_context'])
+        self.assertEqual(args['limit'], 100)
+        self.assertEqual(args['response_format'], 'full')
+        self.assertTrue(args['include_context'])
         read.invoke({'query': 'incident', 'cursor': 'next', 'limit': 5, 'response_format': 'detailed'})
         args = value.call_tool.call_args.args[1]
         self.assertEqual(args['cursor'], 'next')
@@ -100,7 +100,7 @@ class SlackMcpTests(unittest.TestCase):
             'url': 'https://team.slack.com/archives/C123/p1789557472026759?thread_ts=1788871990.928549',
         })
         value.call_tool.assert_called_once_with('slack-slack-read-thread', {
-            'channel_id': 'C123', 'message_ts': '1788871990.928549', 'limit': 20, 'response_format': 'concise',
+            'channel_id': 'C123', 'message_ts': '1788871990.928549', 'limit': 100, 'response_format': 'full',
         }, allowed_repositories=set())
         self.assertIn('thread messages', result)
 
