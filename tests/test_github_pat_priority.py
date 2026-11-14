@@ -54,6 +54,35 @@ class GitHubPatPriorityTests(unittest.TestCase):
         self.reader.repository.assert_called_once()
         self.mcp.assert_not_called()
 
+    def test_non_team_repo_uses_github_mcp_without_local_cache_or_pat(self):
+        search = Mock(return_value='{"items":[{"path":"src/retry.go"}]}')
+        read = Mock(return_value="successfully downloaded text file (SHA: abc123)\nfunc Retry() {}")
+        cache = SimpleNamespace(resolve=Mock(side_effect=AssertionError("external repo touched local cache")))
+        tools = {
+            tool.name: tool
+            for tool in create_repository_tools(
+                [
+                    SimpleNamespace(name="github_search_code", invoke=search),
+                    SimpleNamespace(name="github_get_file_contents", invoke=read),
+                ],
+                cache,
+                github_reader=self.reader,
+            )
+        }
+
+        result = tools["repository_search"].invoke({"repo": "hotstar/hs-launchdarkly-golib", "query": "Retry"})
+        self.assertIn("src/retry.go", result)
+        self.assertIn("repo:hotstar/hs-launchdarkly-golib", search.call_args.args[0]["query"])
+        file_result = tools["repository_read_files"].invoke(
+            {"files": [{"repo": "github.com/hotstar/hs-launchdarkly-golib", "path": "src/retry.go"}]}
+        )
+        self.assertIn("func Retry", file_result)
+        self.assertEqual(read.call_args.args[0]["owner"], "hotstar")
+        self.assertEqual(read.call_args.args[0]["repo"], "hs-launchdarkly-golib")
+        self.reader.search.assert_not_called()
+        self.reader.repository.assert_not_called()
+        cache.resolve.assert_not_called()
+
     def test_full_files_bypass_mcp_tool_payload_limit_and_keep_later_lines(self):
         self.reader.repository.return_value = (
             "successfully downloaded text file (SHA: abc123)\n" + "line\n" * 30000 + "important final config"

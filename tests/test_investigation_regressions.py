@@ -30,6 +30,32 @@ class InvestigationRegressions(unittest.TestCase):
             )
         )
 
+    def test_repository_scope_is_a_search_priority_not_an_mcp_allowlist(self):
+        self.assertIsNone(
+            _validate_scope(
+                "github",
+                "search_code",
+                {"query": "retry repo:hotstar/hs-launchdarkly-golib"},
+                {"um-token-validator"},
+            )
+        )
+        self.assertIsNone(
+            _validate_scope(
+                "github", "get_file_contents", {"owner": "some-org", "repo": "shared-library", "path": "src/lib.go"},
+                {"um-token-validator"},
+            )
+        )
+        self.assertIsNone(
+            _validate_scope(
+                "sourcebot",
+                "grep",
+                {"repo": "github.com/some-org/shared-library", "pattern": "retry"},
+                {"um-token-validator"},
+            )
+        )
+        self.assertIsNotNone(_validate_scope("github", "search_code", {"query": "retry org:some-org"}, set()))
+        self.assertIsNotNone(_validate_scope("sourcebot", "grep", {"pattern": "retry"}, set()))
+
     def test_remote_github_schemas_are_deferred_independently_of_task_wording(self):
         names = ["github_search_code", "github_get_commit", "github_pull_request_read", "github_get_me"]
         for query in ("Enable enrichment", "What version is deployed?", "Review PR", "Check authentication"):

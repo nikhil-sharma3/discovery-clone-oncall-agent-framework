@@ -398,23 +398,28 @@ def _validate_scope(  # noqa: C901
 
     if server == "sourcebot":
         repo = str(arguments.get("repo", arguments.get("repository", ""))).strip()
+        canonical = _canonical_remote_name(server, remote_name)
+        if canonical == "list_repos":
+            return None
         if not repo:
-            return "Sourcebot code tools must target an allowlisted repository"
-        normalized_repo = repo.removeprefix("github.com/").strip("/")
-        parts = normalized_repo.split("/")
-        slug = parts[-1]
-        owned_repo = slug in allowed_repositories and (len(parts) == 1 or parts[-2] == "hotstar")
-        if not owned_repo:
-            if _is_file_read_tool(remote_name) and _is_external_metadata_path(arguments):
-                return None
-            return f"Sourcebot repository {repo!r} is outside the configured team repository scope"
-        if repo == slug or repo == f"hotstar/{slug}":
+            return "Sourcebot code tools must target one explicit owner/repository"
+        normalized_repo = repo.removeprefix("https://").removeprefix("github.com/").strip("/")
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", normalized_repo):
+            return "Sourcebot code tools must target one explicit owner/repository"
+        owner, slug = normalized_repo.split("/", 1)
+        if owner.lower() == "hotstar" and slug in allowed_repositories:
             arguments["repo"] = f"github.com/hotstar/{slug}"
+        else:
+            # Team scopes guide the first search. Sourcebot can read other
+            # explicitly named repositories when cross-repo evidence is needed.
+            arguments["repo"] = f"github.com/{owner}/{slug}"
         return None
 
     if server == "github":
         normalized = _normalize_name(remote_name)
         if _canonical_remote_name(server, remote_name) == "get_me":
+            return None
+        if _canonical_remote_name(server, remote_name) == "search_repositories":
             return None
         repo = str(arguments.get("repo") or arguments.get("repository") or arguments.get("repository_name") or "").strip()
         owner = str(arguments.get("owner", "")).strip()
@@ -423,72 +428,28 @@ def _validate_scope(  # noqa: C901
             repo_parts = repo_path.split("/") if repo_path else []
             slug = repo_parts[-1] if repo_parts else ""
             inferred_owner = owner or (repo_parts[-2] if len(repo_parts) > 1 else "hotstar")
-            repository_is_owned = inferred_owner == "hotstar" and slug in allowed_repositories
-            if repository_is_owned:
-                return None
-            if _is_repository_metadata_tool(normalized):
-                return None
-            if _is_file_read_tool(normalized) and _is_external_metadata_path(arguments):
-                return None
-            return "GitHub access is restricted to configured team-owned repositories"
+            if not re.fullmatch(r"[A-Za-z0-9_.-]+", inferred_owner) or not re.fullmatch(r"[A-Za-z0-9_.-]+", slug):
+                return "GitHub tools must identify one explicit owner/repository"
+            return None
 
         query = str(arguments.get("query") or arguments.get("q") or arguments.get("search_query") or "")
         if "search" in normalized or "query" in normalized:
             scopes = re.findall(r"(?:^|\s)repo:([^\s]+)", query)
             if (
                 len(scopes) != 1
-                or not scopes[0].startswith("hotstar/")
+                or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", scopes[0])
                 or re.search(r"(?:\bNOT\s+|-)repo:", query, re.IGNORECASE)
             ):
                 return (
                     "GitHub search requires exactly one positive "
-                    "repo:hotstar/<repo> qualifier. Retry with a "
-                    "separate scoped query per relevant team "
-                    "repository; org:hotstar and NOT repo: "
-                    "exclusions do not establish scope."
+                    "repo:<owner>/<repository> qualifier. Search "
+                    "multiple repositories with separate calls; "
+                    "unscoped org-wide code search is not supported."
                 )
-            slug = scopes[0].split("/", 1)[1]
-            if slug not in allowed_repositories:
-                return f"GitHub repository {scopes[0]!r} is outside the configured team repository scope"
             return None
-        return "GitHub tools must identify a repository in the configured team repository scope"
+        return "GitHub tools must identify one explicit repository or use repository-scoped code search"
 
     return None
-
-
-_EXTERNAL_METADATA_FILES = {
-    "readme",
-    "readme.md",
-    "readme.rst",
-    "codeowners",
-    "owners",
-    "maintainers",
-    "go.mod",
-    "cargo.toml",
-    "package.json",
-    "pyproject.toml",
-    "setup.py",
-    "requirements.txt",
-    "pom.xml",
-    "build.gradle",
-    "build.gradle.kts",
-}
-
-
-def _is_repository_metadata_tool(name: str) -> bool:
-    normalized = _normalize_name(name)
-    return any(part in normalized for part in ("get_repository", "repository_info", "repo_info"))
-
-
-def _is_file_read_tool(name: str) -> bool:
-    normalized = _normalize_name(name)
-    return any(part in normalized for part in ("read_file", "get_file_contents", "get_file"))
-
-
-def _is_external_metadata_path(arguments: dict[str, Any]) -> bool:
-    path = str(arguments.get("path") or arguments.get("file_path") or arguments.get("file") or "")
-    normalized_path = path.replace("\\", "/").strip("/")
-    return "/" not in normalized_path and normalized_path.lower() in _EXTERNAL_METADATA_FILES
 
 
 _MCP_CONTENT_REF_PREFIX = "\n[mcp-content-for-model:"

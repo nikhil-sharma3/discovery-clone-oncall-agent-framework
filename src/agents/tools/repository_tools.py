@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from src.agents.tools.tool_def import ToolDef
 from src.integrations.repository_cache import (
+    APPROVED_REPOSITORIES,
     RepositoryCache,
     RepositoryCacheError,
     RepositoryFileNotFound,
@@ -120,10 +121,23 @@ class DiffCode(BaseModel):
 
 
 def _repo(value: str) -> str:
-    value = value.removeprefix("https://").removeprefix("github.com/").removeprefix("hotstar/").strip("/")
-    if not re.fullmatch(r"[A-Za-z0-9_.-]+", value):
-        raise ValueError("Use a repository name or github.com/hotstar/<repository>.")
-    return value
+    value = value.removeprefix("https://").removeprefix("github.com/").strip("/")
+    parts = value.split("/")
+    if len(parts) == 1 and re.fullmatch(r"[A-Za-z0-9_.-]+", value):
+        return value
+    if len(parts) == 2 and all(re.fullmatch(r"[A-Za-z0-9_.-]+", part) for part in parts):
+        owner, repo = parts
+        return repo if owner.lower() == "hotstar" else f"{owner}/{repo}"
+    raise ValueError("Use a repository name or github.com/<owner>/<repository>.")
+
+
+def _is_cached_repo(repo: str) -> bool:
+    return "/" not in repo and repo in APPROVED_REPOSITORIES
+
+
+def _repo_owner_and_name(repo: str) -> tuple[str, str]:
+    parts = repo.split("/", 1)
+    return (parts[0], parts[1]) if len(parts) == 2 else ("hotstar", repo)
 
 
 def _file_text(raw: str) -> tuple[str, str]:
@@ -174,9 +188,9 @@ def create_repository_tools(  # noqa: C901
                     revisions[key] = repository_cache.resolve(repo, ref)
             return revisions[key]
 
-    def call(name: str, args: dict, *, file_summary: bool = False) -> str:
+    def call(name: str, args: dict, *, file_summary: bool = False, allow_pat: bool = True) -> str:
         pat_error = None
-        if github_reader is not None and name in {"github_get_file_contents", "github_search_code"}:
+        if allow_pat and github_reader is not None and name in {"github_get_file_contents", "github_search_code"}:
             try:
                 result = (
                     github_reader.repository("get_file_contents", args)
@@ -218,7 +232,7 @@ def create_repository_tools(  # noqa: C901
         tool = remote.get(name)
         repo = args.get("repo", "")
         if not repo:
-            match = re.search(r"repo:hotstar/([A-Za-z0-9_.-]+)", args.get("query", ""))
+            match = re.search(r"repo:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)", args.get("query", ""))
             repo = match.group(1) if match else ""
         ref, path = args.get("sha", args.get("ref", "HEAD")), args.get("path", "")
         if tool is None:
@@ -259,7 +273,7 @@ def create_repository_tools(  # noqa: C901
                     raise failures[key]
                 raise ValueError(f"Previously unavailable in this investigation: {failures[key]}")
             resolved_ref = ref
-            if repository_cache is not None:
+            if repository_cache is not None and _is_cached_repo(key[0]):
                 try:
                     resolved_ref = snapshot(key[0], ref)
                     cache[key] = repository_cache.read_file(key[0], resolved_ref, path)
@@ -283,13 +297,24 @@ def create_repository_tools(  # noqa: C901
                     # Keep the pinned revision on remote fallbacks as well.
                     pass
             else:
-                _diagnostic("cache_unavailable", key[0], ref, path, reason="Local cache is not configured", fallback="github")
-            args = {"owner": "hotstar", "repo": key[0], "path": path}
+                reason = (
+                    "Repository is outside the local cache registry"
+                    if repository_cache is not None
+                    else "Local cache is not configured"
+                )
+                _diagnostic("cache_unavailable", key[0], ref, path, reason=reason, fallback="github MCP")
+            owner, repository = _repo_owner_and_name(key[0])
+            args = {"owner": owner, "repo": repository, "path": path}
             if re.fullmatch("[0-9a-fA-F]{40}", resolved_ref):
                 args["sha"] = resolved_ref
             elif resolved_ref != "HEAD":
                 args["ref"] = resolved_ref
-            raw = call("github_get_file_contents", args, file_summary=True)
+            raw = call(
+                "github_get_file_contents",
+                args,
+                file_summary=True,
+                allow_pat=_is_cached_repo(key[0]),
+            )
             try:
                 if error := _provider_error(raw):
                     raise ValueError(error[:400])
@@ -328,7 +353,7 @@ def create_repository_tools(  # noqa: C901
                 fallback = call(
                     "sourcebot_read_file",
                     {
-                        "repo": f"github.com/hotstar/{repo}",
+                        "repo": f"github.com/{_repo_owner_and_name(repo)[0]}/{_repo_owner_and_name(repo)[1]}",
                         "path": item.path,
                         "ref": fallback_ref,
                         "offset": item.start_line,
@@ -357,9 +382,11 @@ def create_repository_tools(  # noqa: C901
             selected = indices[:120]
             excerpt = "\n".join(f"{i + 1}: {lines[i]}" for i in selected)
             resolved_ref = state.get("_repository_revisions", {}).get((repo, item.ref), item.ref)
+            owner, repository = _repo_owner_and_name(repo)
             results.append(
-                f"Repo: hotstar/{repo}\nPath: {item.path}\nRef: {item.ref}; resolved commit: {resolved_ref}; "
-                f"file SHA: {sha}; cached: {cached}\nURL: https://github.com/hotstar/{repo}/blob/{resolved_ref}/{item.path}\n"
+                f"Repo: {owner}/{repository}\nPath: {item.path}\nRef: {item.ref}; "
+                f"resolved commit: {resolved_ref}; file SHA: {sha}; cached: {cached}\n"
+                f"URL: https://github.com/{owner}/{repository}/blob/{resolved_ref}/{item.path}\n"
                 f"File has {len(lines)} lines, fully cached for this investigation.\n{excerpt or 'No matching lines.'}\n"
                 + (
                     "Excerpt shortened; refine pattern or request another range from cache."
@@ -384,7 +411,7 @@ def create_repository_tools(  # noqa: C901
         state = current_request_context.get().request_state
         searches = state.setdefault("_repository_searches", {})
         search_key = (repo, query.casefold(), path, ref)
-        if repository_cache is not None:
+        if repository_cache is not None and _is_cached_repo(repo):
             if search_key in searches:
                 return searches[search_key]
             try:
@@ -411,7 +438,7 @@ def create_repository_tools(  # noqa: C901
                         "branch and cannot establish historical "
                         "matches."
                     )
-        elif ref != "HEAD":
+        elif ref != "HEAD" and _is_cached_repo(repo):
             _diagnostic("cache_unavailable", repo, ref, path, reason="Revision-specific search requires the local cache")
             return (
                 "Error: Revision-specific search requires the "
@@ -442,12 +469,22 @@ def create_repository_tools(  # noqa: C901
         if key in searches:
             return searches[key]
         # Build the scope ourselves; never send path:. or rely on model qualifiers.
-        q = f"{json.dumps(query, ensure_ascii=False)} repo:hotstar/{repo}"
+        owner, repository = _repo_owner_and_name(repo)
+        q = f"{json.dumps(query, ensure_ascii=False)} repo:{owner}/{repository}"
         if path:
             q += " path:" + path
         # Retrieve a useful candidate set and preserve the provider's result
         # fields; the model can then select exact files for full reads.
-        primary = call("github_search_code", {"query": q, "perPage": 20})
+        historical_external = ref != "HEAD" and not _is_cached_repo(repo)
+        primary = (
+            "GitHub code search indexes the default branch and cannot establish matches at the requested historical ref."
+            if historical_external
+            else call(
+                "github_search_code",
+                {"query": q, "perPage": 20},
+                allow_pat=_is_cached_repo(repo),
+            )
+        )
         try:
             data = json.loads(primary)
             items = data.get("items", []) if isinstance(data, dict) else data
@@ -480,9 +517,11 @@ def create_repository_tools(  # noqa: C901
                 reason=_provider_error(primary) or "No usable file paths; response is empty or not a file-hit list",
                 fallback="sourcebot",
             )
-            args = {"repo": f"github.com/hotstar/{repo}", "pattern": re.escape(query), "limit": 40}
+            args = {"repo": f"github.com/{owner}/{repository}", "pattern": re.escape(query), "limit": 40}
             if path:
                 args["path"] = path
+            if historical_external:
+                args["ref"] = ref
             fallback = call("sourcebot_grep", args)
             _diagnostic(
                 "sourcebot_search_fallback", repo, ref, path, reason="failed" if _provider_error(fallback) else "completed"
@@ -520,6 +559,11 @@ def create_repository_tools(  # noqa: C901
         if repository_cache is None:
             return "Error: Local repository cache is unavailable. Use GitHub get_file_contents or Sourcebot glob/list_tree."
         repo = _repo(repo)
+        if not _is_cached_repo(repo):
+            return (
+                "This repository is outside the local cache registry. Use read-only Sourcebot list_tree/glob "
+                "or GitHub MCP repository/file tools for discovery; local cache and PAT are not used."
+            )
         try:
             return json.dumps(repository_cache.list_files(repo, snapshot(repo, ref), path, pattern, offset, limit))
         except RepositoryCacheError as error:
@@ -532,6 +576,11 @@ def create_repository_tools(  # noqa: C901
         if repository_cache is None:
             return "Error: Local repository cache is unavailable. Use GitHub PR reads or Sourcebot get_diff."
         repo = _repo(repo)
+        if not _is_cached_repo(repo):
+            return (
+                "This repository is outside the local cache registry. Use read-only Sourcebot get_diff "
+                "or GitHub MCP pull request/commit tools; local cache and PAT are not used."
+            )
         try:
             return repository_cache.diff(repo, snapshot(repo, base_ref), snapshot(repo, head_ref), path)
         except RepositoryCacheError as error:
@@ -552,8 +601,9 @@ def create_repository_tools(  # noqa: C901
             name="repository_read_files",
             description=(
                 "Preferred code/wiki reader. Batch up to six "
-                "paths. Uses shared local Git objects first, "
-                "Direct GitHub PAT, then GitHub MCP and Sourcebot fallback. HEAD "
+                "paths. For team repositories uses shared local Git objects first, "
+                "then GitHub PAT and read-only MCP fallback. For other explicitly named repositories, "
+                "use GitHub MCP/Sourcebot only; never local cache or PAT. HEAD "
                 "pins the default-branch commit per "
                 "investigation; historical refs never switch "
                 "a shared checkout. Returns numbered excerpts "
@@ -567,7 +617,9 @@ def create_repository_tools(  # noqa: C901
         ToolDef(
             name="repository_search",
             description=(
-                "Preferred scoped literal code/wiki search. "
+                "Preferred literal code/wiki search. Team repository lists guide the first search, "
+                "and shared local Git objects are used only for configured team repositories. "
+                "For other explicitly named repositories use read-only GitHub MCP/Sourcebot only. "
                 "Uses shared local Git objects at the "
                 "investigation-pinned commit; no network "
                 "search when cached. Accepts ref for "
