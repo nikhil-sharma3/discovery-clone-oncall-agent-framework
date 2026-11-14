@@ -122,6 +122,14 @@ class ToolCatalogueTests(unittest.TestCase):
         other = bind_tools(tools, scope="auth_services")[0]
         self.assertTrue(other.is_enabled(RunContextWrapper(self.context), None))
 
+    def test_initial_selection_is_visible_to_verification(self):
+        self.context.request_state["_mcp_tool_selection"] = {
+            "auth_services": {"slack_read_file"},
+            "verification": set(),
+        }
+        verifier_tool = bind_tools([tool("slack_read_file")], scope="verification")[0]
+        self.assertTrue(verifier_tool.is_enabled(RunContextWrapper(self.context), None))
+
 
 class GateRemovalTests(unittest.TestCase):
     def test_task_description_is_optional_and_has_no_fixed_categories(self):

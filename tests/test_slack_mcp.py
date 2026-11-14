@@ -112,12 +112,17 @@ class SlackMcpTests(unittest.TestCase):
         value._session.call_tool.assert_not_called()
 
     def test_slack_search_schemas_are_deferred_regardless_of_wording(self):
-        names = ['slack_search_public', 'slack_read_thread', 'slack_read_file', 'slack_read_channel',
+        names = ['slack_read_link', 'slack_search_public', 'slack_read_thread', 'slack_read_file', 'slack_read_channel',
                  'slack_search_public_and_private', 'slack_search_channels']
         self.assertEqual(select_mcp_tool_names('Explain auth validation code', names),
-                         set())
+                         {'slack_read_link'})
         selected = select_mcp_tool_names('Read Slack private discussion and attached file', names)
-        self.assertEqual(selected, set())
+        self.assertEqual(selected, {'slack_read_link', 'slack_read_file'})
+        selected = select_mcp_tool_names(
+            'Read only this Slack message https://team.slack.com/archives/C123/p1234567890123456',
+            names,
+        )
+        self.assertEqual(selected, {'slack_read_link', 'slack_read_file'})
         self.assertEqual(mcp_provider_for_tool('slack_read_thread'), 'slack')
 
     def test_explicit_slack_exclusion_is_independent_of_confluence_exclusion(self):

@@ -17,5 +17,14 @@ def mcp_provider_for_tool(name: str) -> str:
 
 
 def select_mcp_tool_names(query: str, names: list[str]) -> set[str]:
-    """Query wording never controls access. Other schemas can be activated via discover_tools."""
-    return {name for name in names if name.startswith("repository_") or name == "slack_read_link"}
+    """Keep navigation tools ready and preselect Slack file reads for linked evidence."""
+    selected = {name for name in names if name.startswith("repository_") or name == "slack_read_link"}
+    normalized_query = query.casefold()
+    has_slack_permalink = "slack.com/archives/" in normalized_query
+    asks_for_attachment = any(
+        term in normalized_query
+        for term in ("image", "screenshot", "attachment", "attached file", "photo", "picture")
+    )
+    if has_slack_permalink or asks_for_attachment:
+        selected.update(name for name in names if name == "slack_read_file")
+    return selected

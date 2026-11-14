@@ -52,11 +52,19 @@ def to_function_tool(  # noqa: C901
         if provider in request_state.get("_mcp_blocked_providers", set()):
             return False
         selection = request_state.get("_mcp_tool_selection", {})
+        selected_anywhere = any(
+            tool.name in selected_names
+            for selected_names in selection.values()
+            if isinstance(selected_names, (set, list, tuple))
+        )
+        if selected_anywhere:
+            return True
         selected_names = selection.get(tool_selection_scope)
         if selected_names is None:
             selected_names = select_mcp_tool_names("", [tool.name])
-        # Schemas discovered by one teammate are available to collaborators on
-        # the same request, without changing their bound tools or access policy.
+        # MCP selection and activation are request-wide. Every collaborator and
+        # verification can use schemas selected earlier, while provider blocks
+        # and read-only checks above still apply.
         return (
             tool.name in selected_names
             or tool.name in request_state.get("_mcp_activated_tools", set())
