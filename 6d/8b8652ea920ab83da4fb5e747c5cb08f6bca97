@@ -1,0 +1,40 @@
+src/agents/tools/slack_links.py
+  s_192641f25be75f::t_42bccf7a86a624 68
+  s_192641f25be75f::t_fcfb4d05881b1b 14
+  s_192641f25be75f::t_47cb1d86e15cfd 43
+  s_192641f25be75f::t_1748e11590005a 66-67
+src/agents/tools/remote_mcp_tools.py
+  s_192641f25be75f::t_94d7977e4ac578 20-22,215-219,269,271-272,275,277-278,281,283-284
+src/agents/tools/repository_tools.py
+  s_192641f25be75f::t_655d51286fcac1 448-450,462,483,495
+  s_192641f25be75f::t_d8550aaaf73c4e 463-467,496-500
+tests/test_tool_catalog.py
+  s_192641f25be75f::t_08fc37e753a3e0 119,123
+tests/test_slack_links.py
+  s_192641f25be75f::t_abb46b43c4a338 29
+tests/test_slack_mcp.py
+  s_192641f25be75f::t_6d21e361f55eb1 80-82,103
+src/agents/tools/search_tools.py
+  s_192641f25be75f::t_2c6f1880485ed1 56,173-174
+  s_192641f25be75f::t_369c5defd62472 141-146
+  s_192641f25be75f::t_a5e5d1fd389d1a 55,140,147-152
+src/integrations/rovo_mcp_client.py
+  s_192641f25be75f::t_e1cf2f2ad9b382 25,94-96,99-100,200,207
+  s_192641f25be75f::t_343c7cee291ca1 97-98
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "6d8b8652ea920ab83da4fb5e747c5cb08f6bca97",
+  "prompts": {},
+  "sessions": {
+    "s_192641f25be75f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a2db-624b-72e0-8f77-be55ca019426",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
