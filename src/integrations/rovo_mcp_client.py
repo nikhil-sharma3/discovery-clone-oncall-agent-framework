@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import atexit
 import logging
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -10,9 +11,10 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 
 from src.config import RovoMcpConfig
-from src.integrations.read_only_mcp_client import is_read_only_tool_name
+from src.integrations.read_only_mcp_client import _render_result, _resolve_linked_resources, is_read_only_tool_name
 from src.integrations.rovo_mcp_payload import extract_cloud_uuid, extract_text
 from src.llm.async_runner import run_async
+from src.llm.run_context import current_request_context
 from src.services.metrics import call_mcp, mcp_connection
 
 logger = logging.getLogger(__name__)
@@ -23,6 +25,7 @@ SERVER_CONFLUENCE = "confluence"
 _DEFAULT_SITE = "hotstar.atlassian.net"
 _CALL_TIMEOUT_SECONDS = 60
 _MAX_DISCOVERED_RESULT_CHARS = 30_000
+_MCP_CONTENT_REF_RE = re.compile(r"\n\[mcp-content-for-model:[a-f0-9]{24}\]")
 
 _CAPABILITY_SUFFIX = {
     "search": "searchAtlassian",
@@ -91,13 +94,16 @@ class RovoMcpClient:
         )
         if error:
             return f"Error: Rovo {result_server} MCP call failed"
+        refs = _MCP_CONTENT_REF_RE.findall(text)
+        text = _MCP_CONTENT_REF_RE.sub("", text).strip()
         if len(text) > _MAX_DISCOVERED_RESULT_CHARS:
             return (
                 text[:_MAX_DISCOVERED_RESULT_CHARS]
                 + "\n[Atlassian MCP result shortened at 30000 characters; use focused issue/page reads "
                 "or tool pagination for more.]"
+                + "".join(refs)
             )
-        return text
+        return text + "".join(refs)
 
     async def _start_servers(self, endpoints: dict[str, tuple[str, str]]) -> None:
         self._shutdown = asyncio.Event()
@@ -262,7 +268,13 @@ class RovoMcpClient:
                 call_mcp(session, tool_name, args, provider="rovo_" + server, timeout=_CALL_TIMEOUT_SECONDS - 1),
                 timeout=_CALL_TIMEOUT_SECONDS,
             )
-            text = extract_text(result).strip()
+            context = current_request_context.get(None)
+            content_store = (
+                context.request_state.setdefault("_mcp_content_outputs", {})
+                if context is not None else None
+            )
+            result = await _resolve_linked_resources(session, result)
+            text = _render_result(result, content_store=content_store).strip()
             return (server, text, "" if text else "empty response")
         except Exception as exc:
             logger.warning("[rovo_mcp] %s call failed tool=%s: %s", server, tool_name, exc)

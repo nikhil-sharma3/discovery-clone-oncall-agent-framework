@@ -300,19 +300,22 @@ class WorkflowTests(unittest.TestCase):
                 self.assertEqual(review.call_args.args[2], "Supported finding")
                 self.assertEqual(review.call_args.args[3][0]["tool"], "repository_read_files")
 
-    def test_blocked_incomplete_or_rejected_verdicts_do_not_schedule_learning(self):
-        for status, correct in (("blocked", False), ("needs_clarification", False),
-                                ("continue", False), ("complete", False)):
-            with self.subTest(status=status, correct=correct):
+    def test_partial_final_response_still_reviews_independently_established_facts(self):
+        for status, should_schedule in (("blocked", True), ("needs_clarification", True),
+                                        ("continue", False), ("complete", False)):
+            with self.subTest(status=status, should_schedule=should_schedule):
                 def verify(ctx, draft):
-                    ctx.verifications.append({"is_correct": correct, "status": status})
-                    return draft
+                    ctx.verifications.append({"is_correct": False, "status": status})
+                    return draft if should_schedule else None
 
                 orchestrator = self.orchestrator(
                     SimpleNamespace(run=Mock(return_value="Partial finding")), SimpleNamespace(verify=verify),
                 )
                 orchestrator._process_query("Explain this behavior")
-                orchestrator._team.schedule_learning_review.assert_not_called()
+                if should_schedule:
+                    orchestrator._team.schedule_learning_review.assert_called_once()
+                else:
+                    orchestrator._team.schedule_learning_review.assert_not_called()
 
     def test_wording_correction_does_not_restart_the_investigator(self):
         agent = SimpleNamespace(run=Mock(return_value="supported findings"))

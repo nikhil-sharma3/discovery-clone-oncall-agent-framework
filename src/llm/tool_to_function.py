@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import json
+import re
+from typing import Any
 
-from agents import FunctionTool, RunContextWrapper
+from agents import FunctionTool, RunContextWrapper, ToolOutputFileContent, ToolOutputImage, ToolOutputText
 from src.agents.research_policy import (
     knowledge_source_enabled,
 )
@@ -14,6 +16,8 @@ from src.llm.tool_call_runtime import QuotaMap, invoke_tool
 
 __all__ = ["QuotaMap", "to_function_tool"]
 
+_MCP_CONTENT_REF_RE = re.compile(r"\n\[mcp-content-for-model:([a-f0-9]{24})\]")
+
 
 def to_function_tool(  # noqa: C901
     tool: ToolDef,
@@ -24,7 +28,7 @@ def to_function_tool(  # noqa: C901
     async def on_invoke(
         ctx: RunContextWrapper[AgentRunContext],
         arguments_json: str,
-    ) -> str:
+    ) -> Any:
         if not knowledge_source_enabled(tool.name, ctx.context.request_state):
             return (
                 "Error: This knowledge source was explicitly disabled by the user for this investigation."
@@ -38,7 +42,39 @@ def to_function_tool(  # noqa: C901
         scope_error = runtime_scope_error(tool.name, arguments, ctx.context.request_state)
         if scope_error:
             return scope_error
-        return await invoke_tool(ctx, tool, arguments, quotas=quotas)
+        result = await invoke_tool(ctx, tool, arguments, quotas=quotas)
+        content_store = ctx.context.request_state.get("_mcp_content_outputs", {})
+        matches = list(_MCP_CONTENT_REF_RE.finditer(result))
+        if not matches:
+            return result
+
+        # The MCP bridge stores bytes outside tool logs and returns opaque refs.
+        # Convert them to typed model input so images and supported attachments
+        # reach the model without copying their bytes into tool logs.
+        outputs: list[ToolOutputImage | ToolOutputFileContent | ToolOutputText] = []
+        cursor = 0
+        for match in matches:
+            preceding = result[cursor:match.start()].strip()
+            if preceding:
+                outputs.append(ToolOutputText(text=preceding))
+            content = content_store.get(match.group(1))
+            if content and content["kind"] == "image":
+                outputs.append(ToolOutputImage(
+                    image_url=f"data:{content['mime_type']};base64,{content['data']}",
+                    detail="high",
+                ))
+            elif content:
+                outputs.append(ToolOutputFileContent(
+                    file_data=f"data:{content['mime_type']};base64,{content['data']}",
+                    filename=content["filename"],
+                ))
+            else:
+                outputs.append(ToolOutputText(text="[Image bytes are no longer available in this request.]"))
+            cursor = match.end()
+        trailing = result[cursor:].strip()
+        if trailing:
+            outputs.append(ToolOutputText(text=trailing))
+        return outputs
 
     def is_enabled(ctx: RunContextWrapper[AgentRunContext], _agent) -> bool:
         if not knowledge_source_enabled(tool.name, ctx.context.request_state):

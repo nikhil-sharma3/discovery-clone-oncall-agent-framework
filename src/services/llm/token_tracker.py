@@ -23,7 +23,17 @@ def _jsonable(value: Any) -> Any:
     if value is None or isinstance(value, str | int | float | bool):
         return value
     if isinstance(value, dict):
-        return {str(key): _jsonable(item) for key, item in value.items()}
+        normalized = {}
+        for key, item in value.items():
+            if key in {"image_url", "file_data"} and isinstance(item, str) and item.startswith("data:"):
+                header, separator, data = item.partition(",")
+                normalized[str(key)] = (
+                    f"[binary data omitted from audit: {header.removeprefix('data:')}, "
+                    f"{len(data)} base64 characters]" if separator else "[image data omitted from audit]"
+                )
+            else:
+                normalized[str(key)] = _jsonable(item)
+        return normalized
     if isinstance(value, list | tuple):
         return [_jsonable(item) for item in value]
     model_dump = getattr(value, "model_dump", None)

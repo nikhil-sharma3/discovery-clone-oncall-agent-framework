@@ -318,7 +318,15 @@ class AgentTeam:
     ) -> None:
         if not self._memory_enabled:
             return
-        evidence_tools = {tool.name for tool in self._direct_tool_defs[agent_role] if tool.name not in _NON_EVIDENCE_TOOLS}
+        # Tool calls from collaborators are part of the shared investigation log.
+        # Collect evidence names across the team so a CORE-routed answer can learn
+        # from (for example) a Coralogix or Auth tool call made by its delegate.
+        evidence_tools = {
+            tool.name
+            for tools in self._direct_tool_defs.values()
+            for tool in tools
+            if tool.name not in _NON_EVIDENCE_TOOLS
+        }
         schedule_background_learning_review(
             knowledge_agent=self._knowledge[agent_role].agent,
             agent_role=agent_role,

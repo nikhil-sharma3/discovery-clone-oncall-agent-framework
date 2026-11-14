@@ -15,7 +15,11 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 
 from src.config import CoralogixMcpConfig
-from src.integrations.read_only_mcp_client import is_read_only_tool_name
+from src.integrations.read_only_mcp_client import (
+    _render_result,
+    _resolve_linked_resources,
+    is_read_only_tool_name,
+)
 from src.integrations.repository_diagnostics import repository_diagnostic
 from src.llm.run_context import current_request_context
 from src.services.metrics import call_mcp, mcp_connection
@@ -160,15 +164,15 @@ class CoralogixMcpClient:
             ).result(timeout=60)
             if getattr(result, "isError", False):
                 return f"Error: Coralogix MCP tool {remote_name!r} reported a failure"
-            pieces: list[str] = []
-            structured = getattr(result, "structuredContent", None)
-            if structured is not None:
-                pieces.append(json.dumps(structured, ensure_ascii=False, default=str))
-            for item in getattr(result, "content", []) or []:
-                item_text = getattr(item, "text", None)
-                if isinstance(item_text, str):
-                    pieces.append(item_text)
-            return _sanitize_discovered_tool_result("\n".join(pieces))
+            context = current_request_context.get(None)
+            content_store = (
+                context.request_state.setdefault("_mcp_content_outputs", {})
+                if context is not None else None
+            )
+            result = asyncio.run_coroutine_threadsafe(
+                _resolve_linked_resources(self._session, result), self._loop
+            ).result(timeout=30)
+            return _sanitize_discovered_tool_result(_render_result(result, content_store=content_store))
         except TimeoutError:
             logger.warning(
                 "[coralogix_%s_mcp] discovered tool timed out tool=%s bound=60s",
@@ -403,15 +407,18 @@ def _matches_environment(remote_name: str, environment: str) -> bool:
 def _sanitize_discovered_tool_result(raw: str) -> str:
     if not raw:
         return "(Coralogix MCP tool returned no text content)"
+    refs = re.findall(r"\n\[mcp-content-for-model:[a-f0-9]{24}\]", raw)
+    raw = re.sub(r"\n\[mcp-content-for-model:[a-f0-9]{24}\]", "", raw).strip()
     try:
         parsed = json.loads(raw)
     except (TypeError, ValueError):
-        return _safe_excerpt(raw)[:_MAX_METRIC_OUTPUT_CHARS]
-    safe = _sanitize_discovered_value(parsed)
-    rendered = json.dumps(safe, ensure_ascii=False, default=str)
-    if len(rendered) > _MAX_METRIC_OUTPUT_CHARS:
-        return rendered[:_MAX_METRIC_OUTPUT_CHARS] + "…[result truncated]"
-    return rendered
+        rendered = _safe_excerpt(raw)[:_MAX_METRIC_OUTPUT_CHARS]
+    else:
+        safe = _sanitize_discovered_value(parsed)
+        rendered = json.dumps(safe, ensure_ascii=False, default=str)
+        if len(rendered) > _MAX_METRIC_OUTPUT_CHARS:
+            rendered = rendered[:_MAX_METRIC_OUTPUT_CHARS] + "…[result truncated]"
+    return rendered + "".join(refs)
 
 
 def _sanitize_discovered_value(value: Any, field_name: str = "") -> Any:

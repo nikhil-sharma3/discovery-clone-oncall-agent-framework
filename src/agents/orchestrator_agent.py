@@ -115,11 +115,15 @@ class OrchestratorAgent:
                 ctx, reply, agent_info={"agent": "conversation", "model": None, "orchestrator": True},
             )
         report_progress(progress_callback, "routing", "Planning the team's tasks and dependencies")
-        plan = self._router.plan(query, forced_role=agent_role, ctx=ctx)
-        ctx.request_state["_task_plan"] = plan.to_dict()
-        route_key = plan.tasks[0].agent if len(plan.tasks) == 1 else "core"
-        agent_info = self._router.get_info()
-        agent_info.update(orchestrator=True, routed_agent=route_key)
+        try:
+            plan = self._router.plan(query, forced_role=agent_role, ctx=ctx)
+            ctx.request_state["_task_plan"] = plan.to_dict()
+            route_key = plan.tasks[0].agent if len(plan.tasks) == 1 else "core"
+            agent_info = self._router.get_info()
+            agent_info.update(orchestrator=True, routed_agent=route_key)
+        except Exception:
+            self._clear_mcp_attachment_store(ctx)
+            raise
         report_progress(progress_callback, "routed", f"Planned {len(plan.tasks)} focused agent task(s)")
         try:
             # Initial investigation, at most the shared budget of research
@@ -180,19 +184,19 @@ class OrchestratorAgent:
                         ctx.request_state,
                         progress_callback=progress_callback,
                     )
-                    # Any verified completed investigation can contain reusable facts.
-                    # Background review validates source evidence and decides whether to propose one.
-                    verdict = ctx.verifications[-1] if ctx.verifications else {}
-                    if verdict.get("is_correct") and verdict.get("status") == "complete":
-                        try:
-                            self._team.schedule_learning_review(
-                                ctx.agent_role,
-                                ctx.query,
-                                accepted_draft,
-                                ctx.tool_calls_log,
-                            )
-                        except Exception as exc:
-                            logger.warning("[orchestrator] learning review was not scheduled: %s", exc)
+                    # A final answer can still contain independently established
+                    # facts when the overall investigation is blocked or partial.
+                    # The learning pipeline validates each proposed fact against
+                    # successful source evidence and leaves it pending approval.
+                    try:
+                        self._team.schedule_learning_review(
+                            ctx.agent_role,
+                            ctx.query,
+                            accepted_draft,
+                            ctx.tool_calls_log,
+                        )
+                    except Exception as exc:
+                        logger.warning("[orchestrator] learning review was not scheduled: %s", exc)
                     return self._build_result(
                         ctx,
                         formatted,
@@ -272,7 +276,15 @@ class OrchestratorAgent:
             result["authentication_required"] = auth_notes
         if ctx.verifications:
             result["verifications"] = ctx.verifications
+        self._clear_mcp_attachment_store(ctx)
         return QueryResult(result)
+
+    @staticmethod
+    def _clear_mcp_attachment_store(ctx: AgentContext) -> None:
+        """Drop request-local attachment bytes before the query result is retained."""
+        content = ctx.request_state.pop("_mcp_content_outputs", None)
+        if isinstance(content, dict):
+            content.clear()
 
     @staticmethod
     def _token_usage() -> dict[str, Any]:

@@ -125,11 +125,11 @@ def create_knowledge_tools(  # noqa: C901
             )
             return (
                 f"Learning rejected by quality judge: {reason}. "
-                "Only save learnings that capture a reusable platform "
-                "finding (generic behaviour, diagnostic pattern, or "
-                "resolution that generalises). Do not save blocked-"
-                "investigation summaries, tool-failure notes, one-off "
-                "incident transcripts, or hedge-only conclusions."
+                "Save durable investigation clues established by successful source "
+                "evidence, such as service and pipeline names, working query patterns, "
+                "code architecture facts, or important document references. Do not "
+                "save transient runtime outcomes, unresolved conclusions, tool failures, "
+                "transcripts, assumptions, or hedge-only claims."
             )
         try:
             memory_id = memory_db.save_learning(
@@ -167,10 +167,12 @@ def create_knowledge_tools(  # noqa: C901
         ToolDef(
             name="save_learning",
             description=(
-                "Propose up to three concise reusable hard facts as pending knowledge, never a transcript. "
-                "Each statement needs "
+                "Propose up to three concise, durable investigation clues from any query type as pending knowledge, "
+                "never a transcript. Prefer service/deployment/pipeline names, working query patterns, code architecture "
+                "facts and useful document references. Do not save transient deployment status, metric values, "
+                "flag variations or one-time outcomes. Each statement needs "
                 "exact quotes from successful investigation tool results. No assumptions, hypotheses, "
-                "unverified root causes, inferred causality or timeless claims about runtime snapshots. "
+                "unverified root causes or inferred causality. "
                 "The factual-support check must pass; approval is still required through PATCH /learnings/<id>."
             ),
             func=save_learning,

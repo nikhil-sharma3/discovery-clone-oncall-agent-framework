@@ -32,6 +32,22 @@ def challenge(url=LOGIN, *, error=True):
 
 
 class AuthenticationNoteTests(unittest.TestCase):
+    def test_attachment_bytes_are_cleared_when_query_result_is_built(self):
+        attachment_data = {"image-ref": {"data": "base64-image", "mime_type": "image/png"}}
+        ctx = AgentContext(
+            query="Inspect screenshot",
+            agent_role="core",
+            request_state={"_mcp_content_outputs": attachment_data},
+        )
+        orchestrator = OrchestratorAgent.__new__(OrchestratorAgent)
+        orchestrator._config = SimpleNamespace(collaboration_max_rounds=3, investigation_max_input_tokens=400000)
+
+        result = orchestrator._build_result(ctx, "The image shows an error.", agent_info={})
+
+        self.assertNotIn("_mcp_content_outputs", ctx.request_state)
+        self.assertEqual(attachment_data, {})
+        self.assertNotIn("base64-image", str(result))
+
     def test_final_response_always_appends_complete_link_even_on_error(self):
         ctx = AgentContext(query="Inspect deployment", agent_role="deployment")
         capture_authentication_failure("harness", challenge(), state=ctx.request_state)
