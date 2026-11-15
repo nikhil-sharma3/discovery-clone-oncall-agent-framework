@@ -1,0 +1,21 @@
+src/agents/prompts.py
+  s_192641f25be75f::t_071e1a21565d59 84-87
+src/agents/agent_routing_config.py
+  s_192641f25be75f::t_071e1a21565d59 165-168
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "57e33b0a34c9c2c9f3f092c36137fd11bc17e2f2",
+  "prompts": {},
+  "sessions": {
+    "s_192641f25be75f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a2db-624b-72e0-8f77-be55ca019426",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
