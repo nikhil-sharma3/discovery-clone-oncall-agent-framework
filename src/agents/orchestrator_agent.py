@@ -5,7 +5,7 @@ import time
 from typing import Any
 
 from src.agents.agent_context import AgentContext, AgentRole
-from src.agents.agent_router import AgentRouter
+from src.agents.core_coordinator import CoreCoordinator
 from src.agents.agent_team import AgentTeam
 from src.agents.db_registry import DBRegistry
 from src.agents.query_result import QueryResult
@@ -38,7 +38,7 @@ class OrchestratorAgent:
             llm=llm,
             memory_db=memory_db,
         )
-        self._router = AgentRouter(
+        self._core = CoreCoordinator(
             config=config,
             llm=llm,
             team=self._team,
@@ -114,12 +114,20 @@ class OrchestratorAgent:
             return self._build_result(
                 ctx, reply, agent_info={"agent": "conversation", "model": None, "orchestrator": True},
             )
-        report_progress(progress_callback, "routing", "Planning the team's tasks and dependencies")
+        selections = ctx.request_state.setdefault("_mcp_tool_selection", {})
+        for scope, initial in self._team.prepare_tool_selection(query).items():
+            selections.setdefault(scope, set()).update(initial)
+        report_progress(
+            progress_callback,
+            "tool_selection",
+            "Preparing query-relevant tools for CORE's initial evidence pass",
+        )
+        report_progress(progress_callback, "routing", "CORE is reviewing context and planning team work")
         try:
-            plan = self._router.plan(query, forced_role=agent_role, ctx=ctx)
+            plan = self._core.plan(query, forced_role=agent_role, ctx=ctx)
             ctx.request_state["_task_plan"] = plan.to_dict()
             route_key = plan.tasks[0].agent if len(plan.tasks) == 1 else "core"
-            agent_info = self._router.get_info()
+            agent_info = self._core.get_info()
             agent_info.update(orchestrator=True, routed_agent=route_key)
         except Exception:
             self._clear_mcp_attachment_store(ctx)
@@ -135,25 +143,17 @@ class OrchestratorAgent:
                         "followup",
                         f"Checking an evidence gap (follow-up {agent_run - 1})",
                     )
-                selections = ctx.request_state.setdefault("_mcp_tool_selection", {})
-                for scope, initial in self._team.prepare_tool_selection(query).items():
-                    selections.setdefault(scope, set()).update(initial)
-                report_progress(
-                    progress_callback,
-                    "tool_selection",
-                    "Tool catalogue ready; additional tools can be discovered on demand",
-                )
                 correction_only = bool(ctx.verifications and ctx.verifications[-1].get("correction_only"))
                 if correction_only:
-                    draft = self._router.collate(ctx, ctx.draft or "")
+                    draft = self._core.collate(ctx, ctx.draft or "")
                 else:
                     findings = (
-                        self._router.execute_plan(ctx, plan)
+                        self._core.execute_plan(ctx, plan)
                         if agent_run == 1
-                        else self._router.follow_up(ctx)
+                        else self._core.follow_up(ctx)
                     )
                     report_progress(progress_callback, "collating", "CORE is collating the team's findings")
-                    draft = self._router.collate(ctx, findings)
+                    draft = self._core.collate(ctx, findings)
                 if not draft:
                     logger.warning(
                         "[orchestrator] empty draft on agent run %d; stopping",

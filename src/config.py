@@ -89,7 +89,6 @@ class SlackConfig:
 
 LLM_MODEL_ID_FIELDS: tuple[str, ...] = (
     "model_id",
-    "routing_model_id",
     "knowledge_model_id",
     "sql_model_id",
     "verification_model_id",
@@ -101,7 +100,6 @@ _MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,254}$")
 @dataclass
 class LLMConfig:
     model_id: str = DEFAULT_MODEL_ID
-    routing_model_id: str = DEFAULT_MODEL_ID
     knowledge_model_id: str = DEFAULT_MODEL_ID
     sql_model_id: str = DEFAULT_MODEL_ID
     verification_model_id: str = DEFAULT_MODEL_ID
@@ -217,9 +215,8 @@ class Config:
     agent_max_turns: int = 24
     investigation_max_input_tokens: int = 400_000
     collaboration_max_rounds: int = 3
-    router_max_tasks: int = 4
-    router_max_parallel_agents: int = 3
-    router_max_turns: int = 6
+    core_max_tasks: int = 4
+    core_max_parallel_agents: int = 3
     hive_cdn: dict[str, HiveCdnTarget] = field(default_factory=dict)
     hive_cdn_ca_bundle: str = ""
     metrics_port: int = 9090
@@ -425,15 +422,12 @@ class Config:
                 maximum=50,
                 setting="COLLABORATION_MAX_ROUNDS",
             ),
-            router_max_tasks=_bounded_int(
-                get("ROUTER_MAX_TASKS", "4"), default=4, minimum=1, maximum=9, setting="ROUTER_MAX_TASKS",
+            core_max_tasks=_bounded_int(
+                get("CORE_MAX_TASKS", "4"), default=4, minimum=1, maximum=9, setting="CORE_MAX_TASKS",
             ),
-            router_max_parallel_agents=_bounded_int(
-                get("ROUTER_MAX_PARALLEL_AGENTS", "3"),
-                default=3, minimum=1, maximum=9, setting="ROUTER_MAX_PARALLEL_AGENTS",
-            ),
-            router_max_turns=_bounded_int(
-                get("ROUTER_MAX_TURNS", "6"), default=6, minimum=1, maximum=12, setting="ROUTER_MAX_TURNS",
+            core_max_parallel_agents=_bounded_int(
+                get("CORE_MAX_PARALLEL_AGENTS", "3"),
+                default=3, minimum=1, maximum=9, setting="CORE_MAX_PARALLEL_AGENTS",
             ),
         )
 

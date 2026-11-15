@@ -41,16 +41,19 @@ class ResearchPolicy(unittest.TestCase):
         ctx.context.request_state["_external_documentation_allowed"] = True
         self.assertTrue(tool.is_enabled(ctx, None))
 
-    def test_router_documentation_tools_are_read_only_and_available_without_doc_keywords(self):
+    def test_core_planning_can_use_read_only_documentation_tools_without_doc_keywords(self):
         remote = Mock(return_value="Architecture reference")
         hub = AgentTeam.__new__(AgentTeam)
         hub._config = SimpleNamespace(sql_max_calls=0, url_fetch_max_calls=0, rovo_max_calls=0)
-        hub._direct_tool_defs = {"core": [
-            ToolDef(name="search_confluence", description="lookup", args_schema=Query, func=remote),
-            ToolDef(name="repository_search", description="code", args_schema=Query, func=remote),
-        ]}
-        tools = hub.router_tools()
-        self.assertEqual([tool.name for tool in tools], ["search_confluence"])
+        docs = to_function_tool(ToolDef(
+            name="search_confluence", description="lookup", args_schema=Query, func=remote,
+        ))
+        code = to_function_tool(ToolDef(
+            name="repository_search", description="code", args_schema=Query, func=remote,
+        ))
+        hub._direct_tools = {"core": [docs, code]}
+        tools = hub.core_planning_tools()
+        self.assertEqual([tool.name for tool in tools], ["search_confluence", "repository_search"])
         ctx = RunContextWrapper(AgentRunContext(request_state={"query": "Explain an unfamiliar platform"}))
         self.assertTrue(tools[0].is_enabled(ctx, None))
         result = asyncio.run(tools[0].on_invoke_tool(ctx, '{"query":"platform design"}'))

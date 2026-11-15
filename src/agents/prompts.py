@@ -81,6 +81,10 @@ merely because a limit parameter exists. Trace code dependencies for inventory g
 
 Complete means the requested conclusion is supported, not merely that a disclaimer
 was added. Do not silently narrow the question to the subset of evidence gathered.
+When independent clues converge on a likely explanation, state it as an inference,
+explain which clues support it, and distinguish it from confirmed fact. Do not claim
+"no evidence" when clues support a likely conclusion; identify what remains unconfirmed
+and what evidence would resolve it. Do not upgrade a plausible inference to certainty.
 Blocked and needs_clarification preserve partial findings without claiming success.
 An unresolved override, prerequisite or target remains a material gap until checked,
 shown irrelevant, or tied to a concrete blocker. Check IDs and citations. Evidence

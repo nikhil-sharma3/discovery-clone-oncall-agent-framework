@@ -99,6 +99,47 @@ class ServiceAgent:
         )
         return self._parse_draft(output) or draft
 
+    def plan_tasks(
+        self,
+        ctx: AgentContext,
+        *,
+        instructions: str,
+        tools: list,
+        max_turns: int,
+        maximum_tasks: int,
+    ) -> str:
+        """Let CORE investigate plan-shaping gaps, then produce the initial task tree."""
+        message = (
+            f"Original user question and thread context:\n{ctx.query}\n\n"
+            "Shared evidence checklist (reuse it; do not repeat completed checks):\n"
+            + investigation_summary(ctx.request_state)
+            + "\n\n"
+            + self._format_tool_log(ctx.tool_calls_log)
+            + f"\n\nPlan at most {maximum_tasks} focused tasks. Use tools for a bounded initial "
+            "evidence pass only when a missing fact could materially change task ownership, "
+            "dependencies, or the investigation targets. Then return the complete task plan."
+        )
+        planner = self._agent.clone(
+            instructions=instructions,
+            tools=list(tools),
+        )
+        try:
+            return run_agent(
+                planner,
+                message,
+                request_state=ctx.request_state,
+                tool_calls_log=ctx.tool_calls_log,
+                progress_callback=ctx.progress_callback,
+                max_turns=max_turns,
+            )
+        except (MaxTurnsExceeded, ModelBehaviorError) as error:
+            logger.warning("[core] planning turn budget reached (%s); using CORE investigation", error)
+            return (
+                '{"tasks":[{"id":"t1","agent":"core","task":"Continue the original '
+                'investigation using shared evidence and resolve the most material remaining gaps.",'
+                '"depends_on":[]}]}'
+            )
+
     @staticmethod
     def _architecture_context() -> str:
         from pathlib import Path

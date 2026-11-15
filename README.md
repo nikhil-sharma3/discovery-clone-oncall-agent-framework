@@ -21,7 +21,7 @@ flowchart LR
     F --> UI
 ```
 
-**Agents:** PComp, GQL Router, Layout, Auth Services, Deployment, LaunchDarkly, Coralogix, Atlassian, Knowledge, and CORE. Agents can collaborate directly; CORE coordinates and collates. Verification checks findings against evidence. See the detailed [architecture and source context](docs/core-architecture-sources.md), and [agent diagram](docs/agent-architecture.svg).
+**Agents:** PComp, GQL Router, Layout, Auth Services, Deployment, LaunchDarkly, Coralogix, Atlassian, Knowledge, and CORE. CORE owns the initial evidence pass and task plan, coordinates collaboration, and collates findings. Verification checks findings against evidence. See the detailed [architecture and source context](docs/core-architecture-sources.md), and [agent diagram](docs/agent-architecture.svg).
 
 ## Run locally
 

@@ -12,7 +12,7 @@ from src.agents.knowledge_agent import KnowledgeAgent
 from src.agents.learning_workflow import (
     schedule_learning_review as schedule_background_learning_review,
 )
-from src.agents.research_policy import documentation_enabled, is_planning_knowledge_tool
+from src.agents.research_policy import documentation_enabled
 from src.agents.response_formatter import ResponseFormatter
 from src.agents.runtime_scope import create_runtime_scope_tools
 from src.agents.tool_selection import (
@@ -346,10 +346,9 @@ class AgentTeam:
     def available_tool_names(self) -> list[str]:
         return sorted({tool.name for tools in self._direct_tool_defs.values() for tool in tools})
 
-    def router_tools(self) -> list:
-        """Small read-only knowledge surface; no code/operational schemas in planning."""
+    def core_planning_tools(self) -> list:
+        """CORE's planning pass uses its normal read-only tools, without delegation or writes."""
         return [
-            to_function_tool(tool, quotas=_quotas_for(self._config, [tool.name]))
-            for tool in self._direct_tool_defs["core"]
-            if is_planning_knowledge_tool(tool.name)
+            tool for tool in self._direct_tools["core"]
+            if tool.name != "update_investigation"
         ]

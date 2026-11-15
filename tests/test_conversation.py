@@ -35,7 +35,7 @@ class ConversationTests(unittest.TestCase):
         orchestrator = OrchestratorAgent.__new__(OrchestratorAgent)
         orchestrator._config = SimpleNamespace(investigation_max_input_tokens=400000, collaboration_max_rounds=3)
         orchestrator._team = SimpleNamespace(available_tool_names=lambda: [])
-        orchestrator._router = Mock(side_effect=AssertionError('must not plan'))
+        orchestrator._core = Mock(side_effect=AssertionError('must not plan'))
         with token_tracker_scope():
             result = orchestrator._process_query(build_thread_query('thanks', ['[user]: Investigate auth'])).to_dict()
         self.assertEqual(result['response'], "You're welcome!")
@@ -44,5 +44,5 @@ class ConversationTests(unittest.TestCase):
         self.assertEqual(result['collaboration']['rounds_used'], 0)
         self.assertEqual(result['collaboration']['stop_reason'], 'social_reply')
         self.assertNotIn('verifications', result)
-        orchestrator._router.plan.assert_not_called()
-        orchestrator._router.collate.assert_not_called()
+        orchestrator._core.plan.assert_not_called()
+        orchestrator._core.collate.assert_not_called()

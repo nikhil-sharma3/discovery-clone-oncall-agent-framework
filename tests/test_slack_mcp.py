@@ -62,8 +62,8 @@ class SlackMcpTests(unittest.TestCase):
         self.assertTrue(is_planning_knowledge_tool('slack_read_thread'))
         hub = AgentTeam.__new__(AgentTeam)
         hub._config = SimpleNamespace(sql_max_calls=0, url_fetch_max_calls=0, rovo_max_calls=0)
-        hub._direct_tool_defs = {'core': list(tools.values())}
-        self.assertEqual({tool.name for tool in hub.router_tools()}, set(tools))
+        hub._direct_tools = {'core': [SimpleNamespace(name=name) for name in tools]}
+        self.assertEqual({tool.name for tool in hub.core_planning_tools()}, set(tools))
 
     def test_only_supported_response_defaults_added_and_explicit_pagination_preserved(self):
         value = client()

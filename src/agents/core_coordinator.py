@@ -5,17 +5,15 @@ import logging
 from typing import Any
 
 from src.agents.agent_context import AgentContext, AgentRole
-from src.agents.agent_routing_config import AGENT_CATALOG, ALLOWED_KEYS, ROUTING_PROMPT, SERVICE_AGENT_PROMPTS
+from src.agents.agent_routing_config import AGENT_CATALOG, ALLOWED_KEYS, CORE_PLANNING_PROMPT, SERVICE_AGENT_PROMPTS
 from src.agents.service_agent import ServiceAgent
 from src.agents.task_plan import TaskPlan, parse_plan, single_task_plan
 from src.config import Config
-from src.llm.agent_runtime import run_agent
-from src.llm.agents_provider import build_agent
 
 logger = logging.getLogger(__name__)
 
 
-class AgentRouter:
+class CoreCoordinator:
     def __init__(
         self,
         *,
@@ -45,7 +43,7 @@ class AgentRouter:
             tools=tools,
         )
         logger.info(
-            "[router] created agent key=%s type=%s tools=%d",
+            "[core_coordinator] created agent key=%s type=%s tools=%d",
             key,
             type(agent).__name__,
             len(tools),
@@ -56,20 +54,15 @@ class AgentRouter:
         if forced_role is not None:
             return single_task_plan(forced_role, "Answer the user's question using the supplied thread context.")
         try:
-            planner = build_agent(
-                name="routing",
-                instructions=ROUTING_PROMPT + "\nAgent catalog:\n" + json.dumps(AGENT_CATALOG),
-                model=self._config.llm.routing_model_id,
-                tools=self._team.router_tools(),
-                reasoning_effort=self._config.llm.reasoning_effort,
-            )
-            raw = run_agent(
-                planner, (query or "") + f"\nAssign at most {self._config.router_max_tasks} focused tasks.",
-                request_state=ctx.request_state, tool_calls_log=ctx.tool_calls_log,
-                progress_callback=ctx.progress_callback, max_turns=self._config.router_max_turns,
+            raw = self._agents["core"].plan_tasks(
+                ctx,
+                instructions=CORE_PLANNING_PROMPT + "\nAgent catalog:\n" + json.dumps(AGENT_CATALOG),
+                tools=self._team.core_planning_tools(),
+                max_turns=self._config.agent_max_turns,
+                maximum_tasks=self._config.core_max_tasks,
             )
             parsed = json.loads(raw)
-            return parse_plan(parsed, maximum=self._config.router_max_tasks)
+            return parse_plan(parsed, maximum=self._config.core_max_tasks)
         except Exception as error:
             logger.warning("Task planning failed (%s); assigning one CORE investigation", type(error).__name__)
             return single_task_plan(

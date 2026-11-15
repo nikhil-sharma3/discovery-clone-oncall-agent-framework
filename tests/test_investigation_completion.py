@@ -215,7 +215,7 @@ class WorkflowTests(unittest.TestCase):
         orchestrator = OrchestratorAgent.__new__(OrchestratorAgent)
         orchestrator._config = SimpleNamespace(collaboration_max_rounds=3, investigation_max_input_tokens=400000)
         agent.get_info = Mock(return_value={"agent": "pcomp"})
-        orchestrator._router = SimpleNamespace(
+        orchestrator._core = SimpleNamespace(
             plan=Mock(return_value=single_task_plan("pcomp", "Answer the question")),
             execute_plan=Mock(side_effect=lambda ctx, plan: agent.run(ctx)),
             follow_up=Mock(side_effect=agent.run),
@@ -236,10 +236,10 @@ class WorkflowTests(unittest.TestCase):
         agent = SimpleNamespace(run=Mock(side_effect=lambda ctx: events.append("investigate") or "raw findings"))
         verifier = SimpleNamespace(verify=Mock(side_effect=lambda ctx, draft: events.append("verify") or draft))
         orchestrator = self.orchestrator(agent, verifier)
-        orchestrator._router.plan.side_effect = lambda *args, **kwargs: (
+        orchestrator._core.plan.side_effect = lambda *args, **kwargs: (
             events.append("plan") or single_task_plan("pcomp", "Find the relevant implementation")
         )
-        orchestrator._router.collate.side_effect = lambda ctx, draft: events.append("collate") or "collated findings"
+        orchestrator._core.collate.side_effect = lambda ctx, draft: events.append("collate") or "collated findings"
         orchestrator._team.formatting = SimpleNamespace(
             format_answer=Mock(side_effect=lambda *args, **kwargs: events.append("format") or "formatted findings")
         )
@@ -273,7 +273,7 @@ class WorkflowTests(unittest.TestCase):
         result = orchestrator._process_query("Is the new client feature enabled?").to_dict()
         self.assertEqual(result["response"], "Enabled in the scoped flag targeting.")
         self.assertEqual(agent.run.call_count, 2)
-        self.assertEqual(orchestrator._router.collate.call_count, 2)
+        self.assertEqual(orchestrator._core.collate.call_count, 2)
         self.assertEqual(verifier._run_critic.call_count, 2)
         orchestrator._team.schedule_learning_review.assert_called_once()
 
@@ -328,7 +328,7 @@ class WorkflowTests(unittest.TestCase):
             ]
         )
         orchestrator = self.orchestrator(agent, verifier)
-        orchestrator._router.collate.side_effect = ["supported findings", "corrected findings"]
+        orchestrator._core.collate.side_effect = ["supported findings", "corrected findings"]
         result = orchestrator._process_query("Explain how the cache works").to_dict()
         self.assertEqual(result["response"], "corrected findings")
         agent.run.assert_called_once()

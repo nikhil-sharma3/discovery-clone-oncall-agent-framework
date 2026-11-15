@@ -82,7 +82,7 @@ async def _execute_plan(ctx: AgentContext, plan: TaskPlan, *, agents: dict, conf
     try:
         while pending or running:
             ready = [task for task in pending if all(dep in completed for dep in task.depends_on)]
-            capacity = config.router_max_parallel_agents - len(running)
+            capacity = config.core_max_parallel_agents - len(running)
             for task in ready[:capacity]:
                 state.setdefault("_active_agent_roles", set()).add(task.agent)
                 future = asyncio.create_task(_run_task(ctx, task, agents=agents, maximum=config.collaboration_max_rounds))

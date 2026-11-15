@@ -7,8 +7,8 @@ from unittest.mock import AsyncMock, Mock, patch
 from agents import Agent
 
 from src.agents.agent_context import AgentContext
-from src.agents.agent_router import AgentRouter
-from src.agents.agent_routing_config import ROUTING_PROMPT
+from src.agents.core_coordinator import CoreCoordinator
+from src.agents.agent_routing_config import CORE_PLANNING_PROMPT
 from src.agents.collaboration import guarded_delegation
 from src.agents.service_agent import ServiceAgent
 from src.agents.task_plan import AgentTask, TaskPlan, _execute_plan, parse_plan
@@ -27,15 +27,10 @@ def fake_agent(invoke):
 
 class PlannerTests(unittest.TestCase):
     def router(self, response):
-        router = AgentRouter.__new__(AgentRouter)
+        router = CoreCoordinator.__new__(CoreCoordinator)
         router._config = Config(databases=[], api_port=8080)
-        router._team = SimpleNamespace(router_tools=Mock(return_value=["documentation reader"]))
-        builder = patch("src.agents.agent_router.build_agent", return_value=SimpleNamespace())
-        runtime = patch("src.agents.agent_router.run_agent", return_value=json.dumps(response))
-        router.builder = builder.start()
-        router.runtime = runtime.start()
-        self.addCleanup(builder.stop)
-        self.addCleanup(runtime.stop)
+        router._team = SimpleNamespace(core_planning_tools=Mock(return_value=["github reader"]))
+        router._agents = {"core": SimpleNamespace(plan_tasks=Mock(return_value=json.dumps(response)))}
         return router
 
     def test_full_thread_and_architecture_reach_planner_even_with_explicit_service_keywords(self):
@@ -43,22 +38,22 @@ class PlannerTests(unittest.TestCase):
         query = 'Earlier: the auth deployment is healthy in PP.\n## Current question\nWhy is enrichment missing?'
         ctx = AgentContext(query=query, agent_role='core')
         self.assertEqual(router.plan(query, ctx=ctx).tasks[0].agent, 'auth_services')
-        kwargs = router.builder.call_args.kwargs
-        self.assertIn(query, router.runtime.call_args.args[1])
-        self.assertIn('CORE architecture orientation', kwargs['instructions'])
+        kwargs = router._agents["core"].plan_tasks.call_args.kwargs
+        self.assertIs(router._agents["core"].plan_tasks.call_args.args[0], ctx)
         self.assertIn('depends_on', kwargs['instructions'])
         self.assertIn('launchdarkly', kwargs['instructions'])
-        self.assertEqual(kwargs['tools'], ["documentation reader"])
-        self.assertIs(router.runtime.call_args.kwargs['tool_calls_log'], ctx.tool_calls_log)
-        self.assertIs(router.runtime.call_args.kwargs['request_state'], ctx.request_state)
+        self.assertEqual(kwargs['tools'], ["github reader"])
+        self.assertEqual(kwargs['maximum_tasks'], router._config.core_max_tasks)
 
-    def test_router_keeps_source_limits_separate_from_investigation_limits(self):
-        self.assertIn("Every substantive query", ROUTING_PROMPT)
-        self.assertIn("Interpret user scope literally and narrowly", ROUTING_PROMPT)
-        self.assertIn("does not prohibit reading the referenced parent attachment", ROUTING_PROMPT)
-        self.assertIn("relevant code", ROUTING_PROMPT)
-        self.assertIn("Do not turn a source restriction into an instruction to stop", ROUTING_PROMPT)
-        self.assertIn("preserve the original goal", ROUTING_PROMPT)
+    def test_core_planning_prompt_retains_scope_and_troubleshooting_guidance(self):
+        self.assertIn("both the team lead and the initial investigation planner", CORE_PLANNING_PROMPT)
+        self.assertIn("bounded evidence pass", CORE_PLANNING_PROMPT)
+        self.assertIn("Cross-service architecture context", CORE_PLANNING_PROMPT)
+        self.assertIn("Every substantive query", CORE_PLANNING_PROMPT)
+        self.assertIn("Resolve material environment ambiguity", CORE_PLANNING_PROMPT)
+        self.assertIn("plan the evidence checks needed to test plausible causes", CORE_PLANNING_PROMPT)
+        self.assertNotIn("Interpret user scope literally and narrowly", CORE_PLANNING_PROMPT)
+        self.assertIn("preserve the original goal", CORE_PLANNING_PROMPT)
 
     def test_invalid_plan_falls_back_to_one_core_investigation_without_retry(self):
         for response in (None, {'tasks': []}, {'tasks': [entry(agent='unknown')]},
@@ -67,13 +62,13 @@ class PlannerTests(unittest.TestCase):
                 router = self.router(response)
                 ctx = AgentContext(query='question', agent_role='core')
                 self.assertEqual(router.plan('question', ctx=ctx).tasks[0].agent, 'core')
-                router.runtime.assert_called_once()
+                router._agents["core"].plan_tasks.assert_called_once()
 
     def test_forced_agent_skips_planning_but_still_returns_task_plan(self):
         router = self.router(None)
         ctx = AgentContext(query='question', agent_role='core')
         self.assertEqual(router.plan('question', 'pcomp', ctx=ctx).tasks[0].agent, 'pcomp')
-        router.runtime.assert_not_called()
+        router._agents["core"].plan_tasks.assert_not_called()
 
     def test_duplicate_agents_ids_and_oversized_plans_are_rejected(self):
         for tasks in ([entry(), entry('t2')], [entry(), entry(agent='deployment')],
@@ -121,7 +116,7 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
         ctx = self.context()
         result = await asyncio.wait_for(
             _execute_plan(ctx, plan, agents=agents,
-                          config=SimpleNamespace(router_max_parallel_agents=2, collaboration_max_rounds=0)), 2,
+                          config=SimpleNamespace(core_max_parallel_agents=2, collaboration_max_rounds=0)), 2,
         )
         self.assertIn('Use flag enrichment-config', inputs['input'])
         self.assertIn('repository_read_files', inputs['input'])
@@ -150,7 +145,7 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
             result = await _execute_plan(
                 ctx, TaskPlan((AgentTask("a", "auth_services", "Check the code"),)),
                 agents={"auth_services": agent},
-                config=SimpleNamespace(router_max_parallel_agents=2, collaboration_max_rounds=3),
+                config=SimpleNamespace(core_max_parallel_agents=2, collaboration_max_rounds=3),
             )
         runner.assert_awaited_once()
         self.assertIn("SDK findings", result)
@@ -170,7 +165,7 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
         roles = ('auth_services', 'deployment', 'launchdarkly')
         plan = TaskPlan(tuple(AgentTask(str(i), role, 'Focused question') for i, role in enumerate(roles)))
         await _execute_plan(self.context(), plan, agents={role: fake_agent(invoke) for role in roles},
-                            config=SimpleNamespace(router_max_parallel_agents=1, collaboration_max_rounds=3))
+                            config=SimpleNamespace(core_max_parallel_agents=1, collaboration_max_rounds=3))
         self.assertEqual(peak, 1)
 
     async def test_peer_cannot_reenter_active_or_future_planned_agent(self):
@@ -190,7 +185,7 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
         plan = TaskPlan((AgentTask('a', 'auth_services', 'Find key'),
                          AgentTask('l', 'launchdarkly', 'Check flag', ('a',))))
         await _execute_plan(ctx, plan, agents={'auth_services': fake_agent(auth), 'launchdarkly': fake_agent(ld)},
-                            config=SimpleNamespace(router_max_parallel_agents=2, collaboration_max_rounds=3))
+                            config=SimpleNamespace(core_max_parallel_agents=2, collaboration_max_rounds=3))
         future.assert_not_called()
 
     async def test_exhausted_budget_skips_pending_model_runs(self):
@@ -200,7 +195,7 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
         plan = TaskPlan((AgentTask('a', 'auth_services', 'Check code'),))
         result = await _execute_plan(
             ctx, plan, agents={'auth_services': fake_agent(invoke)},
-            config=SimpleNamespace(router_max_parallel_agents=2, collaboration_max_rounds=3),
+            config=SimpleNamespace(core_max_parallel_agents=2, collaboration_max_rounds=3),
         )
         self.assertIn('budget was reached', result)
         invoke.assert_not_called()
@@ -218,7 +213,7 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
                          AgentTask('d', 'deployment', 'Check image')))
         result = await _execute_plan(
             ctx, plan, agents={'auth_services': fake_agent(failure), 'deployment': fake_agent(success)},
-            config=SimpleNamespace(router_max_parallel_agents=2, collaboration_max_rounds=3),
+            config=SimpleNamespace(core_max_parallel_agents=2, collaboration_max_rounds=3),
         )
         self.assertIn('Verified deployment abc123', result)
         self.assertIn('auth_services task interrupted', result)

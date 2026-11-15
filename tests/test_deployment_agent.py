@@ -4,7 +4,7 @@ from typing import get_args
 from unittest.mock import Mock, patch
 
 from src.agents.agent_context import AgentRole
-from src.agents.agent_router import AgentRouter
+from src.agents.core_coordinator import CoreCoordinator
 from src.agents.agent_routing_config import AGENT_CATALOG, SERVICE_AGENT_PROMPTS
 from src.agents.agent_team import AGENT_ROLES, AgentTeam
 from src.agents.tools.remote_mcp_tools import (
@@ -45,8 +45,8 @@ class DeploymentAgentTests(unittest.TestCase):
             agent.set_tools = lambda tools: setattr(agent, "tools", tools)
             return agent
 
-        with patch("src.agents.agent_router.ServiceAgent", side_effect=make_agent):
-            router = AgentRouter(config=hub._config, llm=None, team=hub)
+        with patch("src.agents.core_coordinator.ServiceAgent", side_effect=make_agent):
+            router = CoreCoordinator(config=hub._config, llm=None, team=hub)
         for role, agent in router._agents.items():
             delegates = {tool.name for tool in agent.tools if tool.name.startswith("delegate_to_")}
             self.assertEqual(
