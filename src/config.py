@@ -84,7 +84,7 @@ class PostgresConfig:
 class SlackConfig:
     app_token: str = field(repr=False)
     bot_token: str = field(repr=False)
-    channel_ids: list[str] = field(default_factory=list)
+    denied_channel_ids: list[str] = field(default_factory=list)
 
 
 LLM_MODEL_ID_FIELDS: tuple[str, ...] = (
@@ -388,7 +388,11 @@ class Config:
             slack=SlackConfig(
                 app_token=get("SLACK_APP_TOKEN", ""),
                 bot_token=get("SLACK_BOT_TOKEN", ""),
-                channel_ids=[value.strip() for value in get("SLACK_CHANNEL_IDS", "").split(",") if value.strip()],
+                denied_channel_ids=[
+                    value.strip()
+                    for value in get("SLACK_DENIED_CHANNEL_IDS", "").split(",")
+                    if value.strip()
+                ],
             ),
             knowledge_search_mode=get("KNOWLEDGE_SEARCH_MODE", DEFAULT_KNOWLEDGE_SEARCH_MODE).lower(),
             token_rate_limit_enabled=get("TOKEN_RATE_LIMIT_ENABLED", "false").lower() in {"true", "1", "yes"},

@@ -67,6 +67,3 @@ class LaunchDarklyService:
                 logger.warning("[launchdarkly] flag %s is not valid JSON", flag_name)
                 return default or {}
         return default or {}
-
-    def get_enabled_channel_ids(self) -> list[str]:
-        return self._get_flag("SERVING_AGENT_CHANNEL_IDS", [])

@@ -11,13 +11,7 @@ logger = logging.getLogger(__name__)
 
 class SlackEventsMixin:
     def _channel_enabled(self, channel_id: str) -> bool:
-        channels = self.slack_cfg.channel_ids
-        if not channels:
-            # Preserve the existing LD channel switch when an SDK is configured;
-            # Slack does not require an unrelated LD SDK key to start replying.
-            ld = self.services.launchdarkly
-            channels = ld.get_enabled_channel_ids() if ld.enabled else ["*"]
-        return isinstance(channels, list) and ("*" in channels or channel_id in channels)
+        return channel_id not in self.slack_cfg.denied_channel_ids
 
     def _claim_message(self, channel_id: str, timestamp: str) -> bool:
         now = time.monotonic()

@@ -33,7 +33,8 @@ BIFROST_HARNESS_MCP_API_KEY_HEADER: x-bf-vk
 BIFROST_EKS_MCP_API_KEY_HEADER: x-bf-vk
 BIFROST_SLACK_MCP_BASE_URL: https://bifrost-llm-proxy-alb-0.cmd.hotstar-prod.com/mcp
 BIFROST_SLACK_MCP_API_KEY_HEADER: x-bf-vk
-ENABLE_SLACK: false
+ENABLE_SLACK: true
+SLACK_DENIED_CHANNEL_IDS: C04G3KFMVEJ
 CORALOGIX_NONPROD_MCP_BASE_URL: https://bifrost-llm-proxy-alb-0.cmd.hotstar-prod.com/mcp
 CORALOGIX_NONPROD_MCP_API_KEY_HEADER: x-bf-vk
 CORALOGIX_NONPROD_MCP_ENVIRONMENTS: dev,qa,pp,preprod,load

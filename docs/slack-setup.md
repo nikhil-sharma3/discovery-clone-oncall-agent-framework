@@ -7,28 +7,27 @@ supported. Other users' mentions remain in the query; only the bot tag is remove
 
 ## Slack app configuration
 
-Use [the app manifest](../configs/slack_manifest.yaml) to create or update
-the Slack app. It enables Socket Mode, bot mentions, direct messages and interactive
-buttons. The bot token scopes are listed in that manifest. Reinstall the app after
-scope changes, then invite the bot into the channels where it should respond.
+Configure the existing `hs-core-on-call` app in the Slack API dashboard; this
+repository does not apply or synchronize Slack app settings. Enable Socket Mode
+and subscribe to the `app_mention` bot event. The installed app needs
+`app_mentions:read` and `chat:write`; channel history scopes are needed to read
+thread context. Reinstall the app after changing scopes, then invite the bot into
+the channels where it should respond.
 
 Create an app-level token with `connections:write` for Socket Mode and obtain the
-installed app's bot token. Put both in the local/deployment secret environment:
+installed app's bot token. Enable the client in `configs/default.yaml`; inject
+the tokens through the local/deployment secret environment:
 
 ```dotenv
-ENABLE_SLACK=true
 SLACK_APP_TOKEN=<app-level token>
 SLACK_BOT_TOKEN=<bot token>
-SLACK_CHANNEL_IDS=
 ```
 
-An empty `SLACK_CHANNEL_IDS` accepts bot mentions in joined channels when the
-optional LaunchDarkly SDK channel switch is not configured. A comma-separated
-list restricts channel mentions. If no explicit list is supplied and the SDK is
-configured, the existing `SERVING_AGENT_CHANNEL_IDS` flag remains the channel
-switch; an empty flag list disables channel mentions. The read-only LD REST
-service token does not activate this SDK behavior. Direct messages retain their
-existing behavior.
+`ENABLE_SLACK: true` and `SLACK_DENIED_CHANNEL_IDS` are non-secret settings in
+`configs/default.yaml`. The denylist contains comma-separated Slack channel IDs
+where the bot must ignore mentions. An empty list allows mentions in any channel
+the bot has joined. The default configuration denies `#war-room` (`C04G3KFMVEJ`)
+and allows other joined channels. Direct messages retain their existing behavior.
 
 Rebuild/recreate the agent container after updating code/env. Check logs for
 `Socket Mode connected`, then mention the bot with a question in a channel it has

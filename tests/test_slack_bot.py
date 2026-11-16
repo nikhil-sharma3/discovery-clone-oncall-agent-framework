@@ -10,14 +10,10 @@ from src.integrations.slack.client import SlackClient
 from tests.config_support import settings_env
 
 
-def client(channels=None, ld_enabled=False, ld_channels=None):
+def client(denied_channels=None):
     bot = SlackClient.__new__(SlackClient)
-    bot.slack_cfg = SlackConfig("test-app", "test-bot", channels or [])
+    bot.slack_cfg = SlackConfig("test-app", "test-bot", denied_channels or [])
     bot.services = SimpleNamespace(
-        launchdarkly=SimpleNamespace(
-            enabled=ld_enabled,
-            get_enabled_channel_ids=Mock(return_value=ld_channels or []),
-        ),
         rate_limiter=SimpleNamespace(get_current_usage=Mock(return_value={"is_at_limit": False})),
     )
     bot._seen_messages = OrderedDict()
@@ -94,13 +90,11 @@ class SlackBotTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(args["thread_ts"], "99.0")
         self.assertTrue(args["is_thread_reply"])
 
-    async def test_explicit_channel_list_and_legacy_ld_switch(self):
+    async def test_channel_denylist_blocks_only_listed_channels(self):
         for bot, allowed in [
             (client(), True),
-            (client(channels=["COTHER"]), False),
-            (client(ld_enabled=True), False),
-            (client(ld_enabled=True, ld_channels=["CONE"]), True),
-            (client(channels=["CONE"], ld_enabled=True), True),
+            (client(denied_channels=["COTHER"]), True),
+            (client(denied_channels=["CONE"]), False),
         ]:
             await bot._handle_app_mention(mention())
             self.assertEqual(bot._process_user_query.await_count, int(allowed))
@@ -173,7 +167,7 @@ class SlackConfigurationTests(unittest.TestCase):
         with settings_env(
             {
                 "AGENT_MAX_TURNS": "32",
-                "SLACK_CHANNEL_IDS": "CONE, CTWO",
+                "SLACK_DENIED_CHANNEL_IDS": "CONE, CTWO",
                 "SLACK_BOT_TOKEN": "bot-secret",
                 "SLACK_APP_TOKEN": "app-secret",
             },
@@ -181,7 +175,7 @@ class SlackConfigurationTests(unittest.TestCase):
         ):
             config = Config.load()
         self.assertEqual(config.agent_max_turns, 32)
-        self.assertEqual(config.slack.channel_ids, ["CONE", "CTWO"])
+        self.assertEqual(config.slack.denied_channel_ids, ["CONE", "CTWO"])
         self.assertFalse(hasattr(config.llm, "formatting_model_id"))
         self.assertNotIn("bot-secret", repr(config.slack))
         self.assertNotIn("app-secret", repr(config.slack))
