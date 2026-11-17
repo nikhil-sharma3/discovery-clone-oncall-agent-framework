@@ -1,0 +1,19 @@
+tests/test_investigation_completion.py
+  s_d64d842862b242::t_41559b54acfff3 304-305,308-316,319,322
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "9607fb0327afe83a4c58a586f01d542634e17176",
+  "prompts": {},
+  "sessions": {
+    "s_d64d842862b242": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1e91c-299b-7211-8163-1c56254bbfb0",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
