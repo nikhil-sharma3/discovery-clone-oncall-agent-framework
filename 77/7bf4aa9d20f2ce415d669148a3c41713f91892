@@ -1,0 +1,42 @@
+src/integrations/proto_descriptor_set.json
+  s_d64d842862b242::t_137f7224d10d6b 1-4
+tools/proto_decoder/go.mod
+  s_d64d842862b242::t_485eb4754e1d9f 1-9
+src/integrations/read_only_mcp_client.py
+  s_d64d842862b242::t_7f4a8a21ccb460 877-879,882
+  s_d64d842862b242::t_c2cbd9f56413ca 893
+  s_d64d842862b242::t_156542caa388ac 917
+  s_d64d842862b242::t_f07e88a7a320c9 952-953
+  s_d64d842862b242::t_095e5f6cabfa09 880-881,883,892,894-895,901-905,912-914,935-936,938-941,946
+  s_d64d842862b242::t_a84a5b44b8a265 771,773-778,785,788-789,820,867-868,870,876,885,889-891,916,923-934
+  s_d64d842862b242::t_93830095530950 815,818
+  s_d64d842862b242::t_517f8a05000294 20,714-715,717,762,770,772,784,869,871-875,884,886-888,896-900,906-911,915,918-921,937,942-945,947-951
+  s_d64d842862b242::t_86cfe5f11f39d1 21,27,787,821-829,837-866
+  s_d64d842862b242::t_d64329c4355176 801-808,810-811,830-836
+  s_d64d842862b242::t_d6a2bd4201adf3 28
+  s_d64d842862b242::t_89fa420aa8ae2b 779-783,786,790-800,809,812-814,816-817,819,922
+tools/proto_decoder/update_bundle.py
+  s_d64d842862b242::t_7c6402c5bad88f 6,33,36,72
+  s_d64d842862b242::t_6466cbdec5a55a 1-5,7-32,34-35,37-38,40-67,73-77
+  s_d64d842862b242::t_fbce02352a20fe 39,68-71
+requirements.txt
+  s_d64d842862b242::t_86cfe5f11f39d1 19
+tools/proto_decoder/go.sum
+  s_d64d842862b242::t_8d6cc7bb17a7f9 1-8
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "777bf4aa9d20f2ce415d669148a3c41713f91892",
+  "prompts": {},
+  "sessions": {
+    "s_d64d842862b242": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1e91c-299b-7211-8163-1c56254bbfb0",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
