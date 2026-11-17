@@ -20,7 +20,9 @@ is explicitly supported by the quoted evidence. A proposed inference may be
 considered for human approval when it is explicitly marked as an inference, its
 concrete supporting clues are cited, its exact scope is stated, and the missing
 validation is named. If the entry contains an inference, mark it as possible or
-unverified in both its title and fact. Reject unsupported speculation, unlabeled hypotheses,
+unverified in its title and fact classification. Keep the statement itself as a
+concise declarative claim; its kind and evidence prefix carry the pending status.
+Reject unsupported speculation, unlabeled hypotheses,
 unverified resolutions presented as facts, causal claims established only by
 correlation, and generalizations beyond the inspected code/commit/environment.
 A quoted proposal, comment, user belief or historical design does not establish
@@ -56,6 +58,12 @@ review step, so preserve relevant context, rationale, and caveats in the
 proposal and label inferences instead of presenting them as established facts.
 Do not fill gaps from your own knowledge. Reject direct observations that lack
 support and inferences without concrete cited clues or explicit verification limits.
+An exact excerpt from user_query records what the user asserted; it does not prove
+the assertion. A reusable correction or service/resource mapping may still be
+approved for pending human review as an explicitly unverified inference when the
+user query states the mapping and cited successful source results independently
+identify the named entities. The title and fact must say it is user-reported and
+unverified, and the proposal must state what source or check would verify the mapping.
 
 Candidate JSON includes title, when_to_use and content. Reply only as JSON:
 {{"decision": "approve" | "reject", "reason": "<specific evidence assessment>"}}.

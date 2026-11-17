@@ -44,6 +44,12 @@ class SlackBotTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(args["thread_ts"], "100.1")
         self.assertFalse(args["is_thread_reply"])
 
+    async def test_mention_from_another_bot_is_processed(self):
+        bot = client()
+        await bot._handle_app_mention(mention(user="UBOT_OTHER", bot_id="BOTHER"))
+        bot._process_user_query.assert_awaited_once()
+        self.assertEqual(bot._process_user_query.call_args.kwargs["user_id"], "UBOT_OTHER")
+
     async def test_duplicate_deliveries_do_not_start_duplicate_investigations(self):
         bot = client()
         await asyncio.gather(*[bot._handle_app_mention(mention()) for _ in range(5)])
@@ -55,7 +61,6 @@ class SlackBotTests(unittest.IsolatedAsyncioTestCase):
     async def test_bots_edits_and_unrelated_events_are_ignored(self):
         bot = client()
         for event in [
-            mention(bot_id="BOTHER"),
             mention(user="UBOT"),
             mention(subtype="message_changed"),
             mention(channel=""),

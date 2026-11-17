@@ -54,6 +54,72 @@ class FactLearningTests(unittest.TestCase):
         self.assertEqual(source["resolved_commits"], ["a" * 40])
         self.assertEqual(saved["facts"][0]["evidence"][0]["quote"], QUOTE)
 
+    def test_user_correction_can_be_proposed_as_pending_unverified_inference(self):
+        user_claim = "seceng gateway auth service is the name of the service for auth gateway"
+        self.context.request_state["_learning_user_query"] = user_claim
+        tools = create_knowledge_tools(self.memory, self.judge, picker_model_id="test-model")
+        save = next(item for item in tools if item.name == "save_learning")
+        result = save.invoke({
+            "title": "Possible user-reported service mapping (unverified)",
+            "facts": [{
+                "kind": "inference",
+                "statement": "SecEng Gateway Auth is the service name for Auth Gateway.",
+                "evidence": [
+                    {"tool": "user_query", "quote": user_claim, "location": "user_query"},
+                    {"tool": "repository_read_files", "quote": QUOTE},
+                ],
+            }],
+        })
+        self.assertIn("PENDING", result)
+        saved_fact = self.memory.save_learning.call_args.kwargs["facts"][0]
+        self.assertEqual(saved_fact["kind"], "inference")
+        self.assertEqual(saved_fact["evidence"][0]["source"]["status"], "unverified_pending_review")
+
+    def test_approval_promotes_inference_to_fact_for_future_search(self):
+        record = SimpleNamespace(
+            memory_id="learning-id",
+            memory_type="knowledge",
+            question="Possible user-reported service mapping (unverified)",
+            content="Inference (unverified; human review required): example mapping",
+            embedding_query=None,
+            metadata_json={
+                "status": "pending",
+                "evidence_checked": True,
+                "observed_at": "2026-11-17T00:00:00+00:00",
+                "when_to_use": "When routing auth service investigations",
+                "facts": [{
+                    "kind": "inference",
+                    "statement": "SecEng Gateway Auth is the service name for Auth Gateway.",
+                    "evidence": [{
+                        "tool": "user_query",
+                        "location": "user_query",
+                        "quote": "the user-provided mapping",
+                        "source": {"kind": "user_provided_claim", "status": "unverified_pending_review"},
+                    }],
+                }],
+            },
+        )
+        session = Mock()
+        session.execute.return_value.scalar_one_or_none.return_value = record
+        repository = LearningRepository.__new__(LearningRepository)
+        repository._transaction = lambda: nullcontext(session)
+        repository._embed_one = Mock(return_value=[0.0] * 1024)
+
+        self.assertTrue(repository.update_learning_status("learning-id", "approved"))
+
+        self.assertEqual(record.metadata_json["facts"][0]["kind"], "observation")
+        self.assertEqual(record.metadata_json["facts"][0]["proposed_kind"], "inference")
+        self.assertEqual(
+            record.metadata_json["facts"][0]["evidence"][0]["source"]["status"],
+            "accepted_by_human_review",
+        )
+        self.assertEqual(record.question, "user-reported service mapping")
+        self.assertIn("Fact: SecEng Gateway Auth", record.content)
+        self.assertNotIn("unverified", record.content)
+        repository._embed_one.assert_called_once_with(
+            "user-reported service mapping\nWhen routing auth service investigations"
+        )
+
     def test_exact_repeat_skips_quality_judge_and_preserves_existing_review_status(self):
         self.memory.find_learning_duplicate.return_value = {"memory_id": "original", "status": "rejected"}
         result = self.save()

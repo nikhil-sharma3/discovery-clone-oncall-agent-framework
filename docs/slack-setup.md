@@ -33,8 +33,9 @@ Rebuild/recreate the agent container after updating code/env. Check logs for
 `Socket Mode connected`, then mention the bot with a question in a channel it has
 joined. Mention it again for a follow-up. A tag-only reply inside an existing
 thread asks it to investigate that thread; a tag without a question outside a
-thread does not start an investigation. Bot messages and message edits are
-ignored. Redelivered mention/DM events are deduplicated in-process for ten minutes.
+thread does not start an investigation. Mentions from other bots are processed;
+CORE's own mentions and message edits are ignored. Redelivered mention/DM events
+are deduplicated in-process for ten minutes.
 
 `/healthz` reports API health, not proof of Slack connectivity. With missing Slack
 credentials the app logs that Slack was not started while keeping the API running.

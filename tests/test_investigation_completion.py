@@ -301,21 +301,25 @@ class WorkflowTests(unittest.TestCase):
                 self.assertEqual(review.call_args.args[3][0]["tool"], "repository_read_files")
 
     def test_partial_final_response_still_reviews_independently_established_facts(self):
-        for status, should_schedule in (("blocked", True), ("needs_clarification", True),
-                                        ("continue", False), ("complete", False)):
-            with self.subTest(status=status, should_schedule=should_schedule):
+        for status in ("blocked", "needs_clarification", "continue", "complete"):
+            with self.subTest(status=status):
                 def verify(ctx, draft):
                     ctx.verifications.append({"is_correct": False, "status": status})
-                    return draft if should_schedule else None
+
+                    # None requests another verification/follow-up pass. If the
+                    # budget runs out, the last partial response still gets a
+                    # learning review for any independently established facts.
+                    return draft if status in {"blocked", "needs_clarification"} else None
+
+                def investigate(ctx):
+                    ctx.tool_calls_log.append({"tool": "repository_read_files", "output": "Source-backed fact"})
+                    return "Partial finding"
 
                 orchestrator = self.orchestrator(
-                    SimpleNamespace(run=Mock(return_value="Partial finding")), SimpleNamespace(verify=verify),
+                    SimpleNamespace(run=Mock(side_effect=investigate)), SimpleNamespace(verify=verify),
                 )
                 orchestrator._process_query("Explain this behavior")
-                if should_schedule:
-                    orchestrator._team.schedule_learning_review.assert_called_once()
-                else:
-                    orchestrator._team.schedule_learning_review.assert_not_called()
+                orchestrator._team.schedule_learning_review.assert_called_once()
 
     def test_wording_correction_does_not_restart_the_investigator(self):
         agent = SimpleNamespace(run=Mock(return_value="supported findings"))

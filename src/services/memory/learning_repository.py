@@ -1,10 +1,13 @@
 """CRUD and semantic retrieval for agent learnings."""
 
 import logging
+import re
+from datetime import datetime, timezone
 from typing import Any, cast
 
 from sqlalchemy import delete, func, select
 
+from src.agents.tools.learning_facts import facts_content
 from src.db.models import AgentMemory
 from src.services.memory.learning_limits import (
     ExistingLearning,
@@ -18,6 +21,13 @@ logger = logging.getLogger(__name__)
 
 KNOWLEDGE_DB_KEY = "agent"
 _VALID_STATUSES = frozenset({"approved", "rejected"})
+
+
+def _approved_title(title: str) -> str:
+    cleaned = re.sub(r"\b(?:possible|potential|unverified|inference)\b", "", title, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\s*[([{]\s*[)\]}]", " ", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" \t\r\n-–—:;,.()[]{}")
+    return cleaned or title
 
 
 class LearningRepository(PostgresMemoryRepository):
@@ -174,6 +184,27 @@ class LearningRepository(PostgresMemoryRepository):
             metadata = dict(cast(dict[str, Any] | None, record.metadata_json) or {})
             if status == "approved" and not metadata.get("evidence_checked"):
                 raise ValueError("Legacy learning has no checked investigation evidence; repropose it from source facts")
+            if status == "approved":
+                facts = [dict(fact) for fact in metadata.get("facts", []) if isinstance(fact, dict)]
+                for fact in facts:
+                    if fact.get("kind") == "inference":
+                        fact["proposed_kind"] = "inference"
+                        fact["kind"] = "observation"
+                    for citation in fact.get("evidence", []):
+                        if citation.get("location") == "user_query":
+                            source = dict(citation.get("source") or {})
+                            source["status"] = "accepted_by_human_review"
+                            citation["source"] = source
+                metadata["facts"] = facts
+                metadata["approved_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+                record.question = _approved_title(record.question)
+                record.content = (
+                    f"Observed at: {metadata.get('observed_at', 'unknown')}\n"
+                    + facts_content(facts, include_quotes=False)
+                )
+                when_to_use = str(metadata.get("when_to_use") or "")
+                embed_text = f"{record.question}\n{when_to_use}" if when_to_use else record.question
+                record.embedding_query = self._embed_one(embed_text)
             metadata["status"] = status
             record.metadata_json = cast(Any, metadata)
 

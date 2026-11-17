@@ -81,7 +81,7 @@ def _diverse_evidence(evidence: list[dict]) -> list[dict]:
     return selected
 
 
-def _successful_evidence(tool_calls: list[dict], evidence_tools: set[str]) -> list[dict]:
+def _successful_evidence(tool_calls: list[dict], evidence_tools: set[str]) -> list[dict]:  # noqa: C901
     evidence = []
     for call in tool_calls:
         if call.get("internal") or call.get("dedup") or failed_call(call):
@@ -127,7 +127,10 @@ async def _review_learning(
     evidence: list[dict],
 ) -> None:
     query, solution = query[:2000], solution[:4000]
-    context = AgentRunContext(request_state={"_learning_evidence": evidence}, tool_calls_log=[])
+    context = AgentRunContext(
+        request_state={"_learning_evidence": evidence, "_learning_user_query": query},
+        tool_calls_log=[],
+    )
     context_token = current_request_context.set(context)
     tracker, tracker_token = bind_token_tracker()
     hooks = LLMUsageAuditHooks()
@@ -159,6 +162,14 @@ async def _review_learning(
                 "and name the source that would confirm it. For example, if evidence suggests a fleet may "
                 "not be deployed in nonprod but no full workload inventory was checked, propose that as an "
                 "unverified inference and request inventory/workload confirmation; never state it as fact. "
+                "When the user explicitly corrects or clarifies a reusable service/resource name or mapping, "
+                "and successful source results independently identify the named services/resources, propose "
+                "that mapping as an unverified inference for human review if the sources do not directly prove "
+                "the relationship. Cite the exact user-query wording (tool='user_query', location='user_query') "
+                "and exact source-result excerpts for the named entities. The user-provided correction is a "
+                "lead for review, not proof that the mapping is implemented or authoritative. Keep the fact "
+                "statement itself as a concise declarative claim; kind='inference' and the title mark it as "
+                "unverified during review. This lets human approval promote it cleanly to a fact. "
                 "Do not propose unsupported speculation or inferred root causes. "
                 "Cite each fact with an exact quote, tool name, "
                 "and location (input or output). A successful tool input may establish reusable query "

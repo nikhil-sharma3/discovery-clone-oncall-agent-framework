@@ -39,7 +39,7 @@ class SlackEventsMixin:
             await self._handle_app_mention(event)
 
     async def _handle_app_mention(self, event: dict) -> None:
-        if event.get("bot_id") or event.get("subtype"):
+        if event.get("subtype"):
             return
         channel_id = event.get("channel", "")
         current_ts = event.get("ts", "")

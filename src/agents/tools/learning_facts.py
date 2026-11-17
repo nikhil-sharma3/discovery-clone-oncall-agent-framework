@@ -17,9 +17,12 @@ class FactCitation(BaseModel):
         max_length=600,
         description="Short exact excerpt from the successful tool input or output.",
     )
-    location: Literal["input", "output"] = Field(
+    location: Literal["input", "output", "user_query"] = Field(
         default="output",
-        description="Cite input for a query/selector that returned successfully; otherwise cite output.",
+        description=(
+            "Cite input for a successful query/selector, output for returned evidence, or user_query for an "
+            "exact user-provided correction that must remain explicitly unverified pending human review."
+        ),
     )
 
 
@@ -36,13 +39,14 @@ class LearningFact(BaseModel):
         max_length=500,
         description=(
             "One concise observation or explicitly framed inference supported by the citations. Include the "
-            "relevant service, environment/cluster, revision or time scope and evidence limits when they affect interpretation."
+            "relevant service, environment/cluster, revision or time scope and evidence limits "
+            "when they affect interpretation."
         ),
     )
     evidence: list[FactCitation] = Field(min_length=1, max_length=2)
 
 
-def grounded_facts(facts):
+def grounded_facts(facts):  # noqa: C901
     if not 1 <= len(facts) <= 3:
         raise ValueError("Propose 1-3 concise source-backed facts, not an investigation transcript")
     context = current_request_context.get(None)
@@ -65,6 +69,17 @@ def grounded_facts(facts):
         citations = []
         for citation in fact["evidence"]:
             location = citation.get("location", "output")
+            if location == "user_query":
+                user_query = str(context.request_state.get("_learning_user_query") or "")
+                if citation["tool"] != "user_query" or citation["quote"] not in user_query:
+                    raise ValueError("No exact user-query excerpt supports this correction")
+                citations.append({
+                    "tool": "user_query",
+                    "quote": citation["quote"],
+                    "location": "user_query",
+                    "source": {"kind": "user_provided_claim", "status": "unverified_pending_review"},
+                })
+                continue
             match = next(
                 (
                     call
@@ -154,7 +169,12 @@ def grounded_facts(facts):
                 "location": location,
                 "source": source,
             })
-        accepted.append({"statement": fact["statement"], "evidence": citations})
+        if any(item["location"] == "user_query" for item in citations):
+            if fact["kind"] != "inference":
+                raise ValueError("User-provided corrections must remain labeled as unverified inferences")
+            if not any(item["location"] != "user_query" for item in citations):
+                raise ValueError("A user-provided correction also needs independent source evidence for the named entities")
+        accepted.append({"kind": fact["kind"], "statement": fact["statement"], "evidence": citations})
     if not accepted:
         raise ValueError("At least one evidence-backed fact is required")
     return accepted
