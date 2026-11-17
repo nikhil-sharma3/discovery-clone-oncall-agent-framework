@@ -1,0 +1,82 @@
+src/agents/tools/learning_facts.py
+  s_192641f25be75f::t_6ea3f533fa90e0 5,16-19,21,56-65,71,90-94,166-171,192-195,197-199
+  s_192641f25be75f::t_96416892501a3f 40,44,128-130,133-134
+  s_192641f25be75f::t_635096d16337ef 30-36,186-189
+  s_192641f25be75f::t_71b2ae9d178f1c 41
+  s_192641f25be75f::t_7ae7f244293d73 1
+  s_d64d842862b242::t_a9a5937a90b624 172-176
+  s_d64d842862b242::t_659755058da5e1 20,22-25,72-82,177
+  s_d64d842862b242::t_194d10c2ae5d3a 42-43,49
+src/agents/learning_workflow.py
+  s_192641f25be75f::t_dfe1216391256c 48-52,56-63,87-88,207,209,211-214
+  s_192641f25be75f::t_9342528c87a235 5,30-47,55,64-82,113-114,116,119,175-176,204-206,208,210,215-216,220
+  s_192641f25be75f::t_0555f035ee8340 9,53-54
+  s_192641f25be75f::t_8d88195e3f06ef 26-28,115
+  s_192641f25be75f::t_4bdd7cc2f1889c 29
+  s_192641f25be75f::t_036687f8e87393 148-153
+  s_192641f25be75f::t_81212a9210af02 157,174
+  s_192641f25be75f::t_b13c6e4d9723e0 141-142,160-161
+  s_192641f25be75f::t_bf167a20302b8c 156,158-159,162-164,173,177-182,184-185,188-189
+  s_d64d842862b242::t_659755058da5e1 130-133,165-169
+  s_d64d842862b242::t_6dc7c227fbafc2 170-172
+  s_d64d842862b242::t_194d10c2ae5d3a 84
+src/agents/agent_team.py
+  s_192641f25be75f::t_0560a587094e8a 323
+src/agents/tools/knowledge_prompts.py
+  s_192641f25be75f::t_b1099d3617f5fb 14-15,31-32
+  s_192641f25be75f::t_63809b905e0cbd 33
+  s_192641f25be75f::t_408c3a2a2ff78e 44-51
+  s_192641f25be75f::t_2bf6b5eda32435 35-36,55-56
+  s_192641f25be75f::t_8a1efa491f4db6 22
+  s_192641f25be75f::t_8eead446c7c137 34,54
+  s_192641f25be75f::t_6f516679f6e2c8 18-21,26,37-41,57-58
+  s_192641f25be75f::t_5609f6bf7d57c2 59-60
+  s_d64d842862b242::t_659755058da5e1 61-66
+  s_d64d842862b242::t_6dc7c227fbafc2 23-25
+src/agents/orchestrator_agent.py
+  s_192641f25be75f::t_9d81382c40d1e3 136-152,179,205-207,221,230-232
+src/agents/tools/knowledge_tools.py
+  s_192641f25be75f::t_02e54803733e5d 55-57,174-177
+src/api/templates/learnings.html
+  s_192641f25be75f::t_9c06f10baa7e21 254,257-261
+src/services/memory/learning_limits.py
+  s_192641f25be75f::t_52ab02ad03cdef 27-36
+docs/slack-setup.md
+  s_d64d842862b242::t_9650bde69821fd 36-38
+src/services/memory/learning_repository.py
+  s_d64d842862b242::t_df4ff60d18f0cb 4-5,10,26-32,187-207
+tests/test_learning_facts.py
+  s_d64d842862b242::t_d16e97ef31b9e1 78-122
+  s_d64d842862b242::t_a9a5937a90b624 57-65,67-77
+  s_d64d842862b242::t_6dc7c227fbafc2 66
+tests/test_slack_bot.py
+  s_d64d842862b242::t_9650bde69821fd 47-52
+src/integrations/slack/events.py
+  s_d64d842862b242::t_9650bde69821fd 42
+tests/test_investigation_completion.py
+  s_d64d842862b242::t_41559b54acfff3 304-305,308-316,319,322
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "f09740256e0e49afdaaceadddffc6e4a79fa5fb4",
+  "prompts": {},
+  "sessions": {
+    "s_192641f25be75f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a2db-624b-72e0-8f77-be55ca019426",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    },
+    "s_d64d842862b242": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1e91c-299b-7211-8163-1c56254bbfb0",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
