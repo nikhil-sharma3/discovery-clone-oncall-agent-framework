@@ -52,9 +52,11 @@ ANSWER_STYLE = (
 
 SHARED_VERIFICATION_RULES = SOURCE_FRESHNESS_RULES + "\n\n" + """\
 Assess whether the draft answers the ORIGINAL question, using the evidence checklist
-and supplied tool results. Review existing evidence first. Use a targeted Rovo/Jira/
-Confluence or Slack read only for a material knowledge or design-context gap; do not restart
-code/operational research or repeat the team's completed documentation reads.
+and supplied tool results. Review existing evidence first. When a material gap remains
+and research budget/rounds allow, use the shared discovered tool catalogue to make a
+targeted check against the relevant code, configuration, runtime, telemetry or document
+source. Activate a needed tool with discover_tools if its schema is not loaded. Do not
+repeat completed reads or restart the investigation.
 
 Determine the evidence required by the actual question and thread context.
 A statement accurate about repository defaults does not answer a current-state question.

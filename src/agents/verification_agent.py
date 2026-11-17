@@ -16,7 +16,6 @@ from src.agents.investigation import completion_gap, investigation_summary
 from src.agents.research_policy import (
     documentation_enabled,
     is_external_documentation_tool,
-    is_planning_knowledge_tool,
     knowledge_source_enabled,
 )
 from src.agents.tool_selection import mcp_provider_for_tool
@@ -162,10 +161,19 @@ class VerificationAgent:
                 + (("knowledge",) if documentation_enabled(ctx.request_state) else ())
             ),
             direct_tools=self._format_tool_catalog(
-                ctx.agent_role,
+                "verification",
                 blocked_mcp_tools=ctx.request_state.get("_mcp_blocked_tools", set()),
                 blocked_providers=ctx.request_state.get("_mcp_blocked_providers", set()),
                 allow_documentation=documentation_enabled(ctx.request_state),
+                selected_tools=(
+                    set(ctx.request_state.get("_mcp_activated_tools", set()))
+                    | {
+                        name
+                        for selected in ctx.request_state.get("_mcp_tool_selection", {}).values()
+                        if isinstance(selected, (set, list, tuple))
+                        for name in selected
+                    }
+                ),
             ),
             followups_remaining=followups_remaining,
             maximum_followups=self._maximum,
@@ -176,19 +184,22 @@ class VerificationAgent:
             draft=draft,
         )
         try:
-            documentation_tools = [
-                tool for tool in getattr(self._agent, "tools", [])
-                if knowledge_source_enabled(tool.name, ctx.request_state) and is_planning_knowledge_tool(tool.name)
+            may_research = (
+                followups_remaining > 0
                 and not ctx.request_state.get("_research_budget_exhausted")
                 and not (ctx.verifications and ctx.verifications[-1].get("correction_only"))
+            )
+            research_tools = [
+                tool for tool in getattr(self._agent, "tools", [])
+                if may_research and knowledge_source_enabled(tool.name, ctx.request_state)
             ]
             raw = run_agent(
-                self._agent.clone(tools=documentation_tools),
+                self._agent.clone(tools=research_tools),
                 message,
                 request_state=ctx.request_state,
                 tool_calls_log=ctx.tool_calls_log,
                 progress_callback=ctx.progress_callback,
-                max_turns=4 if documentation_tools else 1,
+                max_turns=4 if research_tools else 1,
             )
             return parse_verdict(raw)
         except Exception as error:
@@ -208,13 +219,19 @@ class VerificationAgent:
         blocked_mcp_tools: set[str] | None = None,
         blocked_providers: set[str] | None = None,
         allow_documentation: bool = False,
+        selected_tools: set[str] | None = None,
     ) -> str:
         tools = self._tool_catalog.get(agent_role, [])
         if not tools:
+            if agent_role == "verification":
+                return "Use discover_tools to search and activate the shared MCP catalogue."
             return "None"
         lines = []
         blocked = blocked_mcp_tools or set()
         for tool in tools:
+            if agent_role == "verification" and selected_tools is not None:
+                if tool.get("name") == "discover_tools" or tool.get("name") not in selected_tools:
+                    continue
             if is_external_documentation_tool(str(tool.get("name") or "")) and not allow_documentation:
                 continue
             if tool.get("name") in blocked or mcp_provider_for_tool(tool.get("name", "")) in (blocked_providers or set()):
@@ -224,4 +241,10 @@ class VerificationAgent:
             required = set(schema.get("required") or [])
             arguments = ", ".join(f"{name}{'*' if name in required else ''}" for name in properties)
             lines.append(f"- {tool.get('name')}({arguments})")
+        if agent_role == "verification":
+            selected = "\n".join(lines) or "No MCP schemas are preselected."
+            return (
+                "Shared catalogue: use discover_tools to search/activate any permitted tool. "
+                "Schemas already selected across the investigation:\n" + selected
+            )
         return "\n".join(lines)

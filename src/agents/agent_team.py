@@ -53,6 +53,7 @@ from src.integrations.repository_revision_warmer import RepositoryRevisionWarmer
 from src.integrations.rovo_mcp_client import RovoMcpClient
 from src.llm.agent_audit_hooks import LLMUsageAuditHooks
 from src.llm.tool_quotas import configured_quotas as _quotas_for
+from src.llm.tool_catalog import create_tool_catalog
 from src.llm.tool_to_function import bind_tools, to_function_tool
 
 logger = logging.getLogger(__name__)
@@ -177,17 +178,19 @@ class AgentTeam:
         for agent_role, tool_defs in self._direct_tool_defs.items():
             quotas = _quotas_for(self._config, [tool.name for tool in tool_defs])
             self._direct_tools[agent_role] = bind_tools(tool_defs, quotas=quotas, scope=agent_role)
+        verification_tool_defs = [*self._mcp_tool_defs, *self._hive_tools, *self._ld_tools]
+        verification_tool_defs.append(create_tool_catalog(verification_tool_defs, "verification"))
         self.verification = VerificationAgent(
             config=config,
             tool_catalog={
                 agent_role: [tool.to_info() for tool in tool_defs] for agent_role, tool_defs in self._direct_tool_defs.items()
-            },
+            } | {"verification": [tool.to_info() for tool in verification_tool_defs]},
             tools=[
                 to_function_tool(
                     tool, tool_selection_scope="verification",
                     quotas=_quotas_for(config, [tool.name]),
                 )
-                for tool in [*self._mcp_tool_defs, *self._hive_tools, *self._ld_tools]
+                for tool in verification_tool_defs
             ],
         )
         self.formatting = ResponseFormatter()

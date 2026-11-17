@@ -19,7 +19,7 @@ def build_verification_message(
         f"Service agent role: {agent_role}\n\n"
         "Agents available for collaboration:\n"
         f"{', '.join(agents) or 'None'}\n\n"
-        f"Direct tools available to the service agent:\n{direct_tools}\n\n"
+        f"Shared tools available to verification (activate exact schemas with discover_tools when needed):\n{direct_tools}\n\n"
         f"Shared collaboration rounds remaining: {followups_remaining} of "
         f"{maximum_followups}\n\n"
         f"Tool results so far:\n{tool_context}\n\n"
