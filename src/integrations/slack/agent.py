@@ -3,11 +3,9 @@
 import asyncio
 import logging
 import uuid
-from typing import cast
 
 from slack_sdk.errors import SlackApiError
 
-from src.agents.agent_context import AgentRole
 from src.services.llm.token_tracker import create_token_tracker
 
 logger = logging.getLogger(__name__)
@@ -17,15 +15,16 @@ _CLARIFY_PREFIX = "clarify_"
 
 
 class SlackAgentMixin:
-    async def _run_agent_query(self, query: str, *, agent_role: AgentRole | None = None) -> dict:
+    async def _run_agent_query(self, query: str, *, user_statements: list[str] | None = None) -> dict:
         loop = asyncio.get_running_loop()
-        logger.debug(
-            "[slack] agent query starting len=%d agent_role=%s",
-            len(query),
-            agent_role,
-        )
+        logger.debug("[slack] agent query starting len=%d", len(query))
         started = loop.time()
-        result = await asyncio.to_thread(lambda: self.agent.process_query(query, agent_role=agent_role).to_dict())
+
+        def run_query() -> dict:
+            kwargs = {"user_statements": user_statements} if user_statements else {}
+            return self.agent.process_query(query, **kwargs).to_dict()
+
+        result = await asyncio.to_thread(run_query)
         logger.debug(
             "[slack] agent query completed in %dms tool_calls=%d status=%s",
             int((loop.time() - started) * 1000),
@@ -84,6 +83,13 @@ class SlackAgentMixin:
     ) -> None:
         create_token_tracker()
         thread_history = await self._load_query_context(channel_id, thread_ts, is_thread_reply)
+        bot_id = await self._get_bot_user_id() if thread_history else None
+        user_statements = [
+            message["text"].strip()
+            for message in self._visible_thread_messages(thread_history, current_ts)
+            if not message.get("bot_id") and not (bot_id and message.get("user") == bot_id)
+        ]
+        user_statements.append(query)
 
         if show_context_status:
             context_tokens = self._estimate_thread_context_tokens(query, thread_history, current_ts)
@@ -110,7 +116,7 @@ class SlackAgentMixin:
         query = await self._prepare_agent_query(query, thread_history, current_ts)
 
         try:
-            result = await self._run_agent_query(query)
+            result = await self._run_agent_query(query, user_statements=user_statements)
         except Exception:
             logger.exception(
                 "[slack] agent query failed channel=%s thread=%s",
@@ -238,7 +244,7 @@ class SlackAgentMixin:
 
         create_token_tracker()
         try:
-            result = await self._run_agent_query(query, agent_role=cast(AgentRole, agent_role))
+            result = await self._run_agent_query(query)
         except Exception:
             logger.exception(
                 "[slack] clarification follow-up failed id=%s agent_role=%s",

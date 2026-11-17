@@ -18,9 +18,15 @@ from src.llm.tool_quotas import configured_quotas
 logger = logging.getLogger(__name__)
 
 _KNOWLEDGE_ROLE_PROMPT = (
-    SOURCE_FRESHNESS_RULES + "\n\n"
+    SOURCE_FRESHNESS_RULES
+    + "\n\n"
     + "When approved-memory search/save tools are absent, skip that disabled source "
     "and use the available repository/documentation tools. "
+    "Approved knowledge search may include one-hop graph neighbors connected by named services, symbols, flags, "
+    "resources, or query patterns. Treat this graph as a compact navigation aid: its linked facts retain their "
+    "own evidence and source revision. For commit-sensitive code claims, read the source at the investigation's "
+    "resolved target commit before reporting current behavior; a graph link alone does not establish that code "
+    "is unchanged. "
     "Focus on approved learnings, repository LLM Wiki and reusable findings. "
     "Consult delegate_to_atlassian for a focused Jira/Confluence question when available. For code/config or flag-key "
     "tasks, use cache-aware repository tools first, with GitHub/Sourcebot fallback; do not substitute Atlassian. "
@@ -40,8 +46,10 @@ _KNOWLEDGE_ROLE_PROMPT = (
     "search_knowledge.\n"
     "When reviewing a response, extract durable investigation clues from any "
     "query type, not only incidents or debugging. Prioritize service/deployment/ "
-    "pipeline/resource names and mappings, working query syntax and labels, "
-    "code-based architecture/dependency facts, and useful authoritative documents. "
+    "pipeline/resource names and mappings, successful Coralogix/EKS query patterns, "
+    "filters, labels and resource ownership clues, configuration flag names and what "
+    "they control (not current values alone), code-based architecture/dependency facts, "
+    "and useful authoritative documents. "
     "Do not save volatile results such as current deployment status, metric values, "
     "flag variations, or one-time incident outcomes; save a reusable identifier, "
     "query method, code path, or document reference those results revealed. A "
@@ -94,8 +102,12 @@ class KnowledgeAgent:
         )
 
     def as_tool(self, **kwargs: Any) -> Any:
-        kwargs.setdefault("failure_error_function", partial(partial_agent_failure, agent=self._agent))
-        kwargs.setdefault("run_config", {"call_model_input_filter": compact_model_input})
+        kwargs.setdefault(
+            "failure_error_function", partial(partial_agent_failure, agent=self._agent)
+        )
+        kwargs.setdefault(
+            "run_config", {"call_model_input_filter": compact_model_input}
+        )
         return self._agent.as_tool(**kwargs)
 
     @property

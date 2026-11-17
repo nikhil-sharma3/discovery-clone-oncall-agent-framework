@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections import defaultdict
 from typing import Any
 
@@ -28,6 +29,19 @@ _MAX_LEARNING_INPUT_CHARS = 2_500
 _MAX_LEARNING_OUTPUT_CHARS = 1_200
 
 
+def _has_pinned_code_read(evidence: list[dict]) -> bool:
+    """Trigger code learning only from source lines tied to an exact repository revision."""
+    return any(
+        item.get("tool") in {"repository_read_files", "repository_search"}
+        and re.search(
+            r"(?:resolved commit|commit):\s*[0-9a-f]{40}",
+            str(item.get("output") or ""),
+            re.I,
+        )
+        for item in evidence
+    )
+
+
 def _bounded_input(value: Any) -> Any:
     """Keep query syntax and scope while avoiding huge request payloads."""
     try:
@@ -39,26 +53,67 @@ def _bounded_input(value: Any) -> Any:
     if not isinstance(value, dict):
         return encoded[:_MAX_LEARNING_INPUT_CHARS]
     important = {
-        "query", "promql", "expression", "expr", "filter", "search", "pattern",
-        "repo", "owner", "path", "ref", "project", "environment", "service",
-        "cluster", "cluster_name", "namespace", "start", "end", "start_time",
-        "end_time", "datacenter", "source_cluster", "pod", "kind", "name",
-        "operation", "resource", "id", "key", "url", "files",
+        "query",
+        "promql",
+        "expression",
+        "expr",
+        "filter",
+        "search",
+        "pattern",
+        "repo",
+        "owner",
+        "path",
+        "ref",
+        "project",
+        "environment",
+        "service",
+        "cluster",
+        "cluster_name",
+        "namespace",
+        "start",
+        "end",
+        "start_time",
+        "end_time",
+        "datacenter",
+        "source_cluster",
+        "pod",
+        "kind",
+        "name",
+        "operation",
+        "resource",
+        "id",
+        "key",
+        "url",
+        "files",
     }
     reduced = {
-        key: item for key, item in value.items()
+        key: item
+        for key, item in value.items()
         if isinstance(key, str) and key.lower() in important
     }
     # Keep the query/expression first so a long optional payload cannot crowd it out.
-    query_fields = {"query", "promql", "expression", "expr", "filter", "search", "pattern"}
-    reduced = dict(sorted(reduced.items(), key=lambda pair: pair[0].lower() not in query_fields))
+    query_fields = {
+        "query",
+        "promql",
+        "expression",
+        "expr",
+        "filter",
+        "search",
+        "pattern",
+    }
+    reduced = dict(
+        sorted(reduced.items(), key=lambda pair: pair[0].lower() not in query_fields)
+    )
     encoded = json.dumps(reduced, ensure_ascii=False, default=str)
     if len(encoded) <= _MAX_LEARNING_INPUT_CHARS:
         return reduced
     bounded = {}
     for key, item in reduced.items():
         candidate = {**bounded, key: item}
-        if len(json.dumps(candidate, ensure_ascii=False, default=str)) <= _MAX_LEARNING_INPUT_CHARS:
+        if (
+            len(json.dumps(candidate, ensure_ascii=False, default=str))
+            <= _MAX_LEARNING_INPUT_CHARS
+        ):
             bounded = candidate
     return bounded
 
@@ -81,7 +136,10 @@ def _diverse_evidence(evidence: list[dict]) -> list[dict]:
     return selected
 
 
-def _successful_evidence(tool_calls: list[dict], evidence_tools: set[str]) -> list[dict]:  # noqa: C901
+def _successful_evidence(  # noqa: C901
+    tool_calls: list[dict],
+    evidence_tools: set[str],
+) -> list[dict]:
     evidence = []
     for call in tool_calls:
         if call.get("internal") or call.get("dedup") or failed_call(call):
@@ -98,7 +156,9 @@ def _successful_evidence(tool_calls: list[dict], evidence_tools: set[str]) -> li
         } or str(call.get("tool", "")).startswith("delegate_to_"):
             continue
         output = str(call.get("output") or "").strip()
-        if not output or output.lower().startswith(("error:", "tool error", "authentication required", "unauthorized")):
+        if not output or output.lower().startswith(
+            ("error:", "tool error", "authentication required", "unauthorized")
+        ):
             continue
         if call.get("tool") == "fetch_urls":
             try:
@@ -111,9 +171,9 @@ def _successful_evidence(tool_calls: list[dict], evidence_tools: set[str]) -> li
             {
                 "tool": call.get("tool"),
                 "input": _bounded_input(call.get("input") or {}),
-                "output": output if len(output) <= _MAX_LEARNING_OUTPUT_CHARS else (
-                    output[:850] + "\n[...middle omitted...]\n" + output[-300:]
-                ),
+                "output": output
+                if len(output) <= _MAX_LEARNING_OUTPUT_CHARS
+                else (output[:850] + "\n[...middle omitted...]\n" + output[-300:]),
             }
         )
     return _diverse_evidence(evidence)
@@ -125,10 +185,15 @@ async def _review_learning(
     query: str,
     solution: str,
     evidence: list[dict],
+    user_statements: list[str],
+    code_was_read: bool,
 ) -> None:
     query, solution = query[:2000], solution[:4000]
     context = AgentRunContext(
-        request_state={"_learning_evidence": evidence, "_learning_user_query": query},
+        request_state={
+            "_learning_evidence": evidence,
+            "_learning_user_statements": user_statements,
+        },
         tool_calls_log=[],
     )
     context_token = current_request_context.set(context)
@@ -139,13 +204,14 @@ async def _review_learning(
             knowledge_agent,
             (
                 "Extract up to three distinct reusable learning entries, each containing up to three concise "
-                "observations or explicitly labeled "
-                "inferences supported by successful source evidence. Learning is query-type "
+                "observations or explicitly labeled inferences supported by successful source evidence or exact "
+                "user-authored prompts/follow-ups. Learning is query-type "
                 "agnostic, but prefer information that will make future investigations "
                 "faster: service/deployment/pipeline/resource names and mappings; "
-                "working query syntax, label names and diagnostic patterns; code-based "
-                "architecture and dependency facts; and important, authoritative "
-                "document references with their purpose and freshness. Do not save "
+                "successful Coralogix/EKS query patterns, filters, labels and resource/ownership clues; "
+                "configuration flag names and what behavior they control (not current values alone); "
+                "code-based architecture and dependency facts; and important, authoritative document "
+                "references with their purpose and freshness. Do not save "
                 "transient outcomes as unqualified durable facts, such as a deployment's "
                 "current status, a metric value, a flag's current variation, or a one-time "
                 "incident result. Prefer the reusable identifier, query, code path, or "
@@ -163,14 +229,13 @@ async def _review_learning(
                 "and name the source that would confirm it. For example, if evidence suggests a fleet may "
                 "not be deployed in nonprod but no full workload inventory was checked, propose that as an "
                 "unverified inference and request inventory/workload confirmation; never state it as fact. "
-                "When the user explicitly corrects or clarifies a reusable service/resource name or mapping, "
-                "and successful source results independently identify the named services/resources, propose "
-                "that mapping as an unverified inference for human review if the sources do not directly prove "
-                "the relationship. Cite the exact user-query wording (tool='user_query', location='user_query') "
-                "and exact source-result excerpts for the named entities. The user-provided correction is a "
-                "lead for review, not proof that the mapping is implemented or authoritative. Keep the fact "
-                "statement itself as a concise declarative claim; kind='inference' and the title mark it as "
-                "unverified during review. This lets human approval promote it cleanly to a fact. "
+                "User statements supplied below are a valid source of new organizational knowledge. When a user "
+                "provides a reusable service/resource name or mapping, architecture pattern, flag meaning, query "
+                "recipe, or operational finding that is not independently established in this investigation, "
+                "propose it as a clearly attributed user-reported inference for human approval. Cite the exact "
+                "user statement with tool='user_query' and location='user_query'; independent tool evidence is "
+                "not required for this kind of proposal. Keep its scope and uncertainty clear. Approval accepts "
+                "the user-provided information as a reusable fact. Do not present it as approved before review. "
                 "Do not propose unsupported speculation or inferred root causes. "
                 "Cite each fact with an exact quote, tool name, "
                 "and location (input or output). A successful tool input may establish reusable query "
@@ -185,12 +250,30 @@ async def _review_learning(
                 "together and do not split one topic across entries. A blocked or incomplete investigation "
                 "may still have established independent facts or supported leads; save only cited facts "
                 "and clearly labeled inferences, "
-                "never the unresolved conclusion. Otherwise do not call save_learning. "
+                "never the unresolved conclusion. Otherwise do not call save_learning unless the pinned-code "
+                "rule below applies. "
                 "Do not search again or save tool failures, transient runtime values, "
                 "unsupported speculation or hedge-only conclusions presented as facts. Do not search "
                 "documentation or call other tools; exact "
                 "duplicate facts are checked safely by save_learning.\n\n"
-                f"Agent: {agent_role}\nUser question:\n{query}\n\n"
+                + (
+                    "Successful repository_read_files and cached repository_search results include a resolved "
+                    "40-character commit. Inspect those exact source lines for at least one durable code clue and, "
+                    "when supported, call save_learning with a concise code fact. Prefer an actual dependency, "
+                    "call/ownership/configuration relationship, flag-to-behavior mapping, or architectural "
+                    "boundary. Prefer a repository_read_files excerpt for behavior claims; search-result-only "
+                    "evidence supports only the narrow statement shown by its matching line. Cite an exact "
+                    "excerpt from repository_read_files or repository_search and include the repository, path, "
+                    "and commit scope in the fact. Add a small set of directly supported "
+                    "graph entities and relations so later investigations can reach connected code findings. "
+                    "If the excerpt only shows routine syntax or cannot establish a durable clue, do not invent "
+                    "one or create a low-value proposal.\n\n"
+                    if code_was_read
+                    else ""
+                )
+                + f"Agent: {agent_role}\nUser question:\n{query}\n\n"
+                f"User-authored statements (the only text eligible for user_query citations):\n"
+                f"{json.dumps(user_statements, ensure_ascii=False)}\n\n"
                 f"Solution:\n{solution}\n\n"
                 f"Evidence:\n{json.dumps(evidence, ensure_ascii=False)}"
             ),
@@ -238,15 +321,30 @@ def schedule_learning_review(
     solution: str,
     tool_calls: list[dict],
     evidence_tools: set[str],
+    user_statements: list[str] | None = None,
 ) -> None:
     evidence = _successful_evidence(tool_calls, evidence_tools)
-    if not evidence:
-        logger.info("[learning] review skipped: no successful source evidence matched the available tools")
+    if not evidence and not user_statements:
+        logger.info(
+            "[learning] review skipped: no successful source evidence matched the available tools"
+        )
         return
-    review = _review_learning(knowledge_agent, agent_role, query, solution, evidence)
+    review = _review_learning(
+        knowledge_agent,
+        agent_role,
+        query,
+        solution,
+        evidence,
+        user_statements or [],
+        _has_pinned_code_read(evidence),
+    )
     try:
         submit_async(review)
-        logger.info("[learning] background fact review scheduled: role=%s sources=%d", agent_role, len(evidence))
+        logger.info(
+            "[learning] background fact review scheduled: role=%s sources=%d",
+            agent_role,
+            len(evidence),
+        )
     except Exception:
         review.close()
         logger.exception("[learning] could not schedule background review")

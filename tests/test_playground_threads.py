@@ -1,5 +1,6 @@
 import json
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -77,13 +78,13 @@ class PlaygroundRouteTests(unittest.TestCase):
         register_query_routes(self.app)
         self.client = self.app.test_client()
 
-    def test_sync_followup_passes_prior_dialogue_and_preserves_forced_role(self):
+    def test_sync_followup_passes_prior_dialogue_and_ignores_legacy_role_override(self):
         first = self.client.post("/query", json={"question": "Is enrichment enabled?"}).get_json()
         response = self.client.post(
             "/query",
             json={
                 "question": "production SGP",
-                "agent_role": "auth_services",
+                "agent_role": "not-a-real-agent",
                 "thread_history": [
                     {"role": "user", "content": "Is enrichment enabled?"},
                     {"role": "assistant", "content": first["response"]},
@@ -94,8 +95,17 @@ class PlaygroundRouteTests(unittest.TestCase):
         query = self.agent.process_query.call_args.args[0]
         self.assertIn("Which environment?", query)
         self.assertTrue(query.endswith("production SGP"))
-        self.assertEqual(self.agent.process_query.call_args.kwargs["agent_role"], "auth_services")
+        self.assertNotIn("agent_role", self.agent.process_query.call_args.kwargs)
+        self.assertEqual(
+            self.agent.process_query.call_args.kwargs["user_statements"],
+            ["Is enrichment enabled?", "production SGP"],
+        )
         self.assertEqual(response.get_json()["thread_context"]["previous_messages"], 2)
+
+    def test_playground_does_not_expose_agent_selection(self):
+        template = (Path(__file__).parents[1] / "src/api/templates/playground.html").read_text()
+        self.assertNotIn('id="agent-role"', template)
+        self.assertNotIn("payload.agent_role", template)
 
     def test_sse_followup_uses_same_context_path(self):
         response = self.client.post(

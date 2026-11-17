@@ -5,7 +5,7 @@ import re
 from datetime import datetime, timezone
 from typing import Any, cast
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
 
 from src.agents.tools.learning_facts import facts_content
 from src.db.models import AgentMemory
@@ -24,7 +24,12 @@ _VALID_STATUSES = frozenset({"approved", "rejected"})
 
 
 def _approved_title(title: str) -> str:
-    cleaned = re.sub(r"\b(?:possible|potential|unverified|inference)\b", "", title, flags=re.IGNORECASE)
+    cleaned = re.sub(
+        r"\b(?:possible|potential|unverified|inference)\b",
+        "",
+        title,
+        flags=re.IGNORECASE,
+    )
     cleaned = re.sub(r"\s*[([{]\s*[)\]}]", " ", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip(" \t\r\n-–—:;,.()[]{}")
     return cleaned or title
@@ -36,11 +41,15 @@ class LearningRepository(PostgresMemoryRepository):
     @staticmethod
     def _existing(session, facts, db_key):
         row = session.execute(
-            select(AgentMemory.memory_id, AgentMemory.metadata_json["status"].astext.label("status"))
+            select(
+                AgentMemory.memory_id,
+                AgentMemory.metadata_json["status"].astext.label("status"),
+            )
             .where(
                 AgentMemory.memory_type == "knowledge",
                 AgentMemory.database_key == db_key,
-                AgentMemory.metadata_json["fingerprint"].astext == fingerprint(facts, db_key),
+                AgentMemory.metadata_json["fingerprint"].astext
+                == fingerprint(facts, db_key),
             )
             .limit(1)
         ).first()
@@ -59,11 +68,15 @@ class LearningRepository(PostgresMemoryRepository):
         when_to_use: str = "",
         facts: list[dict] | None = None,
     ) -> str:
-        content, metadata = prepare_learning(title, facts, when_to_use, db_key, category)
+        content, metadata = prepare_learning(
+            title, facts, when_to_use, db_key, category
+        )
         embed_text = f"{title}\n{when_to_use}" if when_to_use else title
         with self._transaction() as session:
             # Serialize proposals within a scope across pods, before embeddings or writes.
-            lock_key = int.from_bytes(bytes.fromhex(fingerprint([], db_key))[:8], signed=True)
+            lock_key = int.from_bytes(
+                bytes.fromhex(fingerprint([], db_key))[:8], signed=True
+            )
             session.execute(select(func.pg_advisory_xact_lock(lock_key)))
             existing = self._existing(session, facts, db_key)
             if existing:
@@ -82,7 +95,9 @@ class LearningRepository(PostgresMemoryRepository):
             )
             cap = max(1, min(int(setting("LEARNING_MAX_PENDING", "500")), 5000))
             if pending >= cap:
-                raise ValueError("Pending learning queue is full; review existing proposals before saving more")
+                raise ValueError(
+                    "Pending learning queue is full; review existing proposals before saving more"
+                )
             record = AgentMemory(
                 database_key=db_key,
                 memory_type="knowledge",
@@ -161,9 +176,114 @@ class LearningRepository(PostgresMemoryRepository):
         )
         return results
 
+    def search_related_knowledge(
+        self,
+        memory_ids: list[str],
+        db_key: str | None,
+        limit: int = 3,
+    ) -> list[dict[str, Any]]:
+        """Expand approved semantic hits by one bounded hop through shared graph entities."""
+        limit = self._bounded_limit(limit, maximum=10)
+        seed_ids = [str(value) for value in memory_ids[:5]]
+        if not seed_ids or limit < 1:
+            return []
+        filters = [
+            AgentMemory.memory_type == "knowledge",
+            AgentMemory.metadata_json["status"].astext == "approved",
+            AgentMemory.metadata_json["evidence_checked"].astext == "true",
+            AgentMemory.memory_id.notin_(seed_ids),
+        ]
+        if db_key:
+            filters.append(AgentMemory.database_key == db_key)
+
+        with self._session() as session:
+            seeds = (
+                session.execute(
+                    select(AgentMemory.metadata_json).where(
+                        AgentMemory.memory_id.in_(seed_ids),
+                        AgentMemory.memory_type == "knowledge",
+                        AgentMemory.metadata_json["status"].astext == "approved",
+                        AgentMemory.metadata_json["evidence_checked"].astext == "true",
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            entities = {}
+            for metadata in seeds:
+                for entity in (metadata or {}).get("graph_entities", []):
+                    if (
+                        isinstance(entity, dict)
+                        and entity.get("name")
+                        and entity.get("kind")
+                    ):
+                        key = (
+                            str(entity["kind"]),
+                            " ".join(str(entity["name"]).split()).casefold(),
+                        )
+                        entities[key] = {
+                            "kind": key[0],
+                            "name": str(entity["name"]).strip(),
+                            "key": f"{key[0]}:{key[1]}",
+                        }
+            if not entities:
+                return []
+
+            entity_filters = [
+                AgentMemory.metadata_json.contains(
+                    {"graph_entities": [{"key": entity["key"]}]}
+                )
+                for entity in list(entities.values())[:24]
+            ]
+            rows = session.execute(
+                select(
+                    AgentMemory.memory_id,
+                    AgentMemory.question,
+                    AgentMemory.content,
+                    AgentMemory.context_type,
+                    AgentMemory.metadata_json,
+                )
+                .where(*filters, or_(*entity_filters))
+                .order_by(AgentMemory.created_at.desc())
+                .limit(min(limit * 3, 30))
+            ).all()
+
+        seed_keys = set(entities)
+        results = []
+        for row in rows:
+            matched = [
+                entity
+                for entity in (row.metadata_json or {}).get("graph_entities", [])
+                if isinstance(entity, dict)
+                and (
+                    str(entity.get("kind", "")),
+                    " ".join(str(entity.get("name", "")).split()).casefold(),
+                )
+                in seed_keys
+            ]
+            results.append(
+                {
+                    "memory_id": str(row.memory_id),
+                    "title": row.question,
+                    "content": row.content,
+                    "category": row.context_type,
+                    "similarity": 0.0,
+                    "graph_entities": matched,
+                    "graph_related": True,
+                    "graph_match_count": len(matched),
+                }
+            )
+        return sorted(
+            results,
+            key=lambda item: item["graph_match_count"],
+            reverse=True,
+        )[:limit]
+
     def update_learning_status(self, memory_id: str, status: str) -> bool:
         if status not in _VALID_STATUSES:
-            raise ValueError(f"Invalid status: {status}. Must be 'approved' or 'rejected'.")
+            raise ValueError(
+                f"Invalid status: {status}. Must be 'approved' or 'rejected'."
+            )
 
         with self._transaction() as session:
             record = session.execute(
@@ -183,9 +303,15 @@ class LearningRepository(PostgresMemoryRepository):
 
             metadata = dict(cast(dict[str, Any] | None, record.metadata_json) or {})
             if status == "approved" and not metadata.get("evidence_checked"):
-                raise ValueError("Legacy learning has no checked investigation evidence; repropose it from source facts")
+                raise ValueError(
+                    "Legacy learning has no checked investigation evidence; repropose it from source facts"
+                )
             if status == "approved":
-                facts = [dict(fact) for fact in metadata.get("facts", []) if isinstance(fact, dict)]
+                facts = [
+                    dict(fact)
+                    for fact in metadata.get("facts", [])
+                    if isinstance(fact, dict)
+                ]
                 for fact in facts:
                     if fact.get("kind") == "inference":
                         fact["proposed_kind"] = "inference"
@@ -196,14 +322,20 @@ class LearningRepository(PostgresMemoryRepository):
                             source["status"] = "accepted_by_human_review"
                             citation["source"] = source
                 metadata["facts"] = facts
-                metadata["approved_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+                metadata["approved_at"] = datetime.now(timezone.utc).isoformat(
+                    timespec="seconds"
+                )
                 record.question = _approved_title(record.question)
                 record.content = (
                     f"Observed at: {metadata.get('observed_at', 'unknown')}\n"
                     + facts_content(facts, include_quotes=False)
                 )
                 when_to_use = str(metadata.get("when_to_use") or "")
-                embed_text = f"{record.question}\n{when_to_use}" if when_to_use else record.question
+                embed_text = (
+                    f"{record.question}\n{when_to_use}"
+                    if when_to_use
+                    else record.question
+                )
                 record.embedding_query = self._embed_one(embed_text)
             metadata["status"] = status
             record.metadata_json = cast(Any, metadata)
@@ -228,14 +360,23 @@ class LearningRepository(PostgresMemoryRepository):
         if status:
             filters.append(AgentMemory.metadata_json["status"].astext == status)
         if status == "approved":
-            filters.append(AgentMemory.metadata_json["evidence_checked"].astext == "true")
+            filters.append(
+                AgentMemory.metadata_json["evidence_checked"].astext == "true"
+            )
         if db_key:
             filters.append(AgentMemory.database_key == db_key)
 
         status_column = AgentMemory.metadata_json["status"].astext.label("status")
-        when_column = AgentMemory.metadata_json["when_to_use"].astext.label("when_to_use")
+        when_column = AgentMemory.metadata_json["when_to_use"].astext.label(
+            "when_to_use"
+        )
         with self._session() as session:
-            total = session.scalar(select(func.count()).select_from(AgentMemory).where(*filters)) or 0
+            total = (
+                session.scalar(
+                    select(func.count()).select_from(AgentMemory).where(*filters)
+                )
+                or 0
+            )
             rows = session.execute(
                 select(
                     AgentMemory.memory_id,

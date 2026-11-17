@@ -56,17 +56,16 @@ class FactLearningTests(unittest.TestCase):
 
     def test_user_correction_can_be_proposed_as_pending_unverified_inference(self):
         user_claim = "seceng gateway auth service is the name of the service for auth gateway"
-        self.context.request_state["_learning_user_query"] = user_claim
+        self.context.request_state["_learning_user_statements"] = [user_claim]
         tools = create_knowledge_tools(self.memory, self.judge, picker_model_id="test-model")
         save = next(item for item in tools if item.name == "save_learning")
         result = save.invoke({
             "title": "Possible user-reported service mapping (unverified)",
             "facts": [{
                 "kind": "inference",
-                "statement": "SecEng Gateway Auth is the service name for Auth Gateway.",
+                "statement": "User reports SecEng Gateway Auth is the service name for Auth Gateway.",
                 "evidence": [
                     {"tool": "user_query", "quote": user_claim, "location": "user_query"},
-                    {"tool": "repository_read_files", "quote": QUOTE},
                 ],
             }],
         })
@@ -74,6 +73,26 @@ class FactLearningTests(unittest.TestCase):
         saved_fact = self.memory.save_learning.call_args.kwargs["facts"][0]
         self.assertEqual(saved_fact["kind"], "inference")
         self.assertEqual(saved_fact["evidence"][0]["source"]["status"], "unverified_pending_review")
+        self.assertEqual(saved_fact["evidence"][0]["source"]["message_index"], 0)
+
+    def test_assistant_thread_text_cannot_be_cited_as_a_user_statement(self):
+        self.context.request_state["_learning_user_statements"] = ["User asks about the auth service mapping."]
+        tools = create_knowledge_tools(self.memory, self.judge, picker_model_id="test-model")
+        save = next(item for item in tools if item.name == "save_learning")
+        result = save.invoke({
+            "title": "User-reported mapping",
+            "facts": [{
+                "kind": "inference",
+                "statement": "User reports the service is auth gateway.",
+                "evidence": [{
+                    "tool": "user_query",
+                    "quote": "Assistant previously claimed this service is auth gateway.",
+                    "location": "user_query",
+                }],
+            }],
+        })
+        self.assertIn("rejected", result)
+        self.memory.save_learning.assert_not_called()
 
     def test_approval_promotes_inference_to_fact_for_future_search(self):
         record = SimpleNamespace(

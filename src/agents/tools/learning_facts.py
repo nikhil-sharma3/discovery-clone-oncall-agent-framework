@@ -13,7 +13,7 @@ from src.llm.run_context import current_request_context
 class FactCitation(BaseModel):
     tool: str = Field(min_length=1, max_length=100)
     quote: str = Field(
-        min_length=24,
+        min_length=8,
         max_length=600,
         description="Short exact excerpt from the successful tool input or output.",
     )
@@ -21,17 +21,55 @@ class FactCitation(BaseModel):
         default="output",
         description=(
             "Cite input for a successful query/selector, output for returned evidence, or user_query for an "
-            "exact user-provided correction that must remain explicitly unverified pending human review."
+            "exact user-provided statement proposed for human approval."
         ),
     )
+
+
+class GraphEntity(BaseModel):
+    """A named concept used to connect compact, approved investigation facts."""
+
+    name: str = Field(min_length=2, max_length=120)
+    kind: Literal[
+        "service",
+        "repository",
+        "package",
+        "symbol",
+        "endpoint",
+        "config_flag",
+        "query_pattern",
+        "cluster",
+        "resource",
+        "concept",
+        "document",
+    ]
+
+
+class GraphRelation(BaseModel):
+    """A concise relationship whose endpoints must also be listed as entities."""
+
+    subject: str = Field(min_length=2, max_length=120)
+    predicate: Literal[
+        "calls",
+        "owns",
+        "depends_on",
+        "configured_by",
+        "controls",
+        "publishes",
+        "queried_with",
+        "deployed_to",
+        "implements",
+        "documents",
+    ]
+    object: str = Field(min_length=2, max_length=120)
 
 
 class LearningFact(BaseModel):
     kind: Literal["observation", "inference"] = Field(
         default="observation",
         description=(
-            "Use observation for directly established evidence. Use inference for a plausible, "
-            "evidence-backed lead that needs human review/verification."
+            "Use observation for directly established source evidence. Use inference for a user-reported "
+            "statement or plausible lead that needs human approval."
         ),
     )
     statement: str = Field(
@@ -44,15 +82,30 @@ class LearningFact(BaseModel):
         ),
     )
     evidence: list[FactCitation] = Field(min_length=1, max_length=2)
+    entities: list[GraphEntity] = Field(
+        default_factory=list,
+        max_length=8,
+        description="Up to 8 named, evidence-grounded entities that make this fact discoverable by related investigations.",
+    )
+    relations: list[GraphRelation] = Field(
+        default_factory=list,
+        max_length=8,
+        description="Up to 8 evidence-grounded relationships among the listed entities.",
+    )
 
 
 def grounded_facts(facts):  # noqa: C901
     if not 1 <= len(facts) <= 3:
-        raise ValueError("Propose 1-3 concise source-backed facts, not an investigation transcript")
+        raise ValueError(
+            "Propose 1-3 concise reusable learnings with exact provenance, not an investigation transcript"
+        )
     context = current_request_context.get(None)
     if context is None:
         raise ValueError("No investigation evidence is available")
-    calls = [*context.request_state.get("_learning_evidence", []), *context.tool_calls_log]
+    calls = [
+        *context.request_state.get("_learning_evidence", []),
+        *context.tool_calls_log,
+    ]
 
     def contains_input_quote(value, quote: str) -> bool:
         if isinstance(value, str):
@@ -70,15 +123,33 @@ def grounded_facts(facts):  # noqa: C901
         for citation in fact["evidence"]:
             location = citation.get("location", "output")
             if location == "user_query":
-                user_query = str(context.request_state.get("_learning_user_query") or "")
-                if citation["tool"] != "user_query" or citation["quote"] not in user_query:
-                    raise ValueError("No exact user-query excerpt supports this correction")
-                citations.append({
-                    "tool": "user_query",
-                    "quote": citation["quote"],
-                    "location": "user_query",
-                    "source": {"kind": "user_provided_claim", "status": "unverified_pending_review"},
-                })
+                user_statements = (
+                    context.request_state.get("_learning_user_statements") or []
+                )
+                matched_statement = next(
+                    (
+                        statement
+                        for statement in user_statements
+                        if citation["quote"] in statement
+                    ),
+                    None,
+                )
+                if citation["tool"] != "user_query" or matched_statement is None:
+                    raise ValueError(
+                        "No exact user-query excerpt supports this correction"
+                    )
+                citations.append(
+                    {
+                        "tool": "user_query",
+                        "quote": citation["quote"],
+                        "location": "user_query",
+                        "source": {
+                            "kind": "user_provided_claim",
+                            "status": "unverified_pending_review",
+                            "message_index": user_statements.index(matched_statement),
+                        },
+                    }
+                )
                 continue
             match = next(
                 (
@@ -90,13 +161,17 @@ def grounded_facts(facts):  # noqa: C901
                     and (
                         citation["quote"] in str(call.get("output", ""))
                         if location == "output"
-                        else contains_input_quote(call.get("input", {}), citation["quote"])
+                        else contains_input_quote(
+                            call.get("input", {}), citation["quote"]
+                        )
                     )
                 ),
                 None,
             )
             if match is None:
-                raise ValueError(f"No successful investigation result supports the exact excerpt from {citation['tool']}")
+                raise ValueError(
+                    f"No successful investigation result supports the exact excerpt from {citation['tool']}"
+                )
             if (
                 citation["tool"]
                 in {
@@ -107,9 +182,14 @@ def grounded_facts(facts):  # noqa: C901
                 }
                 or citation["tool"].startswith("delegate_to_")
                 or "ask_codebase" in citation["tool"]
-                or (citation["tool"].startswith("read_") and citation["tool"].endswith("_context"))
+                or (
+                    citation["tool"].startswith("read_")
+                    and citation["tool"].endswith("_context")
+                )
             ):
-                raise ValueError("Prior learning, agent conclusions and checklists are not independent source evidence")
+                raise ValueError(
+                    "Prior learning, agent conclusions and checklists are not independent source evidence"
+                )
             args = match.get("input") or {}
             source = {
                 key: args[key]
@@ -160,21 +240,56 @@ def grounded_facts(facts):  # noqa: C901
                     for item in args["files"]
                     if isinstance(item, dict)
                 ]
-            commits = re.findall(r"(?:resolved commit:|Commit:)\s*([0-9a-f]{40})", str(match.get("output", "")), re.I)
+            commits = re.findall(
+                r"(?:resolved commit:|Commit:)\s*([0-9a-f]{40})",
+                str(match.get("output", "")),
+                re.I,
+            )
             if commits:
                 source["resolved_commits"] = sorted(set(commits))
-            citations.append({
-                "tool": citation["tool"],
-                "quote": citation["quote"],
-                "location": location,
-                "source": source,
-            })
+            citations.append(
+                {
+                    "tool": citation["tool"],
+                    "quote": citation["quote"],
+                    "location": location,
+                    "source": source,
+                }
+            )
         if any(item["location"] == "user_query" for item in citations):
             if fact["kind"] != "inference":
-                raise ValueError("User-provided corrections must remain labeled as unverified inferences")
-            if not any(item["location"] != "user_query" for item in citations):
-                raise ValueError("A user-provided correction also needs independent source evidence for the named entities")
-        accepted.append({"kind": fact["kind"], "statement": fact["statement"], "evidence": citations})
+                raise ValueError(
+                    "User-provided statements must remain labeled as inferences until human approval"
+                )
+            if not re.search(
+                (
+                    r"\b(user[- ]reported|user reports?|user(?:'s)? statement|"
+                    r"according to the user|user says|user stated|user clarified)\b"
+                ),
+                fact["statement"],
+                re.IGNORECASE,
+            ):
+                raise ValueError(
+                    "User-provided statements must be explicitly attributed in the learning text"
+                )
+        entities = fact.get("entities", [])
+        entity_names = {item["name"].strip().casefold() for item in entities}
+        relations = fact.get("relations", [])
+        for relation in relations:
+            subject = relation["subject"].strip().casefold()
+            object_ = relation["object"].strip().casefold()
+            if subject not in entity_names or object_ not in entity_names:
+                raise ValueError(
+                    "Graph relationship endpoints must be included in the fact's cited entities"
+                )
+        accepted.append(
+            {
+                "kind": fact["kind"],
+                "statement": fact["statement"],
+                "evidence": citations,
+                "entities": entities,
+                "relations": relations,
+            }
+        )
     if not accepted:
         raise ValueError("At least one evidence-backed fact is required")
     return accepted
@@ -184,9 +299,28 @@ def facts_content(facts, *, include_quotes=True):
     lines = []
     for fact in facts:
         if fact.get("kind") == "inference":
-            lines.append("Inference (unverified; human review required): " + fact["statement"])
+            lines.append(
+                "Inference (unverified; human review required): " + fact["statement"]
+            )
         else:
             lines.append("Fact: " + fact["statement"])
+        entities = fact.get("entities", [])
+        relations = fact.get("relations", [])
+        if entities:
+            lines.append(
+                "Knowledge graph entities: "
+                + ", ".join(
+                    f"{entity['name']} ({entity['kind']})" for entity in entities
+                )
+            )
+        if relations:
+            lines.append(
+                "Knowledge graph relations: "
+                + "; ".join(
+                    f"{relation['subject']} {relation['predicate']} {relation['object']}"
+                    for relation in relations
+                )
+            )
         for citation in fact["evidence"]:
             if include_quotes:
                 lines.append(
@@ -202,6 +336,47 @@ def facts_content(facts, *, include_quotes=True):
 
 
 def fact_metadata(facts):
-    if not facts or any(not fact.get("statement") or not fact.get("evidence") for fact in facts):
-        raise ValueError("Free-form learnings are disabled; investigation-backed facts and provenance are required")
-    return {"evidence_checked": True, "facts": facts, "observed_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    if not facts or any(
+        not fact.get("statement") or not fact.get("evidence") for fact in facts
+    ):
+        raise ValueError(
+            "Free-form learnings are disabled; investigation-backed facts and provenance are required"
+        )
+    entities = {}
+    relations = {}
+    for fact in facts:
+        for entity in fact.get("entities", []):
+            name = " ".join(entity["name"].split())
+            key = (entity["kind"], name.casefold())
+            entities[key] = {
+                "kind": entity["kind"],
+                "name": name,
+                "key": f"{key[0]}:{key[1]}",
+            }
+        for relation in fact.get("relations", []):
+            key = (
+                relation["subject"].strip().casefold(),
+                relation["predicate"],
+                relation["object"].strip().casefold(),
+            )
+            relations[key] = {
+                "subject": relation["subject"].strip(),
+                "predicate": relation["predicate"],
+                "object": relation["object"].strip(),
+            }
+    return {
+        "evidence_checked": True,
+        "facts": facts,
+        "graph_entities": sorted(
+            entities.values(), key=lambda item: (item["kind"], item["name"].casefold())
+        ),
+        "graph_relations": sorted(
+            relations.values(),
+            key=lambda item: (
+                item["subject"].casefold(),
+                item["predicate"],
+                item["object"].casefold(),
+            ),
+        ),
+        "observed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }

@@ -4,7 +4,7 @@ import logging
 import time
 from typing import Any
 
-from src.agents.agent_context import AgentContext, AgentRole
+from src.agents.agent_context import AgentContext
 from src.agents.core_coordinator import CoreCoordinator
 from src.agents.agent_team import AgentTeam
 from src.agents.db_registry import DBRegistry
@@ -48,20 +48,23 @@ class OrchestratorAgent:
         self,
         query: str,
         *,
-        agent_role: AgentRole | None = None,
         progress_callback: ProgressCallback | None = None,
+        user_statements: list[str] | None = None,
     ) -> QueryResult:
         """Process a query with an isolated tracker when the caller has none.
 
-        An explicit ``agent_role`` selects the initial investigator; CORE still
-        collates findings before verification and response formatting.
+        CORE plans the investigation and coordinates findings before verification.
         """
         with token_tracker_scope() as tracker:
             before = tracker.get_totals()
             started, result = time.monotonic(), None
             QUERY_IN_PROGRESS.inc()
             try:
-                result = self._process_query(query, agent_role=agent_role, progress_callback=progress_callback)
+                result = self._process_query(
+                    query,
+                    progress_callback=progress_callback,
+                    user_statements=user_statements,
+                )
                 return result
             finally:
                 usage = {
@@ -89,14 +92,15 @@ class OrchestratorAgent:
         self,
         query: str,
         *,
-        agent_role: AgentRole | None = None,
         progress_callback: ProgressCallback | None = None,
+        user_statements: list[str] | None = None,
     ) -> QueryResult:
         ctx = AgentContext(
             query=query or "",
             agent_role="core",
             request_state={
                 "query": query or "",
+                "_learning_user_statements": user_statements or ([query] if query else []),
                 "_external_documentation_allowed": allows_external_documentation(query or ""),
                 "agent_role": "core",
                 "trace": [],
@@ -124,7 +128,7 @@ class OrchestratorAgent:
         )
         report_progress(progress_callback, "routing", "CORE is reviewing context and planning team work")
         try:
-            plan = self._core.plan(query, forced_role=agent_role, ctx=ctx)
+            plan = self._core.plan(query, ctx=ctx)
             ctx.request_state["_task_plan"] = plan.to_dict()
             route_key = plan.tasks[0].agent if len(plan.tasks) == 1 else "core"
             agent_info = self._core.get_info()
@@ -146,6 +150,7 @@ class OrchestratorAgent:
                     ctx.query,
                     solution,
                     ctx.tool_calls_log,
+                    user_statements=ctx.request_state.get("_learning_user_statements", []),
                 )
             except Exception as exc:
                 logger.warning("[orchestrator] learning review was not scheduled: %s", exc)

@@ -318,6 +318,8 @@ class AgentTeam:
         query: str,
         solution: str,
         tool_calls: list[dict],
+        *,
+        user_statements: list[str] | None = None,
     ) -> None:
         if not self._memory_enabled:
             logger.info("[learning] review skipped: database persistence is disabled")
@@ -338,6 +340,7 @@ class AgentTeam:
             solution=solution,
             tool_calls=tool_calls,
             evidence_tools=evidence_tools,
+            user_statements=user_statements or [],
         )
 
     def get_tools_info(self) -> list:

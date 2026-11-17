@@ -66,7 +66,7 @@ class QueryJobRouteTests(unittest.TestCase):
         self.assertEqual(self.agent.call_count, 1)
         self.assertTrue(self.agent.call_args.args[0].endswith("PP"))
         self.assertIn("Which image?", self.agent.call_args.args[0])
-        self.assertEqual(self.agent.call_args.kwargs["agent_role"], "deployment")
+        self.assertNotIn("agent_role", self.agent.call_args.kwargs)
         self.release.set()
         completed = wait_for(lambda: x if (x := self.client.get(url).get_json())["status"] == "complete" else None)
         self.assertEqual(completed["result"]["response"], "Answer")
@@ -76,7 +76,7 @@ class QueryJobRouteTests(unittest.TestCase):
         self.app.services.rate_limiter.record_tokens.assert_called_once_with(12)
 
     def test_bad_inputs_and_conflicting_request_ids_never_create_extra_work(self):
-        for body in [{}, {"question": "x", "agent_role": "bad"}, {"question": "x", "thread_history": None}]:
+        for body in [{}, {"question": "x", "thread_history": None}]:
             self.assertEqual(self.client.post("/query/jobs", json=body).status_code, 400)
         self.assertEqual(
             self.client.post("/query/jobs", json={"question": "x"}, headers={"Idempotency-Key": "bad"}).status_code, 400

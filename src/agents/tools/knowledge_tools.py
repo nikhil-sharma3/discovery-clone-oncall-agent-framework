@@ -36,11 +36,17 @@ class SearchKnowledgeInput(BaseModel):
         description="List of 2-4 varied search queries based on the service, symptom, and diagnostic question."
     )
     limit: int = Field(default=5, description="Maximum number of results to return")
-    db_key: str = Field(default="", description="Optional database-key filter. Empty = no filter.")
+    db_key: str = Field(
+        default="", description="Optional database-key filter. Empty = no filter."
+    )
 
 
 class SaveLearningInput(BaseModel):
-    title: str = Field(min_length=1, max_length=160, description="Short descriptive title for the observed finding")
+    title: str = Field(
+        min_length=1,
+        max_length=160,
+        description="Short descriptive title for the observed finding",
+    )
     when_to_use: str = Field(
         default="",
         max_length=300,
@@ -52,7 +58,8 @@ class SaveLearningInput(BaseModel):
         min_length=1,
         max_length=3,
         description=(
-            "Cited observations or evidence-backed inferences. Mark uncertain leads as kind='inference' "
+            "Cited source observations or user-reported/evidence-backed inferences. Mark unapproved statements "
+            "as kind='inference' "
             "and state why they seem plausible, their exact scope, what remains unchecked, and what would verify them. "
             "Do not present an inference as an established fact."
         ),
@@ -100,13 +107,20 @@ def create_knowledge_tools(  # noqa: C901
             return "Error: memory DB not available"
         try:
             verified_facts = grounded_facts(facts)
-            prepare_learning(title, verified_facts, when_to_use, KNOWLEDGE_DB_KEY, "knowledge")
+            prepare_learning(
+                title, verified_facts, when_to_use, KNOWLEDGE_DB_KEY, "knowledge"
+            )
         except ValueError as error:
             return f"Learning rejected: {error}"
         try:
-            existing = memory_db.find_learning_duplicate(verified_facts, KNOWLEDGE_DB_KEY)
+            existing = memory_db.find_learning_duplicate(
+                verified_facts, KNOWLEDGE_DB_KEY
+            )
         except Exception as error:
-            logger.warning("[save_learning] duplicate check failed: %s", repository_diagnostic(str(error), max_chars=1000))
+            logger.warning(
+                "[save_learning] duplicate check failed: %s",
+                repository_diagnostic(str(error), max_chars=1000),
+            )
             return "Learning not saved: duplicate check unavailable; retry when database storage is healthy."
         if existing:
             return existing_learning_message(existing["memory_id"], existing["status"])
@@ -169,12 +183,17 @@ def create_knowledge_tools(  # noqa: C901
             name="save_learning",
             description=(
                 "Propose up to three concise, durable investigation facts per pending entry from any query type, "
-                "never a transcript. Prefer service/deployment/pipeline names, working query patterns, code architecture "
-                "facts and useful document references. Do not save transient deployment status, metric values, "
+                "never a transcript. Prefer service/deployment/pipeline names, successful Coralogix/EKS query patterns, "
+                "resource/ownership clues, configuration flags and what they control, code architecture facts and "
+                "useful document references. Do not save transient deployment status, metric values, "
                 "flag variations or one-time outcomes as unqualified facts. Evidence-backed leads may be proposed "
                 "as kind='inference' with exact quotes, scope, explicit uncertainty and missing verification. "
-                "Each statement needs exact quotes from successful investigation tool results. No unsupported "
-                "speculation or inferred root causes. "
+                "Add only a few specific graph entities (service, repository, symbol, flag, resource, query pattern) "
+                "and cited relationships when they are directly supported by the same fact; they connect related "
+                "approved facts for one-hop retrieval and are not separate evidence. Leave them empty when unsure. "
+                "Each statement needs exact quotes from successful investigation tool results or an exact "
+                "user-authored prompt/follow-up. User-authored claims must be labeled as user-reported inferences "
+                "until human approval. No unsupported speculation or inferred root causes. "
                 "The factual-support check must pass; approval is still required through PATCH /learnings/<id>."
             ),
             func=save_learning,

@@ -64,12 +64,6 @@ class PlannerTests(unittest.TestCase):
                 self.assertEqual(router.plan('question', ctx=ctx).tasks[0].agent, 'core')
                 router._agents["core"].plan_tasks.assert_called_once()
 
-    def test_forced_agent_skips_planning_but_still_returns_task_plan(self):
-        router = self.router(None)
-        ctx = AgentContext(query='question', agent_role='core')
-        self.assertEqual(router.plan('question', 'pcomp', ctx=ctx).tasks[0].agent, 'pcomp')
-        router._agents["core"].plan_tasks.assert_not_called()
-
     def test_duplicate_agents_ids_and_oversized_plans_are_rejected(self):
         for tasks in ([entry(), entry('t2')], [entry(), entry(agent='deployment')],
                       [entry(task=' ')]):

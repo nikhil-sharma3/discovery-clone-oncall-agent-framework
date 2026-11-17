@@ -10,7 +10,6 @@ from datetime import datetime, timezone
 
 from flask import Response, jsonify, render_template, request, stream_with_context
 
-from src.agents.agent_routing_config import AGENT_CATALOG, ALLOWED_KEYS
 from src.agents.thread_context import build_thread_query, compact_thread, validated_note
 from src.api.query_jobs import JobCapacityError, JobConflictError, QueryJobs
 from src.api.types import AgentFlask
@@ -71,12 +70,15 @@ def prepare_thread_question(body: dict) -> tuple[str, dict]:
     )
 
 
-def _requested_agent_role(body: dict) -> str | None:
-    """Validate the requested agent role."""
-    value = str(body.get("agent_role") or "").strip().lower()
-    if not value:
-        return None
-    return value if value in ALLOWED_KEYS else ""
+def learning_user_statements(body: dict) -> list[str]:
+    """Keep user-authored turns separate from assistant thread context for attribution."""
+    statements = [
+        message["content"].strip()
+        for message in body.get("thread_history", [])
+        if message.get("role") == "user"
+    ]
+    statements.append(body["question"].strip())
+    return statements
 
 
 def _record_query(
@@ -140,15 +142,15 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
             question, thread_context = prepare_thread_question(body)
         except ValueError as error:
             return jsonify({"error": str(error)}), 400
-        agent_role = _requested_agent_role(body)
-        if agent_role == "":
-            return jsonify({"error": "agent_role must be one of: " + ", ".join(ALLOWED_KEYS)}), 400
+        user_statements = learning_user_statements(body)
         email = request.headers.get("X-User-Email", "").strip() or None
 
         def investigate(query_id, publish):
             try:
                 result = services.agent.process_query(
-                    question, agent_role=agent_role or None, progress_callback=publish
+                    question,
+                    progress_callback=publish,
+                    user_statements=user_statements,
                 ).to_dict()
             except Exception:
                 logger.exception("[query_job] failed query_id=%s", query_id)
@@ -210,21 +212,7 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
     @app.get("/")
     @app.get("/playground")
     def playground():
-        agent_labels = {
-            "pcomp": "Page Compositor",
-            "gql_router": "GQL Router",
-            "layout_service": "Layout",
-            "auth_services": "Auth Services",
-            "deployment": "Deployment",
-            "launchdarkly": "LaunchDarkly",
-            "atlassian": "Atlassian",
-            "coralogix": "Coralogix",
-            "core": "CORE coordinator",
-        }
-        return render_template(
-            "playground.html",
-            agent_roles=[{"key": key, "label": agent_labels.get(key, key)} for key in AGENT_CATALOG],
-        )
+        return render_template("playground.html")
 
     @app.get("/health")
     @app.get("/healthz")
@@ -245,14 +233,11 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
             question, thread_context = prepare_thread_question(body)
         except ValueError as error:
             return jsonify({"error": str(error)}), 400
-        agent_role = _requested_agent_role(body)
-        if agent_role == "":
-            return jsonify({"error": "agent_role must be one of: " + ", ".join(ALLOWED_KEYS)}), 400
-
+        user_statements = learning_user_statements(body)
         logger.debug("[query] received chars=%d", len(question))
 
         try:
-            result = services.agent.process_query(question, agent_role=agent_role or None).to_dict()
+            result = services.agent.process_query(question, user_statements=user_statements).to_dict()
             query_id = str(uuid.uuid4())
             token_usage = result.get("token_usage") or _EMPTY_TOKEN_USAGE
 
@@ -309,10 +294,7 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
             question, thread_context = prepare_thread_question(body)
         except ValueError as error:
             return jsonify({"error": str(error)}), 400
-        agent_role = _requested_agent_role(body)
-        if agent_role == "":
-            return jsonify({"error": "agent_role must be one of: " + ", ".join(ALLOWED_KEYS)}), 400
-
+        user_statements = learning_user_statements(body)
         query_id = str(uuid.uuid4())
         email = request.headers.get("X-User-Email", "").strip() or None
         events: queue.Queue[dict] = queue.Queue()
@@ -324,8 +306,8 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
             try:
                 result = services.agent.process_query(
                     question,
-                    agent_role=agent_role or None,
                     progress_callback=publish,
+                    user_statements=user_statements,
                 ).to_dict()
                 token_usage = result.get("token_usage") or _EMPTY_TOKEN_USAGE
                 try:

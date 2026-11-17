@@ -152,6 +152,10 @@ class SlackBotTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Original auth issue", query)
         self.assertIn("Please investigate", query)
         self.assertNotIn("<@UBOT>", query)
+        self.assertEqual(
+            bot.agent.process_query.call_args.kwargs["user_statements"],
+            ["Original auth issue", "Please investigate"],
+        )
         posted = bot._webclient.chat_postMessage.call_args.kwargs
         self.assertEqual(posted["channel"], "CONE")
         self.assertEqual(posted["thread_ts"], "99")

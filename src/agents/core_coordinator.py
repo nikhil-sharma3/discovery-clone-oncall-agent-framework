@@ -50,9 +50,7 @@ class CoreCoordinator:
         )
         return agent
 
-    def plan(self, query: str, forced_role: AgentRole | None = None, *, ctx: AgentContext) -> TaskPlan:
-        if forced_role is not None:
-            return single_task_plan(forced_role, "Answer the user's question using the supplied thread context.")
+    def plan(self, query: str, *, ctx: AgentContext) -> TaskPlan:
         try:
             raw = self._agents["core"].plan_tasks(
                 ctx,

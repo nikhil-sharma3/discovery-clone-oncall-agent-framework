@@ -76,5 +76,18 @@ Put credentials only in `.env` locally or inject them from Vault in deployment. 
 ## Playground and learning review
 
 - **Playground:** `/playground`. Submit a query, follow up in the same thread, and inspect progress and run details.
-- **Learning review:** `/learnings/review`. With PostgreSQL enabled, investigations can propose concise, source-backed reusable facts. Review their evidence and approve or reject them here; proposals are not used as approved knowledge until approved. The service learns durable clues such as service/pipeline names, working query patterns, code-based architecture, and useful document references—not transient deployment statuses or metric/flag values.
+- **Learning review:** `/learnings/review`. With PostgreSQL enabled, investigations can propose concise reusable knowledge from successful tool evidence or exact user prompts and follow-ups. User-provided claims remain attributed, pending inferences until approved. Review proposals and approve or reject them here; approved entries can inform later investigations. The service learns durable clues such as service/pipeline names, working Coralogix/EKS query patterns, architecture, flag meanings, and useful document references—not unsupported root-cause guesses or naked transient values.
 - If the review page reports database disabled, enable/configure PostgreSQL and restart the service.
+
+## Charles session and protobuf support
+
+The read-only MCP attachment reader accepts native `.chls` sessions. It converts them with the Charles CLI included in the application images, then produces a bounded text summary with transaction metadata and readable bodies. Protobuf request and response bodies are decoded from the bundled descriptors for `hs-core-api-go` and `hs-core-ui-models-go`. The decoder uses declared message metadata when present, otherwise resolves types from the request path, method, and API version; ambiguous types are reported instead of guessed.
+
+Refresh the descriptor bundle to the highest numbered `v0.0.N` release available for each module with Go installed and network access:
+
+```bash
+cd tools/proto_decoder
+python3 update_bundle.py
+```
+
+Commit the updated `go.mod`, `go.sum`, `src/integrations/proto_descriptor_set.bin`, and `src/integrations/proto_descriptor_set.json` together. The manifest records exactly which versions the runtime bundle uses.

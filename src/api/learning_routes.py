@@ -41,8 +41,9 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
         return jsonify(
             {
                 "error": (
-                    "Free-form learning creation is disabled. Propose source-backed facts through an investigation; "
-                    "use this API to review and approve them."
+                    "Free-form learning creation is disabled. Propose cited reusable knowledge through an "
+                    "investigation; user-provided statements may be submitted as pending inferences. Use this API "
+                    "to review and approve them."
                 )
             }
         ), 400

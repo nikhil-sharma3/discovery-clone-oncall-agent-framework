@@ -40,8 +40,10 @@ Do not label that as a confirmed absence. A definitive absence claim requires
 an authoritative inventory or explicitly complete search for the exact scope.
 Do not turn an incomplete check into a general rule or current-state claim.
 Prefer durable investigation clues: service/deployment/pipeline/resource names
-and mappings, working query syntax and label names, code-based architecture or
-dependency facts, and useful authoritative document references. Do not propose
+and mappings; successful Coralogix/EKS query patterns, filters, labels and
+resource/ownership clues; configuration flag or setting names and what behavior
+they control (not current values alone); code-based architecture or dependency
+facts; and useful authoritative document references. Do not propose
 a naked volatile outcome (such as a current deployment status, metric value or
 flag variation) as a durable fact. A precise, time-scoped observation may be
 proposed for human review when it documents a reusable investigation attempt or
@@ -58,12 +60,19 @@ review step, so preserve relevant context, rationale, and caveats in the
 proposal and label inferences instead of presenting them as established facts.
 Do not fill gaps from your own knowledge. Reject direct observations that lack
 support and inferences without concrete cited clues or explicit verification limits.
-An exact excerpt from user_query records what the user asserted; it does not prove
-the assertion. A reusable correction or service/resource mapping may still be
-approved for pending human review as an explicitly unverified inference when the
-user query states the mapping and cited successful source results independently
-identify the named entities. The title and fact must say it is user-reported and
-unverified, and the proposal must state what source or check would verify the mapping.
+Graph entities and relations are search indexes for these same facts, not new evidence.
+Keep only names and relationships directly supported by the cited fact; reject
+speculative aliases, inferred calls/ownership, and relationships whose endpoints
+or predicate are not supported. An accepted graph link must retain the fact's
+source scope and commit provenance.
+An exact excerpt from user_query records what the user asserted; it does not
+independently verify the assertion. A reusable user-provided name, mapping,
+architecture pattern, configuration meaning, query recipe or operational
+finding may still be proposed from the user statement alone as a clearly
+attributed, unverified inference. Do not reject it solely because tool evidence
+does not independently confirm it. Keep the proposal explicitly user-reported
+and pending human approval; approval accepts it as reusable knowledge. Never
+present it as an approved fact before that review.
 
 Candidate JSON includes title, when_to_use and content. Reply only as JSON:
 {{"decision": "approve" | "reject", "reason": "<specific evidence assessment>"}}.

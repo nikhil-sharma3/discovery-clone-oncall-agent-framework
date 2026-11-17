@@ -17,11 +17,15 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import xml.etree.ElementTree as ET
+from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
+from google.protobuf import descriptor_pb2, descriptor_pool, json_format, message_factory
+from google.protobuf.message import DecodeError
 from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 from pydantic import AnyUrl, TypeAdapter
@@ -526,7 +530,7 @@ def _contains_attachment_metadata(value: Any) -> bool:
     return False
 
 
-def _chls_filename(value: Any) -> str:
+def _chls_filename(value: Any) -> str:  # noqa: C901
     """Find a CHLS filename in the metadata that accompanies a binary resource."""
     if isinstance(value, str):
         try:
@@ -707,8 +711,10 @@ def _store_mcp_content(
         raw, error = _convert_charles_session(raw)
         if error:
             return error
-        mime_type = "application/xml"
-        filename = f"{filename.rsplit('.', 1)[0]}.xml"
+        # Charles XML embeds large base64 payloads that overwhelm model context.
+        # Keep transaction metadata and readable text bodies in a compact export.
+        mime_type = "text/plain"
+        filename = f"{filename.rsplit('.', 1)[0]}.txt"
 
     # Content-addressed keys let repeated agent reads reuse the same bytes.
     image_id = hashlib.sha256(raw).hexdigest()[:24]
@@ -753,12 +759,310 @@ def _convert_charles_session(raw: bytes) -> tuple[bytes, str]:
             converted = target.read_bytes()
             if not converted:
                 return b"", "[CHLS session conversion produced an empty XML document.]"
-            return converted, ""
+            return _compact_charles_xml(converted), ""
     except subprocess.TimeoutExpired:
         return b"", "[CHLS session conversion timed out after 20 seconds.]"
     except OSError as exc:
         logger.info("Charles session conversion failed (%s)", type(exc).__name__)
         return b"", "[CHLS session could not be converted; check the configured Charles CLI.]"
+
+
+_CHARLES_MAX_BODY_CHARS = 2_000
+_CHARLES_MAX_TOTAL_BODY_CHARS = 80_000
+
+_PROTO_GENERIC_NAME_PARTS = {
+    "api", "v1", "v2", "v3", "v4", "request", "response", "get", "fetch", "create", "update",
+    "delete", "list", "read", "write", "post", "put", "patch",
+}
+_PROTO_METHOD_PARTS = {
+    "GET": {"get", "fetch", "read", "list", "lookup", "query"},
+    "POST": {"create", "start", "submit", "fetch", "query"},
+    "PUT": {"update", "set", "replace"},
+    "PATCH": {"update", "patch"},
+    "DELETE": {"delete", "remove"},
+}
+
+
+def _proto_name_parts(value: str) -> set[str]:
+    words = re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?=[A-Z][a-z]|$)|\d+", value)
+    normalized = set()
+    for word in words:
+        word = word.lower()
+        if len(word) > 4 and word.endswith("ies"):
+            word = word[:-3] + "y"
+        elif len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
+            word = word[:-1]
+        if word not in _PROTO_GENERIC_NAME_PARTS and not word.isdigit():
+            normalized.add(word)
+    return normalized
+
+
+def _proto_route_segments(path: str) -> list[set[str]]:
+    segments = []
+    for segment in path.split("/"):
+        segment = segment.strip()
+        if not segment or segment.startswith(":") or segment.startswith("{"):
+            continue
+        if segment.isdigit() or re.fullmatch(r"[0-9a-fA-F-]{16,}", segment):
+            continue
+        parts = _proto_name_parts(segment)
+        if parts:
+            segments.append(parts)
+    return segments
+
+
+def _resolve_charles_proto_type(
+    path: str,
+    method: str,
+    side: str,
+    metadata: str,
+    message_names: tuple[str, ...],
+) -> tuple[str | None, tuple[str, ...]]:
+    """Resolve a body type from explicit metadata or the newest schema catalog."""
+    available = set(message_names)
+    explicit = re.findall(r"(?:[A-Za-z_][\w.]*\.)+[A-Za-z_]\w*", metadata)
+    for candidate in explicit:
+        if candidate in available:
+            return candidate, (candidate,)
+
+    suffix = "Request" if side == "request" else "Response"
+    route_segments = _proto_route_segments(path)
+    route_parts = set().union(*route_segments) if route_segments else set()
+    endpoint_parts = route_segments[-1] if route_segments else set()
+    if not route_parts:
+        return None, ()
+    route_version = re.search(r"(?:^|/)v(\d+)(?:/|$)", path)
+
+    candidates: list[tuple[int, str]] = []
+    preferred_verbs = _PROTO_METHOD_PARTS.get(method.upper(), set())
+    for name in message_names:
+        if not name.endswith(suffix):
+            continue
+        type_parts = _proto_name_parts(name.rsplit(".", 1)[-1])
+        shared = route_parts & type_parts
+        if not shared:
+            continue
+        score = len(shared) * 10 + len(endpoint_parts & type_parts) * 5
+        score -= len(type_parts - shared) * 3
+        if side == "request" and preferred_verbs & type_parts:
+            score += 2
+        type_version = re.search(r"(?:^|\.)v(\d+)\.(?:request|response)\.", name)
+        if route_version and type_version:
+            score += 20 if route_version.group(1) == type_version.group(1) else -20
+        candidates.append((score, name))
+    if not candidates:
+        return None, ()
+    candidates.sort(key=lambda candidate: (-candidate[0], candidate[1]))
+    best_score = candidates[0][0]
+    best = tuple(name for score, name in candidates if score == best_score)
+    return (best[0], best) if len(best) == 1 else (None, best[:5])
+
+
+def _decode_charles_proto_bodies(  # noqa: C901
+    root: ET.Element,
+) -> dict[tuple[int, str], str]:
+    decoded: dict[tuple[int, str], str] = {}
+    message_names = _charles_proto_message_names()
+    for index, transaction in enumerate(root.findall("transaction")):
+        path = transaction.get("path", "")
+        method = transaction.get("method", "")
+        for side in ("request", "response"):
+            message = transaction.find(side)
+            body = message.find("body") if message is not None else None
+            if body is None or message is None:
+                continue
+            mime_type = str(message.get("mime-type", "")).lower()
+            body_text = body.text or ""
+            if not body_text or ("proto" not in mime_type and not body.get("encoding", "").lower().startswith("base64")):
+                continue
+            header_values = " ".join(
+                " ".join((child.text or "") for child in header)
+                for header in message.findall("headers/header")
+            )
+            message_name, alternatives = _resolve_charles_proto_type(
+                urlsplit(path).path,
+                method,
+                side,
+                f"{mime_type} {header_values}",
+                message_names,
+            )
+            if not message_name:
+                alternatives_text = ", ".join(alternatives)
+                decoded[(index, side)] = (
+                    "[Protobuf payload not decoded: schema type could not be resolved"
+                    + (f"; possible types: {alternatives_text}" if alternatives_text else "")
+                    + "]"
+                )
+                continue
+            try:
+                encoded_body = re.sub(r"\s+", "", body_text)
+                is_base64 = body.get("encoding", "").lower().startswith("base64")
+                if not is_base64 and "proto" in mime_type and len(encoded_body) % 4 == 0:
+                    try:
+                        base64.b64decode(encoded_body, validate=True)
+                        is_base64 = True
+                    except binascii.Error:
+                        pass
+                raw = (
+                    base64.b64decode(encoded_body, validate=True)
+                    if is_base64
+                    else body_text.encode("latin-1")
+                )
+            except (binascii.Error, UnicodeEncodeError, ValueError):
+                decoded[(index, side)] = f"[Protobuf body could not be decoded as {message_name}: invalid encoding]"
+                continue
+            if not raw or len(raw) > _MAX_MCP_IMAGE_BYTES:
+                decoded[(index, side)] = f"[Protobuf body for {message_name} is empty or exceeds the size limit]"
+                continue
+            try:
+                message_class = _charles_proto_message_class(message_name)
+                decoded_message = message_class()
+                decoded_message.ParseFromString(raw)
+                decoded[(index, side)] = json_format.MessageToJson(
+                    decoded_message,
+                    preserving_proto_field_name=True,
+                    descriptor_pool=_charles_proto_descriptor_pool(),
+                    indent=2,
+                )
+            except (
+                OSError,
+                ValueError,
+                DecodeError,
+                json_format.ParseError,
+                json_format.SerializeToJsonError,
+            ) as exc:
+                decoded[(index, side)] = f"[Protobuf decode failed for {message_name}: {type(exc).__name__}]"
+    return decoded
+
+
+@lru_cache(maxsize=1)
+def _charles_proto_descriptor_pool() -> descriptor_pool.DescriptorPool:
+    """Load descriptors generated from the newest numbered Hotstar Go modules."""
+    descriptor_file = Path(__file__).with_name("proto_descriptor_set.bin")
+    descriptor_set = descriptor_pb2.FileDescriptorSet.FromString(descriptor_file.read_bytes())
+    pool = descriptor_pool.DescriptorPool()
+    pending = list(descriptor_set.file)
+    while pending:
+        remaining = []
+        progress = False
+        for file_descriptor in pending:
+            try:
+                pool.AddSerializedFile(file_descriptor.SerializeToString())
+                progress = True
+            except (TypeError, ValueError):
+                remaining.append(file_descriptor)
+        if not progress:
+            raise ValueError("Protobuf descriptor bundle has unresolved imports")
+        pending = remaining
+    return pool
+
+
+@lru_cache(maxsize=1)
+def _charles_proto_message_names() -> tuple[str, ...]:
+    descriptor_file = Path(__file__).with_name("proto_descriptor_set.bin")
+    descriptor_set = descriptor_pb2.FileDescriptorSet.FromString(descriptor_file.read_bytes())
+    names = []
+
+    def add_messages(messages, prefix: str) -> None:
+        for message in messages:
+            name = f"{prefix}.{message.name}" if prefix else message.name
+            names.append(name)
+            add_messages(message.nested_type, name)
+
+    for file_descriptor in descriptor_set.file:
+        add_messages(file_descriptor.message_type, file_descriptor.package)
+    return tuple(names)
+
+
+@lru_cache(maxsize=64)
+def _charles_proto_message_class(message_name: str) -> type:
+    message_descriptor = _charles_proto_descriptor_pool().FindMessageTypeByName(message_name)
+    return message_factory.GetMessageClass(message_descriptor)
+
+
+def _compact_charles_xml(raw: bytes) -> bytes:  # noqa: C901
+    """Render Charles XML as bounded text with schema-resolved protobuf bodies."""
+    try:
+        root = ET.fromstring(raw)
+    except ET.ParseError:
+        return b"[Charles conversion produced invalid XML; session contents unavailable.]"
+
+    decoded_responses = _decode_charles_proto_bodies(root)
+    schema_manifest = Path(__file__).with_name("proto_descriptor_set.json")
+    schema_versions = json.loads(schema_manifest.read_text()) if schema_manifest.is_file() else {}
+    versions = ", ".join(f"{name} {version}" for name, version in sorted(schema_versions.items()))
+    lines = [
+        "Charles session summary",
+        f"Protobuf payloads decoded using generated schemas: {versions or 'version metadata unavailable'}.",
+    ]
+    remaining_body_chars = _CHARLES_MAX_TOTAL_BODY_CHARS
+    for index, transaction in enumerate(root.findall("transaction")):
+        method = transaction.get("method", "?")
+        host = transaction.get("host", "?")
+        path = transaction.get("path", "?")
+        query = transaction.get("query", "")
+        if query and "?" not in path:
+            path += f"?{query}"
+        lines.append(
+            f"\n[{index + 1}] {method} {host}{path} "
+            f"transaction={transaction.get('status', '')}"
+        )
+        for side in ("request", "response"):
+            message = transaction.find(side)
+            if message is None:
+                continue
+            mime_type = message.get("mime-type", "")
+            attrs = (
+                [f"status={message.get('status')}"]
+                if side == "response" and message.get("status")
+                else []
+            )
+            if mime_type:
+                attrs.append(f"mime={mime_type}")
+            lines.append(f"  {side}" + (f" ({', '.join(attrs)})" if attrs else ""))
+            headers = message.find("headers")
+            if headers is not None:
+                for header in headers.findall("header"):
+                    fields = {
+                        child.tag.lower(): (child.text or "") for child in header
+                    }
+                    name, value = fields.get("name", ""), fields.get("value", "")
+                    if name:
+                        lines.append(f"    {name}: {value}")
+            body = message.find("body")
+            if body is None:
+                continue
+            body_text = body.text or ""
+            decoded_proto = decoded_responses.get((index, side))
+            if decoded_proto:
+                body_text = decoded_proto
+                readable = True
+            else:
+                readable = (
+                    not body.get("encoding", "").lower().startswith("base64")
+                    and (
+                        mime_type.startswith("text/")
+                        or any(
+                            token in mime_type.lower()
+                            for token in ("json", "xml", "javascript")
+                        )
+                    )
+                )
+            if not readable:
+                lines.append(
+                    f"    body: [omitted opaque payload; mime={mime_type or 'unknown'}; "
+                    f"encoded_chars={len(body_text)}]"
+                )
+                continue
+            if remaining_body_chars <= 0:
+                lines.append("    body: [omitted; readable-body budget reached]")
+                continue
+            excerpt = body_text[: min(_CHARLES_MAX_BODY_CHARS, remaining_body_chars)]
+            remaining_body_chars -= len(excerpt)
+            lines.append(f"    body ({len(body_text)} chars, excerpt): {excerpt}")
+            if len(body_text) > len(excerpt):
+                lines.append("    [body excerpt truncated]")
+    return "\n".join(lines).encode("utf-8")
 
 
 def _decode_mcp_attachment(data: str) -> tuple[bytes, str]:

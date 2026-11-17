@@ -170,16 +170,6 @@
         <form class="panel composer" id="query-form">
           <div class="panel-heading"><h2>Thread conversation</h2><button class="copy" id="new-thread-button" type="button">New thread</button></div>
           <div class="field">
-            <label for="agent-role">Agent role</label>
-            <select id="agent-role" name="agent_role">
-              <option value="">Auto route with CORE</option>
-              {% for agent_role in agent_roles %}
-              <option value="{{ agent_role.key }}">{{ agent_role.label }}</option>
-              {% endfor %}
-            </select>
-            <p class="hint">Choose an agent for this message, or let CORE coordinate.</p>
-          </div>
-          <div class="field">
             <label for="question">What do you want to investigate?</label>
             <textarea id="question" name="question" placeholder="Describe the symptom, service, and any useful trace or request ID…" required></textarea>
             <p class="hint" id="thread-hint" aria-live="polite">New thread · no prior messages</p>
@@ -228,7 +218,6 @@
     <script>
       const form = document.getElementById("query-form");
       const questionField = document.getElementById("question");
-      const agentRoleField = document.getElementById("agent-role");
       const submitButton = document.getElementById("submit-button");
       const statusBadge = document.getElementById("status");
       const answerBox = document.getElementById("answer");
@@ -627,7 +616,6 @@
         submitButton.disabled = true;
         newThreadButton.disabled = true;
         questionField.disabled = true;
-        agentRoleField.disabled = true;
         submitButton.querySelector("span").textContent = "Running…";
         setStatus("Investigating", "loading");
         activity.hidden = false;
@@ -643,7 +631,6 @@
         details.dataset.visible = "false";
 
         const payload = { question, thread_history: threadHistory.map(({ role, content, investigation_context }) => ({ role, content, investigation_context })) };
-        if (agentRoleField.value) payload.agent_role = agentRoleField.value;
 
         try {
           if (!resuming) {
@@ -689,7 +676,6 @@
           submitButton.disabled = false;
           newThreadButton.disabled = false;
           questionField.disabled = Boolean(pendingJob);
-          agentRoleField.disabled = Boolean(pendingJob);
           updateThreadHint();
           questionField.focus();
         }
@@ -699,7 +685,6 @@
         if (submitButton.disabled) return;
         savePending(null);
         questionField.disabled = false;
-        agentRoleField.disabled = false;
         threadHistory = [];
         saveThread();
         renderThread();

@@ -11,13 +11,58 @@ from agents import RunContextWrapper, ToolOutputFileContent, ToolOutputImage, To
 from pydantic import BaseModel
 
 from src.agents.tools.tool_def import ToolDef
-from src.integrations.read_only_mcp_client import _render_result, _resolve_linked_resources, _store_mcp_content
+from src.integrations.read_only_mcp_client import (
+    _render_result,
+    _resolve_charles_proto_type,
+    _resolve_linked_resources,
+    _store_mcp_content,
+)
 from src.llm.run_context import AgentRunContext
 from src.llm.tool_to_function import to_function_tool
 from src.services.llm.token_tracker import capture_debug_value
 
 
 class McpBinaryContentTests(unittest.TestCase):
+    def test_charles_proto_type_resolution_uses_explicit_metadata_first(self):
+        names = ("v2.request.FetchWidgetRequest", "v2.response.WidgetResponse", "v3.request.FetchPageRequest")
+        message_name, candidates = _resolve_charles_proto_type(
+            "/v2/pages/12345678", "GET", "request", "x-proto-message: v3.request.FetchPageRequest", names
+        )
+        self.assertEqual(message_name, "v3.request.FetchPageRequest")
+        self.assertEqual(candidates, (message_name,))
+
+    def test_charles_proto_type_resolution_prefers_matching_api_schema_version(self):
+        names = ("v2.response.AccountProfileResponse", "v3.response.AccountProfileResponse")
+        message_name, candidates = _resolve_charles_proto_type(
+            "/v3/account-profiles/12345678", "GET", "response", "application/x-protobuf", names
+        )
+        self.assertEqual(message_name, "v3.response.AccountProfileResponse")
+        self.assertEqual(candidates, (message_name,))
+
+    def test_charles_proto_type_resolution_matches_new_schema_types_from_route(self):
+        names = ("v2.request.FetchWidgetRequest", "v3.request.FetchAccountProfileRequest")
+        message_name, candidates = _resolve_charles_proto_type(
+            "/v3/account-profiles/12345678", "GET", "request", "application/x-protobuf", names
+        )
+        self.assertEqual(message_name, "v3.request.FetchAccountProfileRequest")
+        self.assertEqual(candidates, (message_name,))
+
+    def test_charles_proto_type_resolution_supports_feature_package_schemas(self):
+        names = ("feature.login.VerifyPhoneRequest", "feature.login.InitiatePhoneLoginRequest")
+        message_name, candidates = _resolve_charles_proto_type(
+            "/v1/login/verify-phone", "POST", "request", "application/x-protobuf", names
+        )
+        self.assertEqual(message_name, "feature.login.VerifyPhoneRequest")
+        self.assertEqual(candidates, (message_name,))
+
+    def test_charles_proto_type_resolution_reports_ambiguous_types(self):
+        names = ("v2.response.AccountProfileResponse", "v3.response.AccountProfileResponse")
+        message_name, candidates = _resolve_charles_proto_type(
+            "/account-profiles/12345678", "GET", "response", "application/x-protobuf", names
+        )
+        self.assertIsNone(message_name)
+        self.assertEqual(set(candidates), set(names))
+
     def test_image_and_pdf_blocks_become_small_refs_and_request_local_content(self):
         image_bytes = io.BytesIO()
         Image.new("RGB", (2, 2), color="blue").save(image_bytes, format="PNG")

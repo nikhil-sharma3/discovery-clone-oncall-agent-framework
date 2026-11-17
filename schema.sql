@@ -48,6 +48,9 @@ CREATE INDEX IF NOT EXISTS idx_agent_memory_text_lookup ON agent_memories(databa
 CREATE INDEX IF NOT EXISTS idx_agent_memory_knowledge_status ON agent_memories(
   database_key, (metadata_json->>'status'), created_at DESC
 ) WHERE memory_type = 'knowledge';
+CREATE INDEX IF NOT EXISTS idx_agent_memory_knowledge_graph ON agent_memories
+  USING gin (metadata_json jsonb_path_ops)
+  WHERE memory_type = 'knowledge';
 
 -- File checksums for tracking schema/playbook/description changes
 CREATE TABLE IF NOT EXISTS schema_file_checksums (
