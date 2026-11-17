@@ -4,9 +4,9 @@ USER root
 WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    git ripgrep jq grep sed findutils coreutils ca-certificates wget \
+    git ripgrep jq grep sed findutils coreutils ca-certificates curl \
     && mkdir -p /etc/apt/keyrings \
-    && wget -qO /etc/apt/keyrings/charles-repo.asc https://www.charlesproxy.com/packages/apt/charles-repo.asc \
+    && curl -fsSL https://www.charlesproxy.com/packages/apt/charles-repo.asc -o /etc/apt/keyrings/charles-repo.asc \
     && echo 'deb [signed-by=/etc/apt/keyrings/charles-repo.asc] https://www.charlesproxy.com/packages/apt/ charles-proxy main' \
         > /etc/apt/sources.list.d/charles.list \
     && apt-get update \

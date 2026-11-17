@@ -526,6 +526,31 @@ def _contains_attachment_metadata(value: Any) -> bool:
     return False
 
 
+def _chls_filename(value: Any) -> str:
+    """Find a CHLS filename in the metadata that accompanies a binary resource."""
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except (TypeError, ValueError):
+            match = re.search(r"(?:filename|title)\s*[:=]\s*[\"']?([^\s\"']+\.chls)\b", value, re.IGNORECASE)
+            return match.group(1) if match else ""
+    if isinstance(value, dict):
+        for key in ("filename", "name", "title"):
+            candidate = str(value.get(key) or "").strip()
+            if _extension(candidate) == ".chls":
+                return unquote(urlsplit(candidate).path).rsplit("/", 1)[-1]
+        for item in value.values():
+            filename = _chls_filename(item)
+            if filename:
+                return filename
+    elif isinstance(value, list | tuple):
+        for item in value:
+            filename = _chls_filename(item)
+            if filename:
+                return filename
+    return ""
+
+
 async def _resolve_linked_resources(session: ClientSession, result: Any) -> Any:
     """Read a bounded number of resources explicitly linked by a tool result."""
     contents = list(_field(result, "content", []) or [])
@@ -576,6 +601,16 @@ async def _resolve_linked_resources(session: ClientSession, result: Any) -> Any:
 def _render_result(result: Any, *, content_store: dict[str, dict[str, str]] | None = None) -> str:  # noqa: C901
     pieces: list[str] = []
     structured = _field(result, "structuredContent")
+    fallback_chls_filename = _chls_filename(structured)
+    if not fallback_chls_filename:
+        fallback_chls_filename = next(
+            (
+                filename
+                for item in _field(result, "content", []) or []
+                if (filename := _chls_filename(_field(item, "text")))
+            ),
+            "",
+        )
     has_binary_content = False
     if structured is not None:
         pieces.append(json.dumps(structured, ensure_ascii=False, default=str))
@@ -615,6 +650,8 @@ def _render_result(result: Any, *, content_store: dict[str, dict[str, str]] | No
                 filename = str(_field(resource, "filename", ""))
                 if not filename:
                     filename = unquote(urlsplit(resource_uri).path).rsplit("/", 1)[-1]
+                if _extension(filename) != ".chls" and fallback_chls_filename:
+                    filename = fallback_chls_filename
                 mime_type = _infer_attachment_mime(mime_type, filename)
                 is_image = mime_type.startswith("image/") or _extension(filename) in _IMAGE_EXTENSIONS
                 if content_store is None:

@@ -7,8 +7,16 @@ ENV PYTHONUNBUFFERED=1 \
 WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    git ripgrep jq grep sed findutils coreutils ca-certificates \
+    git ripgrep jq grep sed findutils coreutils ca-certificates curl \
+    && mkdir -p /etc/apt/keyrings \
+    && curl -fsSL https://www.charlesproxy.com/packages/apt/charles-repo.asc -o /etc/apt/keyrings/charles-repo.asc \
+    && echo 'deb [signed-by=/etc/apt/keyrings/charles-repo.asc] https://www.charlesproxy.com/packages/apt/ charles-proxy main' \
+        > /etc/apt/sources.list.d/charles.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends charles-proxy5 \
     && rm -rf /var/lib/apt/lists/*
+
+ENV CHARLES_CLI_PATH=/usr/bin/charles
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
