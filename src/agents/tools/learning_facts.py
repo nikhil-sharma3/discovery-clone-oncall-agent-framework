@@ -1,7 +1,8 @@
-"""Require source-backed atomic facts before proposing durable knowledge."""
+"""Require cited observations or explicitly labeled inferences for learning proposals."""
 
 import re
 from datetime import datetime, timezone
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -12,15 +13,31 @@ from src.llm.run_context import current_request_context
 class FactCitation(BaseModel):
     tool: str = Field(min_length=1, max_length=100)
     quote: str = Field(
-        min_length=24, max_length=600, description="Short exact excerpt from this tool's successful result."
+        min_length=24,
+        max_length=600,
+        description="Short exact excerpt from the successful tool input or output.",
+    )
+    location: Literal["input", "output"] = Field(
+        default="output",
+        description="Cite input for a query/selector that returned successfully; otherwise cite output.",
     )
 
 
 class LearningFact(BaseModel):
+    kind: Literal["observation", "inference"] = Field(
+        default="observation",
+        description=(
+            "Use observation for directly established evidence. Use inference for a plausible, "
+            "evidence-backed lead that needs human review/verification."
+        ),
+    )
     statement: str = Field(
         min_length=15,
         max_length=500,
-        description="One factual statement directly supported by the citations, with its actual scope.",
+        description=(
+            "One concise observation or explicitly framed inference supported by the citations. Include the "
+            "relevant service, environment/cluster, revision or time scope and evidence limits when they affect interpretation."
+        ),
     )
     evidence: list[FactCitation] = Field(min_length=1, max_length=2)
 
@@ -32,11 +49,22 @@ def grounded_facts(facts):
     if context is None:
         raise ValueError("No investigation evidence is available")
     calls = [*context.request_state.get("_learning_evidence", []), *context.tool_calls_log]
+
+    def contains_input_quote(value, quote: str) -> bool:
+        if isinstance(value, str):
+            return quote in value
+        if isinstance(value, dict):
+            return any(contains_input_quote(item, quote) for item in value.values())
+        if isinstance(value, (list, tuple)):
+            return any(contains_input_quote(item, quote) for item in value)
+        return False
+
     accepted = []
     for value in facts:
         fact = LearningFact.model_validate(value).model_dump()
         citations = []
         for citation in fact["evidence"]:
+            location = citation.get("location", "output")
             match = next(
                 (
                     call
@@ -44,7 +72,11 @@ def grounded_facts(facts):
                     if call.get("tool") == citation["tool"]
                     and not call.get("internal")
                     and not failed_call(call)
-                    and citation["quote"] in str(call.get("output", ""))
+                    and (
+                        citation["quote"] in str(call.get("output", ""))
+                        if location == "output"
+                        else contains_input_quote(call.get("input", {}), citation["quote"])
+                    )
                 ),
                 None,
             )
@@ -78,8 +110,13 @@ def grounded_facts(facts):
                     "namespace",
                     "start",
                     "end",
+                    "from",
+                    "to",
+                    "time_range",
                     "start_time",
                     "end_time",
+                    "start_epoch",
+                    "end_epoch",
                     "time",
                     "run_id",
                     "job_id",
@@ -111,7 +148,12 @@ def grounded_facts(facts):
             commits = re.findall(r"(?:resolved commit:|Commit:)\s*([0-9a-f]{40})", str(match.get("output", "")), re.I)
             if commits:
                 source["resolved_commits"] = sorted(set(commits))
-            citations.append({"tool": citation["tool"], "quote": citation["quote"], "source": source})
+            citations.append({
+                "tool": citation["tool"],
+                "quote": citation["quote"],
+                "location": location,
+                "source": source,
+            })
         accepted.append({"statement": fact["statement"], "evidence": citations})
     if not accepted:
         raise ValueError("At least one evidence-backed fact is required")
@@ -121,12 +163,20 @@ def grounded_facts(facts):
 def facts_content(facts, *, include_quotes=True):
     lines = []
     for fact in facts:
-        lines.append("Fact: " + fact["statement"])
+        if fact.get("kind") == "inference":
+            lines.append("Inference (unverified; human review required): " + fact["statement"])
+        else:
+            lines.append("Fact: " + fact["statement"])
         for citation in fact["evidence"]:
             if include_quotes:
-                lines.append(f"Evidence ({citation['tool']}): {citation['quote']}")
+                lines.append(
+                    f"Evidence ({citation['tool']} {citation.get('location', 'output')}): "
+                    f"{citation['quote']}"
+                )
             else:
-                lines.append("Evidence tool: " + citation["tool"])
+                lines.append(
+                    f"Evidence tool: {citation['tool']} ({citation.get('location', 'output')})"
+                )
             lines.append("Source: " + str(citation["source"]))
     return "\n".join(lines)
 

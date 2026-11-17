@@ -24,7 +24,16 @@ def fingerprint(facts, db_key):
     canonical = []
     for fact in facts:
         citations = [json.dumps(item, sort_keys=True, ensure_ascii=False) for item in fact["evidence"]]
-        canonical.append(json.dumps({"statement": fact["statement"], "evidence": sorted(citations)}, sort_keys=True))
+        canonical.append(
+            json.dumps(
+                {
+                    "kind": fact.get("kind", "observation"),
+                    "statement": fact["statement"],
+                    "evidence": sorted(citations),
+                },
+                sort_keys=True,
+            )
+        )
     payload = json.dumps({"scope": db_key, "facts": sorted(canonical)}, ensure_ascii=False)
     return hashlib.sha256(payload.encode()).hexdigest()
 

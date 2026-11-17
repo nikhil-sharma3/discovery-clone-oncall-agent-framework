@@ -320,6 +320,7 @@ class AgentTeam:
         tool_calls: list[dict],
     ) -> None:
         if not self._memory_enabled:
+            logger.info("[learning] review skipped: database persistence is disabled")
             return
         # Tool calls from collaborators are part of the shared investigation log.
         # Collect evidence names across the team so a CORE-routed answer can learn

@@ -133,6 +133,23 @@ class OrchestratorAgent:
             self._clear_mcp_attachment_store(ctx)
             raise
         report_progress(progress_callback, "routed", f"Planned {len(plan.tasks)} focused agent task(s)")
+        learning_scheduled = False
+
+        def schedule_learning(solution: str) -> None:
+            nonlocal learning_scheduled
+            if learning_scheduled:
+                return
+            learning_scheduled = True
+            try:
+                self._team.schedule_learning_review(
+                    ctx.agent_role,
+                    ctx.query,
+                    solution,
+                    ctx.tool_calls_log,
+                )
+            except Exception as exc:
+                logger.warning("[orchestrator] learning review was not scheduled: %s", exc)
+
         try:
             # Initial investigation, at most the shared budget of research
             # follow-ups, and one tool-free correction before the final audit.
@@ -159,6 +176,7 @@ class OrchestratorAgent:
                         "[orchestrator] empty draft on agent run %d; stopping",
                         agent_run,
                     )
+                    schedule_learning(ctx.draft or "")
                     return self._build_result(
                         ctx,
                         ctx.draft or "No answer produced.",
@@ -184,19 +202,9 @@ class OrchestratorAgent:
                         ctx.request_state,
                         progress_callback=progress_callback,
                     )
-                    # A final answer can still contain independently established
-                    # facts when the overall investigation is blocked or partial.
-                    # The learning pipeline validates each proposed fact against
-                    # successful source evidence and leaves it pending approval.
-                    try:
-                        self._team.schedule_learning_review(
-                            ctx.agent_role,
-                            ctx.query,
-                            accepted_draft,
-                            ctx.tool_calls_log,
-                        )
-                    except Exception as exc:
-                        logger.warning("[orchestrator] learning review was not scheduled: %s", exc)
+                    # The learning pipeline validates proposed facts against
+                    # successful source evidence and leaves them pending approval.
+                    schedule_learning(accepted_draft)
                     return self._build_result(
                         ctx,
                         formatted,
@@ -210,6 +218,7 @@ class OrchestratorAgent:
                 )
 
             logger.error("[orchestrator] verifier exceeded its follow-up budget")
+            schedule_learning(ctx.draft or "")
             return self._build_result(
                 ctx,
                 ctx.draft or "No answer produced.",
@@ -218,6 +227,9 @@ class OrchestratorAgent:
         except Exception as e:
             report_progress(progress_callback, "error", "The investigation hit an error")
             logger.error("process_query error: %s", e, exc_info=True)
+            # Keep independent facts from successful earlier calls even if a
+            # later model/tool step failed or exhausted the research budget.
+            schedule_learning(ctx.draft or "")
             result = self._build_result(
                 ctx,
                 "Sorry, I ran into a problem while answering that. Please try again.",

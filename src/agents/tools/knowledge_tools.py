@@ -52,8 +52,9 @@ class SaveLearningInput(BaseModel):
         min_length=1,
         max_length=3,
         description=(
-            "Only directly observed facts, each with exact investigation-source excerpts. "
-            "No assumptions, hypotheses or unsupported causes."
+            "Cited observations or evidence-backed inferences. Mark uncertain leads as kind='inference' "
+            "and state why they seem plausible, their exact scope, what remains unchecked, and what would verify them. "
+            "Do not present an inference as an established fact."
         ),
     )
 
@@ -170,9 +171,10 @@ def create_knowledge_tools(  # noqa: C901
                 "Propose up to three concise, durable investigation clues from any query type as pending knowledge, "
                 "never a transcript. Prefer service/deployment/pipeline names, working query patterns, code architecture "
                 "facts and useful document references. Do not save transient deployment status, metric values, "
-                "flag variations or one-time outcomes. Each statement needs "
-                "exact quotes from successful investigation tool results. No assumptions, hypotheses, "
-                "unverified root causes or inferred causality. "
+                "flag variations or one-time outcomes as unqualified facts. Evidence-backed leads may be proposed "
+                "as kind='inference' with exact quotes, scope, explicit uncertainty and missing verification. "
+                "Each statement needs exact quotes from successful investigation tool results. No unsupported "
+                "speculation or inferred root causes. "
                 "The factual-support check must pass; approval is still required through PATCH /learnings/<id>."
             ),
             func=save_learning,

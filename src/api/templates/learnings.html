@@ -251,9 +251,14 @@
     if (provenance.observed_at) panel.append(node("p", "Evidence observed: " + date(provenance.observed_at), "detail-meta"));
     const facts = Array.isArray(provenance.facts) ? provenance.facts.filter(fact => fact && typeof fact === "object") : [];
     if (facts.length) {
-      panel.append(node("h3", "Facts & supporting evidence"));
+      panel.append(node("h3", "Proposal details & supporting evidence"));
       for (const fact of facts) {
         const card = node("section", undefined, "fact");
+        if (fact.kind === "inference") {
+          card.append(node("div", "Inference · unverified; review before approval", "tool"));
+        } else {
+          card.append(node("div", "Observed fact", "tool"));
+        }
         card.append(node("p", fact.statement || ""));
         for (const citation of (Array.isArray(fact.evidence) ? fact.evidence : []).filter(item => item && typeof item === "object")) {
           card.append(node("div", citation.tool || "Source", "tool"), node("blockquote", citation.quote || ""));
