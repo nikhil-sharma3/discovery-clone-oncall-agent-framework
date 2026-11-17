@@ -11,8 +11,13 @@ import io
 import json
 import logging
 import mimetypes
+import os
 import re
+import shutil
+import subprocess
+import tempfile
 import threading
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from urllib.parse import unquote, urlsplit
@@ -472,7 +477,7 @@ _SUPPORTED_MCP_FILE_EXTENSIONS = {
     ".xls", ".xlsx", ".xla", ".xlb", ".xlc", ".xlm", ".xlt", ".xlw", ".yaml", ".yml",
     ".html", ".htm", ".sql", ".py", ".go", ".rs", ".sh", ".diff", ".patch", ".log",
     ".har", ".jsonl", ".ndjson", ".toml", ".ini", ".conf", ".cfg", ".properties",
-    ".proto", ".graphql", ".gql", ".ipynb",
+    ".proto", ".graphql", ".gql", ".ipynb", ".chls",
 }
 _PIL_FORMAT_MIME_TYPES = {
     "PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp", "GIF": "image/gif",
@@ -661,6 +666,12 @@ def _store_mcp_content(
             filename = _image_filename(filename, mime_type)
     elif not _is_supported_mcp_file(mime_type, filename):
         return f"[MCP returned an unsupported binary attachment type: {mime_type or 'unknown'}]"
+    elif _extension(filename) == ".chls":
+        raw, error = _convert_charles_session(raw)
+        if error:
+            return error
+        mime_type = "application/xml"
+        filename = f"{filename.rsplit('.', 1)[0]}.xml"
 
     # Content-addressed keys let repeated agent reads reuse the same bytes.
     image_id = hashlib.sha256(raw).hexdigest()[:24]
@@ -675,6 +686,42 @@ def _store_mcp_content(
         "kind": "image" if is_image else "file",
     }
     return f"{_MCP_CONTENT_REF_PREFIX}{image_id}]"
+
+
+def _convert_charles_session(raw: bytes) -> tuple[bytes, str]:
+    """Convert a native Charles session to XML using Charles' supported CLI."""
+    executable = os.environ.get("CHARLES_CLI_PATH") or shutil.which("charles")
+    if not executable:
+        return b"", (
+            "[CHLS session could not be decoded: Charles CLI is not installed. "
+            "Install Charles and expose its `charles` command, or export the session as XML/HAR.]"
+        )
+    try:
+        with tempfile.TemporaryDirectory(prefix="chls-convert-") as directory:
+            source = Path(directory) / "capture.chls"
+            target = Path(directory) / "capture.xml"
+            source.write_bytes(raw)
+            result = subprocess.run(
+                [executable, "convert", str(source), str(target)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                timeout=20,
+                check=False,
+            )
+            if result.returncode != 0 or not target.is_file():
+                return b"", "[CHLS session could not be decoded by the Charles converter.]"
+            if target.stat().st_size > _MAX_MCP_IMAGE_BYTES:
+                return b"", "[Converted CHLS session omitted: XML exceeds the 10 MB attachment limit]"
+            converted = target.read_bytes()
+            if not converted:
+                return b"", "[CHLS session conversion produced an empty XML document.]"
+            return converted, ""
+    except subprocess.TimeoutExpired:
+        return b"", "[CHLS session conversion timed out after 20 seconds.]"
+    except OSError as exc:
+        logger.info("Charles session conversion failed (%s)", type(exc).__name__)
+        return b"", "[CHLS session could not be converted; check the configured Charles CLI.]"
 
 
 def _decode_mcp_attachment(data: str) -> tuple[bytes, str]:

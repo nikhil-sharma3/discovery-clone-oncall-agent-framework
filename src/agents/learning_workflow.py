@@ -138,7 +138,8 @@ async def _review_learning(
         await Runner.run(
             knowledge_agent,
             (
-                "Extract up to three concise, reusable observations or explicitly labeled "
+                "Extract up to three distinct reusable learning entries, each containing up to three concise "
+                "observations or explicitly labeled "
                 "inferences supported by successful source evidence. Learning is query-type "
                 "agnostic, but prefer information that will make future investigations "
                 "faster: service/deployment/pipeline/resource names and mappings; "
@@ -151,7 +152,7 @@ async def _review_learning(
                 "document they revealed. A time-scoped observation may be proposed only "
                 "when it captures a reusable investigation attempt or limitation, with "
                 "the exact scope and caveat preserved for human review. "
-                "Propose at most three short facts "
+                "Propose at most three short facts per entry "
                 "with only the source excerpts needed to establish them; never save the investigation transcript. "
                 "Keep each proposal reviewable: include the exact service/resource and environment, cluster, "
                 "namespace, project, revision, or time window when relevant, plus what was checked and "
@@ -180,7 +181,8 @@ async def _review_learning(
                 "authoritative inventory or explicitly complete search for the exact scope. Such bounded "
                 "observations/inferences may help the reviewer evaluate a lead and see the next source to "
                 "check. If so, "
-                "call save_learning exactly once. A blocked or incomplete investigation "
+                "call save_learning once for each distinct entry, up to three times total. Keep related facts "
+                "together and do not split one topic across entries. A blocked or incomplete investigation "
                 "may still have established independent facts or supported leads; save only cited facts "
                 "and clearly labeled inferences, "
                 "never the unresolved conclusion. Otherwise do not call save_learning. "
@@ -193,7 +195,7 @@ async def _review_learning(
                 f"Evidence:\n{json.dumps(evidence, ensure_ascii=False)}"
             ),
             context=context,
-            max_turns=3,
+            max_turns=8,
             hooks=hooks,
         )
         save_results = [

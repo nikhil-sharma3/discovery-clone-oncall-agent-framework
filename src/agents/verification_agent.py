@@ -153,6 +153,11 @@ class VerificationAgent:
         return draft if blocker.casefold() in draft.casefold() else draft + "\n\n" + blocker
 
     def _run_critic(self, ctx: AgentContext, draft: str, followups_remaining: int) -> dict[str, Any]:
+        may_research = (
+            followups_remaining > 0
+            and not ctx.request_state.get("_research_budget_exhausted")
+            and not (ctx.verifications and ctx.verifications[-1].get("correction_only"))
+        )
         message = build_verification_message(
             query=ctx.query,
             agent_role=ctx.agent_role,
@@ -160,20 +165,24 @@ class VerificationAgent:
                 tuple(role for role in _TEAM_AGENTS if role != ctx.agent_role)
                 + (("knowledge",) if documentation_enabled(ctx.request_state) else ())
             ),
-            direct_tools=self._format_tool_catalog(
-                "verification",
-                blocked_mcp_tools=ctx.request_state.get("_mcp_blocked_tools", set()),
-                blocked_providers=ctx.request_state.get("_mcp_blocked_providers", set()),
-                allow_documentation=documentation_enabled(ctx.request_state),
-                selected_tools=(
-                    set(ctx.request_state.get("_mcp_activated_tools", set()))
-                    | {
-                        name
-                        for selected in ctx.request_state.get("_mcp_tool_selection", {}).values()
-                        if isinstance(selected, (set, list, tuple))
-                        for name in selected
-                    }
-                ),
+            direct_tools=(
+                self._format_tool_catalog(
+                    "verification",
+                    blocked_mcp_tools=ctx.request_state.get("_mcp_blocked_tools", set()),
+                    blocked_providers=ctx.request_state.get("_mcp_blocked_providers", set()),
+                    allow_documentation=documentation_enabled(ctx.request_state),
+                    selected_tools=(
+                        set(ctx.request_state.get("_mcp_activated_tools", set()))
+                        | {
+                            name
+                            for selected in ctx.request_state.get("_mcp_tool_selection", {}).values()
+                            if isinstance(selected, (set, list, tuple))
+                            for name in selected
+                        }
+                    ),
+                )
+                if may_research
+                else "No additional tools are available for verification. Use only the evidence already gathered."
             ),
             followups_remaining=followups_remaining,
             maximum_followups=self._maximum,
@@ -184,11 +193,6 @@ class VerificationAgent:
             draft=draft,
         )
         try:
-            may_research = (
-                followups_remaining > 0
-                and not ctx.request_state.get("_research_budget_exhausted")
-                and not (ctx.verifications and ctx.verifications[-1].get("correction_only"))
-            )
             research_tools = [
                 tool for tool in getattr(self._agent, "tools", [])
                 if may_research and knowledge_source_enabled(tool.name, ctx.request_state)

@@ -4,11 +4,18 @@ USER root
 WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    git ripgrep jq grep sed findutils coreutils ca-certificates \
+    git ripgrep jq grep sed findutils coreutils ca-certificates wget \
+    && mkdir -p /etc/apt/keyrings \
+    && wget -qO /etc/apt/keyrings/charles-repo.asc https://www.charlesproxy.com/packages/apt/charles-repo.asc \
+    && echo 'deb [signed-by=/etc/apt/keyrings/charles-repo.asc] https://www.charlesproxy.com/packages/apt/ charles-proxy main' \
+        > /etc/apt/sources.list.d/charles.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends charles-proxy5 \
     && rm -rf /var/lib/apt/lists/*
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
+    CHARLES_CLI_PATH=/usr/bin/charles \
     HOME=/tmp
 
 COPY requirements.txt .

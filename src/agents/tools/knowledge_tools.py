@@ -168,7 +168,7 @@ def create_knowledge_tools(  # noqa: C901
         ToolDef(
             name="save_learning",
             description=(
-                "Propose up to three concise, durable investigation clues from any query type as pending knowledge, "
+                "Propose up to three concise, durable investigation facts per pending entry from any query type, "
                 "never a transcript. Prefer service/deployment/pipeline names, working query patterns, code architecture "
                 "facts and useful document references. Do not save transient deployment status, metric values, "
                 "flag variations or one-time outcomes as unqualified facts. Evidence-backed leads may be proposed "

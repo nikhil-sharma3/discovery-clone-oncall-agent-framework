@@ -75,7 +75,7 @@ class KnowledgeAgent:
         tools = [tool for tool in tools if agent_role in tool.agent_roles]
         self._tool_defs = tools
         quotas = configured_quotas(config, [tool.name for tool in tools])
-        quotas["save_learning"] = (1, "learning_saves", "learning save")
+        quotas["save_learning"] = (3, "learning_saves", "learning saves")
 
         self._agent: Agent = build_tool_agent(
             name="knowledge",
