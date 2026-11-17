@@ -40,16 +40,16 @@ podman compose up --build
 
 Open [http://localhost:8080/playground](http://localhost:8080/playground). Health is at [http://localhost:8080/healthz](http://localhost:8080/healthz); API and tool catalog are available at `/query` and `/tools`. Stop with `podman compose down`.
 
-### Optional local PostgreSQL
+### Local playground with persistent learning storage
 
-Instead of PP Aurora, set `DATABASE_ENABLED: true`, `POSTGRES_HOST: postgres`, `POSTGRES_SSL_MODE: disable` in `configs/default.yaml`, and set `POSTGRES_PASSWORD` in `.env`. Start the database and wait for it to become healthy, then start the app:
+Use the playground Compose override to run an isolated pgvector database in a named Podman volume. This keeps local learning and approval data off PP Aurora:
 
 ```bash
-podman compose --profile database up -d postgres
-podman compose up --build -d agent
+# Add POSTGRES_PASSWORD to .env
+podman compose -f compose.yaml -f compose.playground.yaml up -d
 ```
 
-The database volume persists across restarts. Use `podman compose down -v` only when you want to delete it and its data.
+Set `POSTGRES_PASSWORD` in `.env` before starting. The override bind-mounts the current source tree, so code and UI edits are picked up by rebuilding/restarting the agent container without baking local config into the image. If the local agent image does not exist yet, build it once with `podman compose build agent`. Open [http://localhost:8080/playground](http://localhost:8080/playground), review proposals at `/learnings/review`, and explore either graph at `/learnings/graph`. The local database uses the persistent `playground-learning-data` volume. Use `podman compose -f compose.yaml -f compose.playground.yaml down -v` only when you want to delete that volume and its data.
 
 ## Environment values
 
@@ -75,8 +75,9 @@ Put credentials only in `.env` locally or inject them from Vault in deployment. 
 
 ## Playground and learning review
 
-- **Playground:** `/playground`. Submit a query, follow up in the same thread, and inspect progress and run details.
+- **Playground:** `/playground`. CORE automatically routes each query; there is no manual specialist selector. Submit a query, follow up in the same thread, and inspect progress and run details.
 - **Learning review:** `/learnings/review`. With PostgreSQL enabled, investigations can propose concise reusable knowledge from successful tool evidence or exact user prompts and follow-ups. User-provided claims remain attributed, pending inferences until approved. Review proposals and approve or reject them here; approved entries can inform later investigations. The service learns durable clues such as service/pipeline names, working Coralogix/EKS query patterns, architecture, flag meanings, and useful document references—not unsupported root-cause guesses or naked transient values.
+- **Graphs:** `/learnings/graph` switches between the learning graph and code index graph. The learning graph shows approved, evidence-checked facts with their citations. The code index graph is generated from cached repository source at a resolved commit, with file/symbol relationships and compact summaries from source docstrings and comments; it does not require learning approval. Both views support search, filtering, selection, drag, and zoom.
 - If the review page reports database disabled, enable/configure PostgreSQL and restart the service.
 
 ## Charles session and protobuf support

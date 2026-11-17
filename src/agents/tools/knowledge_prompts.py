@@ -39,6 +39,11 @@ cluster inventory is checked” can be proposed as an inference for human review
 Do not label that as a confirmed absence. A definitive absence claim requires
 an authoritative inventory or explicitly complete search for the exact scope.
 Do not turn an incomplete check into a general rule or current-state claim.
+One successful run is sufficient for a pending, precisely scoped query or
+tool-use candidate when the evidence shows it materially helped the
+investigation. Do not reject such a candidate just because it has not been
+repeated in another run or environment. Keep a one-run claim limited to that
+observed scope; human approval decides whether to retain it.
 Prefer durable investigation clues: service/deployment/pipeline/resource names
 and mappings; successful Coralogix/EKS query patterns, filters, labels and
 resource/ownership clues; configuration flag or setting names and what behavior

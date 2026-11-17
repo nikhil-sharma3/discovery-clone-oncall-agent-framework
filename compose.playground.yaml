@@ -1,0 +1,32 @@
+services:
+  playground-db:
+    image: docker.io/pgvector/pgvector:pg16
+    mem_limit: 512m
+    environment:
+      POSTGRES_DB: agent
+      POSTGRES_USER: agent
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - playground-learning-data:/var/lib/postgresql/data
+      - ./schema.sql:/docker-entrypoint-initdb.d/001-schema.sql:ro,Z
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
+  agent:
+    depends_on:
+      playground-db:
+        condition: service_healthy
+    environment:
+      CORE_ONCALL_AGENT_DB_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - ./src:/app/src:ro,z
+      - ./schema.sql:/app/schema.sql:ro,z
+      - ./configs/local-playground.yaml:/app/configs/default.yaml:ro,z
+
+volumes:
+  playground-learning-data:

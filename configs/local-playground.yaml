@@ -1,0 +1,7 @@
+# Local-only playground settings. Secrets stay in the environment / .env file.
+DATABASE_ENABLED: true
+POSTGRES_HOST: playground-db
+POSTGRES_PORT: 5432
+POSTGRES_DB: agent
+POSTGRES_USER: agent
+POSTGRES_SSL_MODE: disable

@@ -24,9 +24,9 @@ _NON_EVIDENCE_TOOLS = {
     "resolve_runtime_scope",
 }
 
-_MAX_LEARNING_EVIDENCE = 8
-_MAX_LEARNING_INPUT_CHARS = 2_500
-_MAX_LEARNING_OUTPUT_CHARS = 1_200
+_MAX_LEARNING_EVIDENCE = 16
+_MAX_LEARNING_INPUT_CHARS = 4_000
+_MAX_LEARNING_OUTPUT_CHARS = 2_400
 
 
 def _has_pinned_code_read(evidence: list[dict]) -> bool:
@@ -203,7 +203,7 @@ async def _review_learning(
         await Runner.run(
             knowledge_agent,
             (
-                "Extract up to three distinct reusable learning entries, each containing up to three concise "
+                "Extract up to five distinct reusable learning entries, each containing up to three concise "
                 "observations or explicitly labeled inferences supported by successful source evidence or exact "
                 "user-authored prompts/follow-ups. Learning is query-type "
                 "agnostic, but prefer information that will make future investigations "
@@ -215,8 +215,11 @@ async def _review_learning(
                 "transient outcomes as unqualified durable facts, such as a deployment's "
                 "current status, a metric value, a flag's current variation, or a one-time "
                 "incident result. Prefer the reusable identifier, query, code path, or "
-                "document they revealed. A time-scoped observation may be proposed only "
-                "when it captures a reusable investigation attempt or limitation, with "
+                "document they revealed. A single successful run can justify a pending, precisely scoped "
+                "query or tool-use learning; do not require a second run, another environment, or proof of "
+                "universal reliability. When reuse is plausible but unproven, state that it worked in this run "
+                "and preserve the exact scope instead of suppressing the candidate. A time-scoped observation "
+                "may be proposed when it captures a useful investigation attempt or limitation, with "
                 "the exact scope and caveat preserved for human review. "
                 "Propose at most three short facts per entry "
                 "with only the source excerpts needed to establish them; never save the investigation transcript. "
@@ -239,19 +242,23 @@ async def _review_learning(
                 "Do not propose unsupported speculation or inferred root causes. "
                 "Cite each fact with an exact quote, tool name, "
                 "and location (input or output). A successful tool input may establish reusable query "
-                "syntax or selectors, but by itself does not prove returned data or runtime state. "
+                "syntax or selectors, but by itself does not prove returned data or runtime state. When a "
+                "successful tool call materially helped answer or narrow this investigation, prefer proposing a "
+                "scoped pending candidate over omitting it. Cite input for the query and output for claims about "
+                "returned results; keep each statement limited to what its excerpts establish. "
                 "An empty metric result or partial listing may be proposed only as a scoped observation or "
                 "inference (which exact query/listing returned no match, for which scope and time) with an "
                 "explicit caveat that it does not establish absence. A definitive absence claim requires an "
                 "authoritative inventory or explicitly complete search for the exact scope. Such bounded "
                 "observations/inferences may help the reviewer evaluate a lead and see the next source to "
-                "check. If so, "
-                "call save_learning once for each distinct entry, up to three times total. Keep related facts "
+                "check. If a successful tool call materially helped answer or narrow the investigation, "
+                "call save_learning for at least one concise candidate, even when the method was used only once. "
+                "Call it once for each distinct entry, up to five times total. Keep related facts "
                 "together and do not split one topic across entries. A blocked or incomplete investigation "
                 "may still have established independent facts or supported leads; save only cited facts "
                 "and clearly labeled inferences, "
-                "never the unresolved conclusion. Otherwise do not call save_learning unless the pinned-code "
-                "rule below applies. "
+                "never the unresolved conclusion. Do not suppress a useful, properly scoped candidate merely "
+                "because it has not been independently repeated; human review decides whether to retain it. "
                 "Do not search again or save tool failures, transient runtime values, "
                 "unsupported speculation or hedge-only conclusions presented as facts. Do not search "
                 "documentation or call other tools; exact "

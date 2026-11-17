@@ -182,12 +182,15 @@ def create_knowledge_tools(  # noqa: C901
         ToolDef(
             name="save_learning",
             description=(
-                "Propose up to three concise, durable investigation facts per pending entry from any query type, "
+                "Propose up to three concise investigation facts per pending entry from any query type, "
                 "never a transcript. Prefer service/deployment/pipeline names, successful Coralogix/EKS query patterns, "
                 "resource/ownership clues, configuration flags and what they control, code architecture facts and "
                 "useful document references. Do not save transient deployment status, metric values, "
                 "flag variations or one-time outcomes as unqualified facts. Evidence-backed leads may be proposed "
                 "as kind='inference' with exact quotes, scope, explicit uncertainty and missing verification. "
+                "A useful method observed in one successful run may be proposed as a pending, scope-limited "
+                "candidate; repeated runs are not required. When the investigation materially used successful "
+                "tool evidence, prefer a reviewable candidate over omitting the learning. "
                 "Add only a few specific graph entities (service, repository, symbol, flag, resource, query pattern) "
                 "and cited relationships when they are directly supported by the same fact; they connect related "
                 "approved facts for one-hop retrieval and are not separate evidence. Leave them empty when unsure. "

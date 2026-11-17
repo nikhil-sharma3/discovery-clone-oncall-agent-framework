@@ -411,6 +411,166 @@ class LearningRepository(PostgresMemoryRepository):
         ]
         return learnings, total
 
+    def knowledge_graph_snapshot(  # noqa: C901
+        self,
+        db_key: str | None = None,
+        limit: int = 2000,
+        max_nodes: int = 250,
+        max_edges: int = 500,
+    ) -> dict[str, Any]:
+        """Return a bounded graph assembled only from approved, evidence-checked learnings."""
+        limit = self._bounded_limit(limit, maximum=5000)
+        max_nodes = max(1, min(int(max_nodes), 500))
+        max_edges = max(1, min(int(max_edges), 1000))
+        filters = [
+            AgentMemory.memory_type == "knowledge",
+            AgentMemory.metadata_json["status"].astext == "approved",
+            AgentMemory.metadata_json["evidence_checked"].astext == "true",
+        ]
+        if db_key:
+            filters.append(AgentMemory.database_key == db_key)
+
+        with self._session() as session:
+            total = session.scalar(
+                select(func.count()).select_from(AgentMemory).where(*filters)
+            ) or 0
+            rows = session.execute(
+                select(
+                    AgentMemory.memory_id,
+                    AgentMemory.question,
+                    AgentMemory.created_at,
+                    AgentMemory.metadata_json,
+                )
+                .where(*filters)
+                .order_by(AgentMemory.created_at.desc())
+                .limit(limit)
+            ).all()
+
+        nodes: dict[str, dict[str, Any]] = {}
+        edges: dict[tuple[str, str, str], dict[str, Any]] = {}
+
+        def add_reference(target: dict[str, Any], reference: dict[str, Any]) -> None:
+            current = target["facts"]
+            if not any(
+                item["memory_id"] == reference["memory_id"]
+                and item["statement"] == reference["statement"]
+                for item in current
+            ):
+                target["count"] += 1
+                if len(current) < 5:
+                    current.append(reference)
+
+        for row in rows:
+            metadata = row.metadata_json or {}
+            raw_facts = metadata.get("facts", [])
+            if not isinstance(raw_facts, list):
+                continue
+            title = row.question or "(untitled learning)"
+            created_at = row.created_at.isoformat() if row.created_at else None
+            memory_id = str(row.memory_id)
+            for fact in raw_facts:
+                if not isinstance(fact, dict):
+                    continue
+                statement = str(fact.get("statement") or "").strip()
+                if not statement:
+                    continue
+                sources = []
+                for citation in fact.get("evidence", []):
+                    if not isinstance(citation, dict):
+                        continue
+                    source = citation.get("source") or {}
+                    if not isinstance(source, dict):
+                        continue
+                    source_ref = {
+                        key: source[key]
+                        for key in (
+                            "owner",
+                            "repo",
+                            "path",
+                            "ref",
+                            "resolved_commits",
+                            "url",
+                            "project",
+                            "service",
+                            "environment",
+                            "cluster_name",
+                            "namespace",
+                        )
+                        if key in source
+                    }
+                    if source_ref and source_ref not in sources:
+                        sources.append(source_ref)
+                reference = {
+                    "memory_id": memory_id,
+                    "title": title,
+                    "statement": statement,
+                    "created_at": created_at,
+                    "sources": sources[:3],
+                }
+                fact_entities = fact.get("entities", [])
+                if not isinstance(fact_entities, list):
+                    fact_entities = []
+                local_entities = {}
+                for entity in fact_entities:
+                    if not isinstance(entity, dict) or not entity.get("name") or not entity.get("kind"):
+                        continue
+                    kind = str(entity["kind"])
+                    name = " ".join(str(entity["name"]).split())
+                    entity_key = f"{kind}:{name.casefold()}"
+                    local_name_key = name.casefold()
+                    local_entities.setdefault(local_name_key, entity_key)
+                    node = nodes.setdefault(
+                        entity_key,
+                        {
+                            "id": entity_key,
+                            "name": name,
+                            "kind": kind,
+                            "count": 0,
+                            "facts": [],
+                        },
+                    )
+                    add_reference(node, reference)
+                for relation in fact.get("relations", []):
+                    if not isinstance(relation, dict):
+                        continue
+                    subject_name = str(relation.get("subject") or "").strip().casefold()
+                    object_name = str(relation.get("object") or "").strip().casefold()
+                    predicate = str(relation.get("predicate") or "").strip()
+                    subject, object_ = local_entities.get(subject_name), local_entities.get(object_name)
+                    if not subject or not object_ or not predicate:
+                        continue
+                    edge_key = (subject, predicate, object_)
+                    edge = edges.setdefault(
+                        edge_key,
+                        {
+                            "source": subject,
+                            "target": object_,
+                            "predicate": predicate,
+                            "count": 0,
+                            "facts": [],
+                        },
+                    )
+                    add_reference(edge, reference)
+
+        ranked_nodes = sorted(nodes.values(), key=lambda item: (-item["count"], item["name"].casefold()))
+        selected_nodes = ranked_nodes[:max_nodes]
+        selected_node_ids = {node["id"] for node in selected_nodes}
+        ranked_edges = sorted(edges.values(), key=lambda item: (-item["count"], item["predicate"]))
+        selected_edges = [
+            edge
+            for edge in ranked_edges
+            if edge["source"] in selected_node_ids and edge["target"] in selected_node_ids
+        ][:max_edges]
+        return {
+            "approved_learnings": int(total),
+            "scanned_learnings": len(rows),
+            "truncated": int(total) > len(rows)
+            or len(nodes) > len(selected_nodes)
+            or len(ranked_edges) > len(selected_edges),
+            "nodes": selected_nodes,
+            "edges": selected_edges,
+        }
+
     def delete_learning(self, memory_id: str) -> bool:
         with self._transaction() as session:
             result = session.execute(

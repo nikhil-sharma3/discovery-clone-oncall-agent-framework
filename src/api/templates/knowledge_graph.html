@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f4f3ef"><title>CORE · Code knowledge graph</title>
+  <style>
+    :root{color-scheme:light;--ink:#192521;--muted:#68746e;--line:#dfe4df;--paper:#f4f3ef;--green:#176b55;--lime:#d7f06a}
+    *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 12% 0%,rgb(215 240 106 / 24%),transparent 34rem),var(--paper);color:var(--ink);font:14px/1.5 Inter,ui-sans-serif,system-ui,sans-serif}
+    button,input,select{font:inherit}.shell{width:min(1440px,calc(100% - 36px));margin:auto;padding:26px 0 42px}
+    .topbar{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:35px}.brand{display:flex;align-items:center;gap:11px;font-weight:760}
+    .brand-mark{display:grid;width:34px;height:34px;place-items:center;border-radius:11px;background:var(--ink);color:var(--lime)}
+    nav{display:flex;gap:5px}nav a{padding:8px 11px;border-radius:9px;color:var(--green);font-size:13px;text-decoration:none}nav a[aria-current]{background:var(--ink);color:white}
+    .eyebrow{margin:0 0 8px;color:var(--green);font-size:11px;font-weight:750;letter-spacing:.12em;text-transform:uppercase}
+    h1{margin:0;font-size:clamp(32px,4vw,46px);line-height:1.05;letter-spacing:-.05em}.intro{max-width:800px;margin-bottom:22px}.intro p:last-child{color:var(--muted);margin:12px 0 0}
+    .toolbar{display:flex;align-items:end;gap:10px;margin:20px 0 13px}.field{display:grid;gap:5px}#repository-field[hidden]{display:none}label{color:#526159;font-size:11px;font-weight:700}
+    input,select,button{min-height:40px;border:1px solid var(--line);border-radius:9px;background:#fff;color:var(--ink);padding:0 11px}
+    input{width:min(370px,45vw)}button{cursor:pointer;font-weight:650}button:hover{border-color:#9fb9a7;background:#f8fbf7}
+    .refresh{background:var(--green);color:white;border-color:var(--green)}.refresh:hover:not(:disabled){background:#11533f;border-color:#11533f;color:white}.refresh:focus-visible{outline:3px solid #a5c9b3;outline-offset:2px}.refresh:disabled{cursor:wait;opacity:.72}.status{flex:1;color:var(--muted);font-size:12px;text-align:right}
+    .layout{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:14px}.panel{min-width:0;border:1px solid var(--line);border-radius:17px;background:#fff;box-shadow:0 15px 44px rgb(32 47 39 / 7%);overflow:hidden}
+    .graph-wrap{position:relative;min-height:640px}svg{display:block;width:100%;height:640px;background:radial-gradient(circle at 50% 45%,#fff,#fbfcfa 70%);touch-action:none}
+    .edge{stroke:#c8d4ca;stroke-width:1.5;marker-end:url(#arrow);cursor:pointer}.edge-label{fill:#65736a;font-size:10px;paint-order:stroke;stroke:#fff;stroke-width:4px;pointer-events:none}
+    .node{cursor:grab}.node:active{cursor:grabbing}.node circle{stroke:#fff;stroke-width:2px;filter:drop-shadow(0 2px 4px rgb(20 40 30 / 18%))}.node text{fill:#233129;font-size:11px;font-weight:650;paint-order:stroke;stroke:#fff;stroke-width:4px;pointer-events:none}.node.selected circle{stroke:#192521;stroke-width:3px}
+    .empty{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;padding:28px;text-align:center;color:var(--muted)}.empty[hidden]{display:none}.empty h2{color:var(--ink);margin:0 0 7px;font-size:18px}.empty p{max-width:430px;margin:0}.empty a,.detail a{color:var(--green);font-weight:650}
+    .side{padding:18px}.side h2{margin:0 0 12px;font-size:15px}.legend{display:flex;flex-wrap:wrap;gap:9px;padding-bottom:15px;border-bottom:1px solid #edf0ed}.legend-item{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:10px}.dot{width:8px;height:8px;border-radius:50%}
+    .detail{margin-top:15px}.detail-empty{color:#89938d;font-size:12px}.detail h3{margin:0 0 4px;font-size:18px;line-height:1.25;overflow-wrap:anywhere}
+    .kind{display:inline-block;margin:2px 0 9px;padding:4px 8px;border-radius:999px;background:#eaf4ef;color:var(--green);font-size:10px;font-weight:750;text-transform:uppercase}
+    .fact-card{padding:10px 0;border-top:1px solid #edf0ed}.fact-title{margin:0 0 5px;color:var(--muted);font-size:10px;font-weight:700;text-transform:uppercase}.fact-text{margin:0;color:#344139;font-size:12px}
+    .source{margin:6px 0 0;color:#829087;font:10px/1.5 ui-monospace,monospace;overflow-wrap:anywhere}.footer{display:flex;justify-content:space-between;gap:12px;margin-top:14px;color:#89938d;font-size:11px}
+    @media(max-width:900px){.layout{grid-template-columns:1fr}.graph-wrap,svg{min-height:500px;height:500px}.side{min-height:260px}}
+    @media(max-width:600px){.shell{width:calc(100% - 22px);padding-top:18px}.topbar{align-items:flex-start;flex-direction:column;margin-bottom:25px}nav{flex-wrap:wrap}.toolbar{align-items:stretch;flex-wrap:wrap}.field:first-child{flex:1 1 100%}input{width:100%}.status{flex:1 1 100%;order:2;text-align:left}.refresh{order:1}}
+  </style>
+</head>
+<body>
+<main class="shell">
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark">C</span><span>CORE On-call Agent</span></div>
+    <nav aria-label="Workbench">
+      <a href="{{ request.script_root }}/playground">Playground</a>
+      <a href="{{ request.script_root }}/learnings/review">Learnings</a>
+      <a href="{{ request.script_root }}/learnings/graph" aria-current="page">Code graph</a>
+    </nav>
+  </header>
+  <section class="intro"><p class="eyebrow">Code index and approved learning</p><h1>Explore connected knowledge.</h1>
+    <p>Switch between a commit-aware code index built from cached source and the approved learning graph. Code index entries need no learning approval; reusable learnings remain gated by review.</p>
+  </section>
+  <form class="toolbar" id="filters">
+    <div class="field"><label for="graph-mode">Graph</label><select id="graph-mode"><option value="learning">Learning graph</option><option value="code_index">Code index graph</option></select></div>
+    <div class="field" id="repository-field" hidden><label for="repository">Repository</label><select id="repository"><option value="">Loading repositories…</option></select></div>
+    <div class="field"><label for="search">Find a node</label><input id="search" type="search" placeholder="Search services, symbols, flags…"></div>
+    <div class="field"><label for="kind">Entity type</label><select id="kind"><option value="">All types</option></select></div>
+    <button class="refresh" id="refresh" type="button">Refresh graph</button><span class="status" id="status" role="status" aria-live="polite">Loading graph…</span>
+  </form>
+  <section class="layout" aria-label="Interactive knowledge graph">
+    <div class="panel graph-wrap">
+      <svg id="graph" viewBox="0 0 1100 700" role="img" aria-label="Interactive code index or learning graph">
+        <defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 z" fill="#aab9ad"></path></marker></defs>
+        <g id="viewport"><g id="edges"></g><g id="nodes"></g></g>
+      </svg>
+      <div class="empty" id="empty" hidden><div><h2 id="empty-title">No graph entries yet</h2>
+        <p id="empty-copy">Choose a graph to explore.</p>
+        <p id="empty-review" style="margin-top:12px"><a href="{{ request.script_root }}/learnings/review">Review learning proposals</a></p></div></div>
+    </div>
+    <aside class="panel side" aria-label="Selected graph item"><h2>Graph details</h2><div class="legend" id="legend"></div>
+      <div class="detail" id="detail"><p class="detail-empty">Select a node or relationship to inspect its summary and source revision.</p></div></aside>
+  </section>
+  <footer class="footer"><span id="graph-note">Only approved, evidence-checked learnings appear here.</span><span id="updated">—</span></footer>
+</main>
+<script>
+  const ns = "http://www.w3.org/2000/svg";
+  const colors = {service:"#176b55",repository:"#526b91",file:"#387c8c",symbol:"#6d5c9c",package:"#6d5c9c",endpoint:"#b46b29",config_flag:"#b24646",query_pattern:"#527a43",cluster:"#806849",resource:"#a0557c",concept:"#60716b",document:"#758239"};
+  const graph = document.getElementById("graph"), viewport = document.getElementById("viewport");
+  const edgesLayer = document.getElementById("edges"), nodesLayer = document.getElementById("nodes");
+  const detail = document.getElementById("detail"), status = document.getElementById("status"), empty = document.getElementById("empty");
+  const search = document.getElementById("search"), kindSelect = document.getElementById("kind");
+  const graphMode = document.getElementById("graph-mode"), repositoryField = document.getElementById("repository-field"), repositorySelect = document.getElementById("repository");
+  let snapshot = {nodes:[],edges:[]}, positions = new Map(), selectedId = null;
+  let zoom = 1, panX = 0, panY = 0, pointerState = null;
+  function svg(name, attrs={}) { const element=document.createElementNS(ns,name); for(const [key,value] of Object.entries(attrs)) element.setAttribute(key,String(value)); return element; }
+  function displayDetail(item,isEdge=false) {
+    detail.replaceChildren();
+    const heading=document.createElement("h3"), badge=document.createElement("span"); badge.className="kind";
+    if(isEdge){const a=snapshot.nodes.find(node=>node.id===item.source)?.name||item.source;const b=snapshot.nodes.find(node=>node.id===item.target)?.name||item.target;heading.textContent=a+" → "+b;badge.textContent=item.predicate.replaceAll("_"," ");}
+    else{heading.textContent=item.name;badge.textContent=item.kind.replaceAll("_"," ");}
+    detail.append(heading,badge);
+    const count=document.createElement("p");count.className="detail-empty";
+    if(snapshot.mode==="code_index"){
+      count.textContent=isEdge?"Relationship from the indexed source tree.":"Commit-aware code index entry.";detail.appendChild(count);
+      if(item.summary){const summary=document.createElement("p");summary.className="fact-text";summary.textContent=item.summary;detail.appendChild(summary);}
+      if(item.repo&&item.commit){const source=document.createElement("p");source.className="source";const link=document.createElement("a");
+        link.href="https://github.com/"+item.repo+(item.path?"/blob/"+item.commit+"/"+item.path.split("/").map(encodeURIComponent).join("/"):"/tree/"+item.commit);
+        link.target="_blank";link.rel="noopener noreferrer";link.textContent=(item.path?item.repo+"/"+item.path:item.repo)+" @ "+item.commit.slice(0,12);source.appendChild(link);detail.appendChild(source);}
+      return;
+    }
+    count.textContent=isEdge?item.count+" approved fact(s) support this relationship.":item.count+" approved fact(s) mention this entity.";detail.appendChild(count);
+    for(const fact of item.facts||[]){const card=document.createElement("article");card.className="fact-card";
+      const title=document.createElement("p");title.className="fact-title";title.textContent=fact.title;
+      const statement=document.createElement("p");statement.className="fact-text";statement.textContent=fact.statement;card.append(title,statement);
+      for(const source of fact.sources||[]){const line=document.createElement("p");line.className="source";
+        const repo=source.owner&&source.repo?source.owner+"/"+source.repo:(source.repo||"");
+        const commit=(source.resolved_commits||[]).find(value=>/^[0-9a-f]{40}$/i.test(value));
+        const safeRepo=/^[a-z0-9_.-]+\/[a-z0-9_.-]+$/i.test(repo);
+        const safePath=typeof source.path==="string"&&!source.path.startsWith("/")&&!source.path.split("/").includes("..");
+        if(safeRepo&&safePath&&commit){const link=document.createElement("a");link.href="https://github.com/"+repo.split("/").map(encodeURIComponent).join("/")+"/blob/"+commit+"/"+source.path.split("/").map(encodeURIComponent).join("/");link.target="_blank";link.rel="noopener noreferrer";link.textContent=repo+"/"+source.path+" @ "+commit.slice(0,12);line.appendChild(link);}
+        else line.textContent=[repo,source.path,(source.resolved_commits||[]).join(", ")||source.ref].filter(Boolean).join(" · ");
+        card.appendChild(line);}
+      detail.appendChild(card);}
+  }
+  function layoutNodes(nodes,edges) {
+    const w=1100,h=700,placed=nodes.map((node,i)=>{const angle=i*2.399963229728653,r=70+36*Math.sqrt(i);return {...node,x:w/2+Math.cos(angle)*r,y:h/2+Math.sin(angle)*r};});
+    const byId=new Map(placed.map(node=>[node.id,node]));
+    for(let step=0;step<75;step++){const cooling=1-step/85;
+      for(let i=0;i<placed.length;i++){const node=placed[i];let fx=(w/2-node.x)*.002,fy=(h/2-node.y)*.002;
+        for(let j=0;j<placed.length;j++){if(i===j)continue;const other=placed[j],dx=node.x-other.x,dy=node.y-other.y,d2=Math.max(dx*dx+dy*dy,100),force=Math.min(1500/d2,1.8);fx+=dx*force;fy+=dy*force;}
+        for(const edge of edges){if(edge.source!==node.id&&edge.target!==node.id)continue;const other=byId.get(edge.source===node.id?edge.target:edge.source);if(other){fx+=(other.x-node.x)*.0018;fy+=(other.y-node.y)*.0018;}}
+        node.x+=Math.max(-5,Math.min(5,fx*cooling));node.y+=Math.max(-5,Math.min(5,fy*cooling));}}
+    const minX=Math.min(...placed.map(node=>node.x)),maxX=Math.max(...placed.map(node=>node.x));
+    const minY=Math.min(...placed.map(node=>node.y)),maxY=Math.max(...placed.map(node=>node.y));
+    const scale=Math.min(1,850/Math.max(maxX-minX,1),540/Math.max(maxY-minY,1));
+    const offsetX=(w-(maxX-minX)*scale)/2,offsetY=(h-(maxY-minY)*scale)/2;
+    return new Map(placed.map(node=>[node.id,{...node,x:offsetX+(node.x-minX)*scale,y:offsetY+(node.y-minY)*scale}]));
+  }
+  function filtered() {
+    const term=search.value.trim().toLowerCase(),kind=kindSelect.value;
+    const nodes=snapshot.nodes.filter(node=>(!kind||node.kind===kind)&&(!term||[node.name,node.summary,node.path].filter(Boolean).join(" ").toLowerCase().includes(term)));
+    const ids=new Set(nodes.map(node=>node.id));return {nodes,edges:snapshot.edges.filter(edge=>ids.has(edge.source)&&ids.has(edge.target))};
+  }
+  function draw() {
+    const {nodes,edges}=filtered();edgesLayer.replaceChildren();nodesLayer.replaceChildren();
+    if(!nodes.length){empty.hidden=false;document.getElementById("empty-title").textContent=snapshot.nodes.length?"No matching graph nodes":(snapshot.mode==="code_index"?"No code index entries":"No learning graph facts");
+      document.getElementById("empty-copy").textContent=snapshot.nodes.length?"Clear the search or type filter to see more of the graph.":(snapshot.mode==="code_index"?"No cached repository source is available for this view.":"Run an investigation and approve a reusable learning to add it here.");
+      document.getElementById("empty-review").hidden=snapshot.mode==="code_index";return;}
+    empty.hidden=true;const byId=new Map(nodes.map(node=>[node.id,positions.get(node.id)]));
+    for(const edge of edges){const a=byId.get(edge.source),b=byId.get(edge.target);if(!a||!b)continue;
+      const line=svg("line",{x1:a.x,y1:a.y,x2:b.x,y2:b.y,class:"edge"});line.addEventListener("click",()=>displayDetail(edge,true));edgesLayer.appendChild(line);
+      const label=svg("text",{x:(a.x+b.x)/2,y:(a.y+b.y)/2-5,class:"edge-label","text-anchor":"middle"});label.textContent=edge.predicate.replaceAll("_"," ");edgesLayer.appendChild(label);}
+    for(const node of nodes){const p=positions.get(node.id);if(!p)continue;
+      const group=svg("g",{class:"node"+(selectedId===node.id?" selected":""),transform:"translate("+p.x+" "+p.y+")",tabindex:"0",role:"button","aria-label":node.name+", "+node.kind});
+      const r=Math.min(19,10+Math.log2(node.count+1)*2);group.appendChild(svg("circle",{r,fill:colors[node.kind]||colors.concept}));
+      const label=svg("text",{x:r+5,y:4});label.textContent=node.name.length>28?node.name.slice(0,25)+"…":node.name;group.appendChild(label);
+      group.addEventListener("click",()=>{selectedId=node.id;displayDetail(node);draw();});
+      group.addEventListener("keydown",event=>{if(event.key==="Enter"||event.key===" "){event.preventDefault();selectedId=node.id;displayDetail(node);draw();}});
+      group.addEventListener("pointerdown",event=>{if(event.button!==0)return;event.stopPropagation();group.setPointerCapture(event.pointerId);pointerState={nodeId:node.id,pointerId:event.pointerId};});
+      group.addEventListener("pointermove",event=>{if(pointerState?.nodeId!==node.id||pointerState.pointerId!==event.pointerId)return;
+        p.x+=event.movementX/zoom;p.y+=event.movementY/zoom;group.setAttribute("transform","translate("+p.x+" "+p.y+")");drawEdges();});
+      group.addEventListener("pointerup",()=>{pointerState=null;});nodesLayer.appendChild(group);}
+  }
+  function drawEdges(){const {edges}=filtered();const byId=new Map([...positions.entries()]);
+    const parts=[];for(const edge of edges){const a=byId.get(edge.source),b=byId.get(edge.target);if(!a||!b)continue;
+      parts.push(svg("line",{x1:a.x,y1:a.y,x2:b.x,y2:b.y,class:"edge"}));const label=svg("text",{x:(a.x+b.x)/2,y:(a.y+b.y)/2-5,class:"edge-label","text-anchor":"middle"});label.textContent=edge.predicate.replaceAll("_"," ");parts.push(label);}
+    edgesLayer.replaceChildren(...parts);}
+  async function loadRepositories(){
+    const response=await fetch("/learnings/graph/code-index/repositories",{cache:"no-store"}),data=await response.json();if(!response.ok)throw new Error(data.error||"Could not list cached repositories.");
+    const previous=repositorySelect.value;repositorySelect.replaceChildren(new Option(data.repositories.length?"Select repository":"No cached repositories",""));
+    for(const item of data.repositories){const option=new Option(item.repo+" · "+item.commit.slice(0,8),item.repo);repositorySelect.add(option);}
+    if(data.repositories.some(item=>item.repo===previous))repositorySelect.value=previous;else if(data.repositories.length)repositorySelect.selectedIndex=1;
+  }
+  async function loadGraph(){const button=document.getElementById("refresh");button.disabled=true;status.textContent="Refreshing graph…";
+    try{
+      const mode=graphMode.value;let endpoint="/learnings/graph/data";
+      if(mode==="code_index"){
+        if(!repositorySelect.value)await loadRepositories();
+        if(!repositorySelect.value)throw new Error("No cached repositories are available for the code index graph.");
+        endpoint="/learnings/graph/code-index/data?repo="+encodeURIComponent(repositorySelect.value);
+      }
+      const response=await fetch(endpoint,{cache:"no-store"}),data=await response.json();if(!response.ok)throw new Error(data.error||"Graph request failed");
+      snapshot=data;const kinds=[...new Set(snapshot.nodes.map(node=>node.kind))].sort(),previous=kindSelect.value;
+      kindSelect.replaceChildren(new Option("All types",""));for(const type of kinds)kindSelect.add(new Option(type.replaceAll("_"," "),type));if(kinds.includes(previous))kindSelect.value=previous;
+      const legend=document.getElementById("legend");legend.replaceChildren();for(const type of kinds.slice(0,8)){const item=document.createElement("span");item.className="legend-item";const dot=document.createElement("i");dot.className="dot";dot.style.background=colors[type]||colors.concept;
+        const label=document.createElement("span");label.textContent=type.replaceAll("_"," ");item.append(dot,label);legend.appendChild(item);}
+      positions=layoutNodes(snapshot.nodes,snapshot.edges);const note=snapshot.truncated?" · bounded recent subset":"";
+      status.textContent=mode==="code_index"?snapshot.repo+" · "+snapshot.indexed_files+" files · "+snapshot.nodes.length+" nodes · "+snapshot.commit.slice(0,12)+(snapshot.truncated?" · bounded subset":""):
+        snapshot.nodes.length+" entities · "+snapshot.edges.length+" relationships · "+snapshot.approved_learnings+" approved learnings"+note;
+      document.getElementById("graph-note").textContent=mode==="code_index"?"Generated from cached source at the selected commit; no learning approval required.":"Only approved, evidence-checked learnings appear here.";
+      document.getElementById("empty-review").hidden=mode==="code_index";
+      document.getElementById("updated").textContent="Updated "+new Date().toLocaleTimeString();draw();
+    }catch(error){status.textContent=error.message||"Could not load graph.";empty.hidden=false;document.getElementById("empty-title").textContent="Graph unavailable";
+      document.getElementById("empty-copy").textContent=error.message||"Check the local database and try again.";}
+    finally{button.disabled=false;}}
+  graph.addEventListener("wheel",event=>{event.preventDefault();zoom=Math.max(.35,Math.min(2.5,zoom*(event.deltaY<0?1.08:.92)));viewport.setAttribute("transform","translate("+panX+" "+panY+") scale("+zoom+")");},{passive:false});
+  graph.addEventListener("pointerdown",event=>{if(event.target!==graph)return;pointerState={pan:true,x:event.clientX,y:event.clientY,pointerId:event.pointerId};graph.setPointerCapture(event.pointerId);});
+  graph.addEventListener("pointermove",event=>{if(!pointerState?.pan||pointerState.pointerId!==event.pointerId)return;panX+=event.clientX-pointerState.x;panY+=event.clientY-pointerState.y;pointerState.x=event.clientX;pointerState.y=event.clientY;viewport.setAttribute("transform","translate("+panX+" "+panY+") scale("+zoom+")");});
+  graph.addEventListener("pointerup",()=>{if(pointerState?.pan)pointerState=null;});
+  search.addEventListener("input",draw);kindSelect.addEventListener("change",draw);document.getElementById("refresh").addEventListener("click",loadGraph);
+  graphMode.addEventListener("change",async()=>{repositoryField.hidden=graphMode.value!=="code_index";snapshot={mode:graphMode.value,nodes:[],edges:[]};selectedId=null;
+    if(graphMode.value==="code_index"){try{await loadRepositories();}catch(error){status.textContent=error.message;}}
+    await loadGraph();});
+  repositorySelect.addEventListener("change",loadGraph);
+  loadGraph();window.setInterval(loadGraph,15000);
+</script>
+</body>
+</html>
