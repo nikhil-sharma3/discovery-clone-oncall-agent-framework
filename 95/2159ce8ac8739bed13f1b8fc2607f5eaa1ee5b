@@ -1,0 +1,27 @@
+Dockerfile
+  s_d64d842862b242::t_88c609af8976c4 7-13,18
+src/agents/tools/learning_facts.py
+  s_d64d842862b242::t_88c609af8976c4 50-51
+src/agents/tools/knowledge_tools.py
+  s_d64d842862b242::t_88c609af8976c4 53,171
+src/services/memory/learning_limits.py
+  s_d64d842862b242::t_88c609af8976c4 48-49
+src/agents/learning_workflow.py
+  s_d64d842862b242::t_88c609af8976c4 26-28,141,154
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "952159ce8ac8739bed13f1b8fc2607f5eaa1ee5b",
+  "prompts": {},
+  "sessions": {
+    "s_d64d842862b242": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1e91c-299b-7211-8163-1c56254bbfb0",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
