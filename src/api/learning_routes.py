@@ -260,6 +260,7 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
                         learning,
                         learning["refinement"]["messages"],
                         message.strip(),
+                        progress_callback=_publish,
                     )
                     try:
                         app.services.rate_limiter.record_tokens(
@@ -280,13 +281,18 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
                     updated = memory_db.get_learning_for_refinement(learning_id)
                     return {"revision": revision, **updated["refinement"]}
                 except (LearningRevisionConflict, LookupError, ValueError) as error:
-                    return {"error": str(error)}
+                    return {"error": f"{error} (request ID: {_job_id})"}
                 except Exception:
                     logger.exception(
-                        "[learnings] CORE refinement failed for %s", learning_id
+                        "[learnings] CORE refinement failed learning_id=%s request_id=%s",
+                        learning_id,
+                        _job_id,
                     )
                     return {
-                        "error": "CORE could not complete the discussion. Your pending learning is unchanged."
+                        "error": (
+                            "CORE could not complete the discussion. Your pending learning is unchanged. "
+                            f"Reference ID: {_job_id}."
+                        )
                     }
 
             try:

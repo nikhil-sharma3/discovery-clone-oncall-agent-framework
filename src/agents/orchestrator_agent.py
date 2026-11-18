@@ -52,6 +52,7 @@ class OrchestratorAgent:
         learning: dict[str, Any],
         messages: list[dict[str, str]],
         reviewer_message: str,
+        progress_callback: ProgressCallback | None = None,
     ) -> dict[str, Any]:
         """Run a read-only CORE discussion for one pending learning proposal."""
         return run_learning_refinement(
@@ -60,6 +61,7 @@ class OrchestratorAgent:
             learning=learning,
             messages=messages,
             reviewer_message=reviewer_message,
+            progress_callback=progress_callback,
         )
 
     def process_query(

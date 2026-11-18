@@ -84,6 +84,17 @@
     .refinement { margin-top:26px; padding-top:22px; border-top:1px solid var(--line); }
     .refinement h3 { margin:0 0 6px; font-size:16px; }
     .refinement-copy,.refinement-meta { color:var(--muted); font-size:12px; }
+    .activity { margin:12px 0; padding:15px 16px; border:1px solid #e4ebe5; border-radius:12px; background:#f9fbf8; }
+    .activity-top { display:flex; align-items:center; gap:10px; color:#52625a; font-size:12px; }
+    .activity-current { flex:1; font-weight:700; }
+    .activity-time { color:#89938d; font-variant-numeric:tabular-nums; }
+    .spinner { width:14px; height:14px; border:2px solid #cbd9ce; border-top-color:var(--green); border-radius:50%; animation:spin .8s linear infinite; }
+    .spinner[hidden] { display:none; }
+    @keyframes spin { to { transform:rotate(360deg); } }
+    .activity-events { display:grid; gap:7px; margin:12px 0 0; padding:0; list-style:none; }
+    .activity-events:empty { display:none; }
+    .activity-event { display:flex; gap:9px; color:#748078; font-size:12px; line-height:1.45; }
+    .activity-event::before { width:6px; height:6px; flex:0 0 6px; margin-top:5px; border-radius:50%; background:#9bbba6; content:""; }
     .chat-log { display:grid; gap:9px; max-height:300px; overflow:auto; margin:14px 0; }
     .chat-message { padding:11px 13px; border:1px solid var(--line); border-radius:11px; white-space:pre-wrap; overflow-wrap:anywhere; font-size:13px; }
     .chat-message[data-role=user] { margin-left:24px; background:var(--soft); border-color:#d9e9df; }
@@ -366,20 +377,48 @@
     send.disabled = busy || (data.revision || 0) >= 12;
     actions.append(send);
     form.append(input, actions);
-    form.addEventListener("submit", event => { event.preventDefault(); sendRefinement(row, data, input, send); });
+    form.addEventListener("submit", event => { event.preventDefault(); sendRefinement(row, data, input, send, section); });
     input.addEventListener("keydown", event => {
       if ((event.metaKey || event.ctrlKey) && event.key === "Enter") { event.preventDefault(); form.requestSubmit(); }
     });
     section.append(form);
     parent.append(section);
   }
-  async function sendRefinement(row, data, input, send) {
+  function createRefinementProgress(section) {
+    const activity = node("section", undefined, "activity");
+    activity.setAttribute("aria-live", "polite");
+    activity.setAttribute("aria-label", "Discussion progress");
+    const top = node("div", undefined, "activity-top");
+    const spinner = node("span", undefined, "spinner");
+    spinner.setAttribute("aria-hidden", "true");
+    const current = node("span", "Starting CORE discussion", "activity-current");
+    const time = node("span", "0:00", "activity-time");
+    top.append(spinner, current, time);
+    const events = node("ol", undefined, "activity-events");
+    activity.append(top, events);
+    section.append(activity);
+    const startedAt = Date.now();
+    const timer = window.setInterval(() => {
+      const seconds = Math.floor((Date.now() - startedAt) / 1000);
+      time.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+    }, 1000);
+    function update(messageText, stage) {
+      current.textContent = messageText;
+      spinner.hidden = stage === "complete" || stage === "error";
+      events.append(node("li", messageText, "activity-event"));
+      events.scrollTop = events.scrollHeight;
+    }
+    update("Starting CORE discussion", "starting");
+    return {update, stop: () => window.clearInterval(timer)};
+  }
+  async function sendRefinement(row, data, input, send, section) {
     const text = input.value.trim();
     if (!text || busy) return;
     busy = true;
     send.disabled = true;
     send.textContent = "CORE is thinking…";
     controls();
+    const progress = createRefinementProgress(section);
     try {
       const accepted = await request(api + "/" + encodeURIComponent(row.memory_id) + "/refinement", {
         method: "POST", headers: {"Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID()},
@@ -387,22 +426,29 @@
       });
       let result = accepted;
       if (accepted.status_url) {
+        let cursor = 0;
         while (true) {
-          const job = await request(accepted.status_url);
+          const separator = accepted.status_url.includes("?") ? "&" : "?";
+          const job = await request(accepted.status_url + separator + "after=" + cursor);
+          for (const event of job.events || []) progress.update(event.message || "CORE is working", event.stage);
+          cursor = job.next_cursor ?? cursor;
           if (job.status === "error") throw new Error(job.error || "CORE could not complete the discussion.");
           if (job.status === "complete") { result = job.result || {}; break; }
           await new Promise(resolve => window.setTimeout(resolve, 900));
         }
       }
       if (result.error) throw new Error(result.error);
+      progress.update("Discussion complete", "complete");
       refinementState = {id: row.memory_id, data: result, loading: false, error: ""};
       message("CORE replied. Review any suggested revision below; it is still pending.");
       renderDetail();
     } catch (error) {
+      progress.update(error.message, "error");
       message(error.message, true);
       send.disabled = false;
       send.textContent = "Retry with CORE";
     } finally {
+      progress.stop();
       busy = false;
       controls();
       renderList();

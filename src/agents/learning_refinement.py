@@ -13,6 +13,8 @@ from src.agents.research_policy import allows_external_documentation
 from src.agents.tools.learning_facts import LearningFact, grounded_facts
 from src.llm.agent_factory import build_tool_agent
 from src.llm.agent_runtime import run_agent
+from src.llm.progress import ProgressCallback, report_progress
+from src.llm.run_context import AgentRunContext, current_request_context
 from src.llm.tool_quotas import configured_quotas
 from src.services.llm.token_tracker import token_tracker_scope
 from src.services.memory.learning_limits import prepare_learning
@@ -85,6 +87,23 @@ def _original_evidence(
     return calls, user_statements, sources
 
 
+def _grounded_revision_facts(
+    revision: LearningRevision,
+    request_state: dict,
+    tool_calls_log: list[dict],
+) -> list[dict]:
+    validation_context = AgentRunContext(
+        request_state=request_state,
+        tool_calls_log=tool_calls_log,
+        active_agents=("learning_refinement",),
+    )
+    context_token = current_request_context.set(validation_context)
+    try:
+        return grounded_facts([fact.model_dump() for fact in revision.facts])
+    finally:
+        current_request_context.reset(context_token)
+
+
 def refine_learning(
     *,
     config,
@@ -92,8 +111,14 @@ def refine_learning(
     learning: dict[str, Any],
     messages: list[dict[str, str]],
     reviewer_message: str,
+    progress_callback: ProgressCallback | None = None,
 ) -> dict[str, Any]:
     """Ask CORE for a discussion reply and an optional source-checked revision."""
+    report_progress(
+        progress_callback,
+        "preparing",
+        "Preparing the learning discussion and relevant source tools",
+    )
     query = f"Refine pending learning: {learning.get('title', '')}\n{reviewer_message}"
     tool_defs = [
         tool
@@ -168,16 +193,29 @@ def refine_learning(
         ],
         {"role": "user", "content": reviewer_message},
     ]
+    report_progress(
+        progress_callback,
+        "research",
+        "CORE is reviewing the learning and checking relevant sources",
+    )
+    tool_calls_log: list[dict] = []
     input_tokens = 0
     with token_tracker_scope() as tracker:
         response_text = run_agent(
             agent,
             conversation_input,
             request_state=request_state,
+            tool_calls_log=tool_calls_log,
+            progress_callback=progress_callback,
             max_turns=8,
         )
         input_tokens = int(tracker.get_totals().get("total_input_tokens", 0) or 0)
 
+    report_progress(
+        progress_callback,
+        "collating",
+        "CORE is preparing its reply and checking any suggested revision",
+    )
     match = _REVISION_BLOCK.search(response_text)
     reply = response_text
     response_revision = None
@@ -194,8 +232,8 @@ def refine_learning(
     proposal = None
     if response_revision is not None:
         try:
-            facts = grounded_facts(
-                [fact.model_dump() for fact in response_revision.facts]
+            facts = _grounded_revision_facts(
+                response_revision, request_state, tool_calls_log
             )
             for fact in facts:
                 for citation in fact["evidence"]:
@@ -222,4 +260,5 @@ def refine_learning(
             }
         except ValueError as error:
             reply = f"{reply}\n\nI couldn't prepare a source-checked revision: {error}".strip()
+    report_progress(progress_callback, "complete", "Discussion complete")
     return {"reply": reply, "proposal": proposal, "input_tokens": input_tokens}
