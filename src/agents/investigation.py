@@ -185,11 +185,11 @@ def create_investigation_tools() -> list[ToolDef]:
         ToolDef(
             name="read_investigation_evidence",
             description=(
-                "Read exact cached evidence from an "
-                "older-result excerpt by evidence_id, literal "
-                "pattern or character offset. No external "
-                "call or new investigation. Omitted content "
-                "is not absence."
+                "Read exact cached evidence by evidence_id, literal pattern, or character offset. "
+                "Use this for older-result excerpts and locally indexed large attachments, following "
+                "the evidence_id and next_offset provided with the result. Each read returns a "
+                "bounded slice; request later offsets only when needed. No external call is made. "
+                "Omitted content is not evidence of absence."
             ),
             func=lambda evidence_id, pattern="", offset=0: evidence_slice(
                 current_request_context.get().request_state, evidence_id, pattern, offset

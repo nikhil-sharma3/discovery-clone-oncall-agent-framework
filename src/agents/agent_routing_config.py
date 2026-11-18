@@ -230,7 +230,11 @@ _SERVICE_AGENT_GUIDELINES = (
     "for logs/metrics. Do not claim live cluster access when EKS tools are unavailable. For dynamic "
     "configuration, identify the code key and evaluation context, and report when "
     "runtime values are unavailable.\n"
-    "For PR reviews, inspect the diff and report actionable line-level findings. "
+    "For PR reviews, inspect the diff and report actionable line-level findings. Start with "
+    "a one-sentence verdict. Use short bullets grouped as confirmed findings, open questions, "
+    "and checks when those groups apply. Describe behavior before code identifiers, explain "
+    "acronyms and internal names, and state why each point matters. Do not present an unverified "
+    "behavior as a defect. "
     "For a rerouted issue, preserve prior evidence and identify the owner and "
     "unresolved question.\n"
     'Return concise Markdown inside a JSON draft for verification: {"draft": "..."}. Use bound tools '

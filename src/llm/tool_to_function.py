@@ -58,7 +58,18 @@ def to_function_tool(  # noqa: C901
             if preceding:
                 outputs.append(ToolOutputText(text=preceding))
             content = content_store.get(match.group(1))
-            if content and content["kind"] == "image":
+            if content and content.get("analysis_evidence_id"):
+                outputs.append(ToolOutputText(
+                    text=(
+                        f"[{content['filename']} indexed locally as {content.get('analysis_format', 'capture')}. "
+                        f"{content.get('analysis_index', '')}\n"
+                        f"Detailed transactions are available in bounded slices. Use "
+                        f"read_investigation_evidence with evidence_id="
+                        f"{content['analysis_evidence_id']} and a literal pattern or offset. "
+                        "The original file was not sent to the model.]"
+                    )
+                ))
+            elif content and content["kind"] == "image":
                 outputs.append(ToolOutputImage(
                     image_url=f"data:{content['mime_type']};base64,{content['data']}",
                     detail="high",

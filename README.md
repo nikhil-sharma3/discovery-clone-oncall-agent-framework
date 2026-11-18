@@ -80,9 +80,11 @@ Put credentials only in `.env` locally or inject them from Vault in deployment. 
 - **Graphs:** `/learnings/graph` switches between the learning graph and code index graph. The learning graph shows approved, evidence-checked facts with their citations. The code index graph is generated from cached repository source at a resolved commit, with file/symbol relationships and compact summaries from source docstrings and comments; it does not require learning approval. Both views support search, filtering, selection, drag, and zoom.
 - If the review page reports database disabled, enable/configure PostgreSQL and restart the service.
 
-## Charles session and protobuf support
+## Network capture attachments
 
-The read-only MCP attachment reader accepts native `.chls` sessions. It converts them with the Charles CLI included in the application images, then produces a bounded text summary with transaction metadata and readable bodies. Protobuf request and response bodies are decoded from the bundled descriptors for `hs-core-api-go` and `hs-core-ui-models-go`. The decoder uses declared message metadata when present, otherwise resolves types from the request path, method, and API version; ambiguous types are reported instead of guessed.
+The shared read-only MCP attachment reader recognizes HAR archives by filename, MIME type, or HAR JSON content, regardless of which MCP source returned the file. It builds a compact request/response index locally and exposes transaction details as bounded evidence slices, so the whole capture is not sent to the model at once. Native `.chls` sessions are converted to bounded readable text and are also inspected in evidence slices. Protobuf bodies are decoded with the bundled descriptors. Source adapters should provide attachment bytes through their available read-only file or attachment tools; metadata alone is not file content. The decoder uses declared message metadata when present, otherwise resolves types from the request path, method, and API version; ambiguous types are reported instead of guessed.
+
+Native `.chls` conversion uses the Charles CLI included in the application images. Protobuf request and response bodies are decoded from the bundled descriptors for `hs-core-api-go` and `hs-core-ui-models-go`.
 
 Refresh the descriptor bundle to the highest numbered `v0.0.N` release available for each module with Go installed and network access:
 
