@@ -1,7 +1,6 @@
 import asyncio
 import base64
 import io
-import json
 import re
 import unittest
 from types import SimpleNamespace
@@ -12,7 +11,6 @@ from agents import RunContextWrapper, ToolOutputFileContent, ToolOutputImage, To
 from pydantic import BaseModel
 
 from src.agents.tools.tool_def import ToolDef
-from src.llm.evidence_compaction import evidence_slice
 from src.integrations.read_only_mcp_client import (
     _render_result,
     _resolve_charles_proto_type,
@@ -20,7 +18,6 @@ from src.integrations.read_only_mcp_client import (
     _store_mcp_content,
 )
 from src.llm.run_context import AgentRunContext
-from src.llm.run_context import current_request_context
 from src.llm.tool_to_function import to_function_tool
 from src.services.llm.token_tracker import capture_debug_value
 
@@ -166,72 +163,6 @@ class McpBinaryContentTests(unittest.TestCase):
         self.assertNotIn(image_data, log_text)
         self.assertNotIn(pdf_data, log_text)
 
-    def test_har_is_indexed_and_read_as_staged_evidence_instead_of_attached_whole(self):
-        archive = {
-            "log": {"entries": [{
-                "startedDateTime": "2026-11-17T12:00:00Z",
-                "time": 12,
-                "request": {
-                    "method": "GET",
-                    "url": "https://api.example.test/v2/pages/home",
-                    "headers": [{"name": "x-request-id", "value": "req-123"}],
-                },
-                "response": {
-                    "status": 200,
-                    "statusText": "OK",
-                    "content": {"mimeType": "application/json", "text": "{\"widgets\":[]}"},
-                },
-            }]}
-        }
-        context = AgentRunContext()
-        token = current_request_context.set(context)
-        try:
-            store = {}
-            rendered = _store_mcp_content(
-                store,
-                base64.b64encode(json.dumps(archive).encode()).decode(),
-                "application/octet-stream",
-                False,
-                "capture.har",
-            )
-            content_id = rendered.split(":", 1)[1].rstrip("]")
-            content = store[content_id]
-            self.assertEqual(content["analysis_format"], "har")
-            self.assertIn("HAR index: 1 transactions", content["analysis_index"])
-            evidence = context.request_state["_evidence_outputs"][content["analysis_evidence_id"]]
-            self.assertIn("api.example.test/v2/pages/home", evidence)
-            self.assertIn('"status":200', evidence)
-            self.assertNotIn(base64.b64encode(json.dumps(archive).encode()).decode(), evidence)
-            sliced = json.loads(evidence_slice(
-                context.request_state,
-                content["analysis_evidence_id"],
-                pattern="api.example.test/v2/pages/home",
-            ))
-            self.assertIn('"status":200', sliced["content"])
-
-            class Args(BaseModel):
-                query: str
-
-            tool = to_function_tool(ToolDef(
-                name="slack_read_file",
-                description="read-only attachment lookup",
-                args_schema=Args,
-                func=Mock(return_value=rendered),
-            ))
-            output = asyncio.run(tool.on_invoke_tool(
-                RunContextWrapper(AgentRunContext(request_state={
-                    "_mcp_content_outputs": store,
-                    "_evidence_outputs": context.request_state["_evidence_outputs"],
-                })),
-                '{"query":"F123"}',
-            ))
-            self.assertIsInstance(output, list)
-            self.assertIsInstance(output[0], ToolOutputText)
-            self.assertIn(content["analysis_evidence_id"], output[0].text)
-            self.assertFalse(any(isinstance(item, ToolOutputFileContent) for item in output))
-        finally:
-            current_request_context.reset(token)
-
     def test_audit_capture_redacts_image_and_file_data_urls(self):
         encoded = base64.b64encode(b"sensitive attachment").decode()
         captured = capture_debug_value({
@@ -275,7 +206,7 @@ class McpBinaryContentTests(unittest.TestCase):
         store = {}
         rendered = _store_mcp_content(
             store,
-            base64.b64encode(b'{"log":{"entries":[]}}').decode(),
+            base64.b64encode(b'{"log":[]}').decode(),
             "application/octet-stream",
             False,
             "network.har",

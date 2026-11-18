@@ -465,8 +465,7 @@ _MCP_CONTENT_REF_PREFIX = "\n[mcp-content-for-model:"
 _MAX_MCP_IMAGE_BYTES = 10 * 1024 * 1024
 _MAX_REQUEST_MCP_IMAGE_BYTES = 40 * 1024 * 1024
 _SUPPORTED_MCP_FILE_TYPES = {
-    "application/pdf", "application/json", "application/har+json", "application/x-har",
-    "application/xml", "application/javascript",
+    "application/pdf", "application/json", "application/xml", "application/javascript",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -533,38 +532,24 @@ def _contains_attachment_metadata(value: Any) -> bool:
 
 def _chls_filename(value: Any) -> str:  # noqa: C901
     """Find a CHLS filename in the metadata that accompanies a binary resource."""
-    return _attachment_filename(value, ".chls")
-
-
-def _har_filename(value: Any) -> str:
-    """Find a HAR filename in the metadata that accompanies a binary resource."""
-    return _attachment_filename(value, ".har")
-
-
-def _attachment_filename(value: Any, extension: str) -> str:  # noqa: C901
-    """Find a named attachment recursively, including JSON-encoded metadata."""
     if isinstance(value, str):
         try:
             value = json.loads(value)
         except (TypeError, ValueError):
-            match = re.search(
-                rf"(?:filename|title|name)\s*[:=]\s*[\"']?([^\s\"']+{re.escape(extension)})\b",
-                value,
-                re.IGNORECASE,
-            )
+            match = re.search(r"(?:filename|title)\s*[:=]\s*[\"']?([^\s\"']+\.chls)\b", value, re.IGNORECASE)
             return match.group(1) if match else ""
     if isinstance(value, dict):
         for key in ("filename", "name", "title"):
             candidate = str(value.get(key) or "").strip()
-            if _extension(candidate) == extension:
+            if _extension(candidate) == ".chls":
                 return unquote(urlsplit(candidate).path).rsplit("/", 1)[-1]
         for item in value.values():
-            filename = _attachment_filename(item, extension)
+            filename = _chls_filename(item)
             if filename:
                 return filename
     elif isinstance(value, list | tuple):
         for item in value:
-            filename = _attachment_filename(item, extension)
+            filename = _chls_filename(item)
             if filename:
                 return filename
     return ""
@@ -621,22 +606,12 @@ def _render_result(result: Any, *, content_store: dict[str, dict[str, str]] | No
     pieces: list[str] = []
     structured = _field(result, "structuredContent")
     fallback_chls_filename = _chls_filename(structured)
-    fallback_har_filename = _har_filename(structured)
     if not fallback_chls_filename:
         fallback_chls_filename = next(
             (
                 filename
                 for item in _field(result, "content", []) or []
                 if (filename := _chls_filename(_field(item, "text")))
-            ),
-            "",
-        )
-    if not fallback_har_filename:
-        fallback_har_filename = next(
-            (
-                filename
-                for item in _field(result, "content", []) or []
-                if (filename := _har_filename(_field(item, "text")))
             ),
             "",
         )
@@ -679,11 +654,8 @@ def _render_result(result: Any, *, content_store: dict[str, dict[str, str]] | No
                 filename = str(_field(resource, "filename", ""))
                 if not filename:
                     filename = unquote(urlsplit(resource_uri).path).rsplit("/", 1)[-1]
-                if _extension(filename) not in {".chls", ".har"}:
-                    if fallback_chls_filename and not fallback_har_filename:
-                        filename = fallback_chls_filename
-                    elif fallback_har_filename and not fallback_chls_filename:
-                        filename = fallback_har_filename
+                if _extension(filename) != ".chls" and fallback_chls_filename:
+                    filename = fallback_chls_filename
                 mime_type = _infer_attachment_mime(mime_type, filename)
                 is_image = mime_type.startswith("image/") or _extension(filename) in _IMAGE_EXTENSIONS
                 if content_store is None:
@@ -726,9 +698,6 @@ def _store_mcp_content(
     raw, error = _decode_mcp_attachment(data)
     if error:
         return error
-    capture_format = "har" if _extension(filename) == ".har" or _looks_like_har(raw) else (
-        "chls" if _extension(filename) == ".chls" else ""
-    )
     if is_image:
         original_mime_type = mime_type
         mime_type, raw, error = _normalize_mcp_image(raw, mime_type, filename)
@@ -736,10 +705,16 @@ def _store_mcp_content(
             return error
         if mime_type != original_mime_type:
             filename = _image_filename(filename, mime_type)
-    else:
-        raw, mime_type, filename, error = _normalize_mcp_file(raw, mime_type, filename)
+    elif not _is_supported_mcp_file(mime_type, filename):
+        return f"[MCP returned an unsupported binary attachment type: {mime_type or 'unknown'}]"
+    elif _extension(filename) == ".chls":
+        raw, error = _convert_charles_session(raw)
         if error:
             return error
+        # Charles XML embeds large base64 payloads that overwhelm model context.
+        # Keep transaction metadata and readable text bodies in a compact export.
+        mime_type = "text/plain"
+        filename = f"{filename.rsplit('.', 1)[0]}.txt"
 
     # Content-addressed keys let repeated agent reads reuse the same bytes.
     image_id = hashlib.sha256(raw).hexdigest()[:24]
@@ -753,208 +728,7 @@ def _store_mcp_content(
         "filename": filename[:160] or f"attachment{suffix}",
         "kind": "image" if is_image else "file",
     }
-    if capture_format and not is_image:
-        context = current_request_context.get(None)
-        if context is not None:
-            evidence_id = f"mcp-attachment-{image_id}"
-            analysis_text, index_summary = _index_network_capture(raw, capture_format)
-            if analysis_text:
-                context.request_state.setdefault("_evidence_outputs", {})[evidence_id] = analysis_text
-                store[image_id]["analysis_evidence_id"] = evidence_id
-                store[image_id]["analysis_format"] = capture_format
-                store[image_id]["analysis_index"] = index_summary
     return f"{_MCP_CONTENT_REF_PREFIX}{image_id}]"
-
-
-def _index_network_capture(raw: bytes, capture_format: str) -> tuple[str, str]:
-    """Build bounded searchable evidence so captures are read in model-sized stages."""
-    if capture_format == "chls":
-        text = raw.decode("utf-8", errors="replace")[:_HAR_MAX_TOTAL_CHARS]
-        index_lines = [line for line in text.splitlines() if re.match(r"^\[\d+\] ", line)]
-        index = "\n".join(index_lines)[:_HAR_INDEX_MAX_CHARS]
-        return text, index
-
-    try:
-        archive = json.loads(raw.decode("utf-8-sig"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        return "", ""
-    log = archive.get("log") if isinstance(archive, dict) else None
-    entries = log.get("entries") if isinstance(log, dict) else None
-    if not isinstance(entries, list):
-        return "", ""
-
-    counts: dict[tuple[str, str], int] = {}
-    index_lines: list[str] = []
-    transactions: list[str] = []
-    used_chars = 0
-    for number, entry in enumerate(entries):
-        if not isinstance(entry, dict):
-            continue
-        request = entry.get("request") if isinstance(entry.get("request"), dict) else {}
-        response = entry.get("response") if isinstance(entry.get("response"), dict) else {}
-        method = str(request.get("method") or "?")
-        url = str(request.get("url") or "?")
-        status = response.get("status", "?")
-        parsed_url = urlsplit(url)
-        route = (parsed_url.netloc or "?") + (parsed_url.path or "/")
-        counts[(method, route)] = counts.get((method, route), 0) + 1
-        content = response.get("content") if isinstance(response.get("content"), dict) else {}
-        mime_type = str(content.get("mimeType") or "")
-        index_lines.append(f"[{number}] {method} {route} -> {status} {mime_type}".strip())
-        transaction = {
-            "index": number,
-            "startedDateTime": entry.get("startedDateTime"),
-            "time_ms": entry.get("time"),
-            "request": {
-                "method": method,
-                "url": url,
-                "headers": _har_important_headers(request.get("headers")),
-                "body": _har_capture_body(
-                    request.get("postData"), request.get("headers"), url, method, "request"
-                ),
-            },
-            "response": {
-                "status": status,
-                "statusText": response.get("statusText"),
-                "headers": _har_important_headers(response.get("headers")),
-                "body": _har_capture_body(
-                    content, response.get("headers"), url, method, "response"
-                ),
-            },
-        }
-        encoded = json.dumps(transaction, ensure_ascii=False, separators=(",", ":"))
-        if used_chars + len(encoded) > _HAR_MAX_TOTAL_CHARS:
-            transactions.append("[capture evidence truncated at the local indexing limit]")
-            break
-        transactions.append(encoded)
-        used_chars += len(encoded)
-
-    summary = [
-        f"HAR index: {len(entries)} transactions; {len(counts)} distinct method/route pairs.",
-        *(f"{method} {route}: {count}" for (method, route), count in sorted(counts.items())),
-    ]
-    index_summary = "\n".join([*summary, "Transactions:", *index_lines])
-    if len(index_summary) > _HAR_INDEX_MAX_CHARS:
-        index_summary = index_summary[:_HAR_INDEX_MAX_CHARS] + (
-            "\n[index excerpt shortened; retrieve transaction evidence by offset or pattern]"
-        )
-    return "\n".join([*summary, "TRANSACTIONS", *transactions]), index_summary
-
-
-def _har_important_headers(headers: Any) -> dict[str, str]:
-    if not isinstance(headers, list):
-        return {}
-    return {
-        str(header.get("name")): str(header.get("value", ""))[:300]
-        for header in headers
-        if isinstance(header, dict)
-        and str(header.get("name", "")).lower() in _HAR_IMPORTANT_HEADERS
-    }
-
-
-def _har_capture_body(  # noqa: C901
-    body: Any,
-    headers: Any,
-    url: str,
-    method: str,
-    side: str,
-) -> str:
-    if not isinstance(body, dict):
-        return "[no body]"
-    text = body.get("text")
-    if not isinstance(text, str) or not text:
-        return "[no body]"
-    mime_type = str(body.get("mimeType") or "")
-    header_text = " ".join(
-        f"{header.get('name', '')}: {header.get('value', '')}"
-        for header in headers or []
-        if isinstance(header, dict)
-    )
-    encoded = re.sub(r"\s+", "", text)
-    is_base64 = str(body.get("encoding", "")).lower() == "base64"
-    if "proto" in mime_type.lower() or "protobuf" in mime_type.lower():
-        try:
-            if not is_base64 and len(encoded) % 4 == 0:
-                try:
-                    base64.b64decode(encoded, validate=True)
-                    is_base64 = True
-                except binascii.Error:
-                    pass
-            raw = base64.b64decode(encoded, validate=True) if is_base64 else text.encode("latin-1")
-        except (binascii.Error, UnicodeEncodeError, ValueError):
-            return "[protobuf body has invalid encoding]"
-        message_name, alternatives = _resolve_charles_proto_type(
-            urlsplit(url).path,
-            method,
-            side,
-            f"{mime_type} {header_text}",
-            _charles_proto_message_names(),
-        )
-        if not message_name:
-            alternatives_text = ", ".join(alternatives)
-            return "[protobuf type unresolved" + (f": {alternatives_text}" if alternatives_text else "") + "]"
-        try:
-            message = _charles_proto_message_class(message_name)()
-            message.ParseFromString(raw)
-            decoded = json_format.MessageToJson(
-                message,
-                preserving_proto_field_name=True,
-                descriptor_pool=_charles_proto_descriptor_pool(),
-                indent=2,
-            )
-            return decoded[:_HAR_MAX_BODY_CHARS] + (
-                " [body excerpt shortened]" if len(decoded) > _HAR_MAX_BODY_CHARS else ""
-            )
-        except (OSError, ValueError, DecodeError, json_format.ParseError, json_format.SerializeToJsonError) as exc:
-            return f"[protobuf decode failed for {message_name}: {type(exc).__name__}]"
-    if is_base64:
-        try:
-            text = base64.b64decode(encoded, validate=True).decode("utf-8", errors="replace")
-        except (binascii.Error, ValueError):
-            return f"[opaque base64 body omitted; encoded_chars={len(text)}]"
-    if "json" in mime_type.lower():
-        try:
-            text = json.dumps(json.loads(text), ensure_ascii=False, separators=(",", ":"))
-        except (ValueError, TypeError):
-            pass
-    return text[:_HAR_MAX_BODY_CHARS] + (" [body excerpt shortened]" if len(text) > _HAR_MAX_BODY_CHARS else "")
-
-
-def _normalize_mcp_file(raw: bytes, mime_type: str, filename: str) -> tuple[bytes, str, str, str]:
-    valid_har = _looks_like_har(raw)
-    is_har = (
-        _extension(filename) == ".har"
-        or mime_type in {"application/har+json", "application/x-har"}
-        or valid_har
-    )
-    if is_har:
-        if not valid_har:
-            return raw, mime_type, filename, "[HAR attachment could not be parsed as a HAR JSON archive.]"
-        if not filename:
-            filename = "attachment.har"
-        elif _extension(filename) not in {".har", ".json"}:
-            stem = filename.rsplit(".", 1)[0] if "." in filename else filename
-            filename = f"{stem or 'attachment'}.har"
-        return raw, "application/json", filename, ""
-    if not _is_supported_mcp_file(mime_type, filename):
-        return raw, mime_type, filename, f"[MCP returned an unsupported binary attachment type: {mime_type or 'unknown'}]"
-    if _extension(filename) == ".chls":
-        converted, error = _convert_charles_session(raw)
-        if error:
-            return raw, mime_type, filename, error
-        # Charles XML embeds large base64 payloads; send its compact readable export.
-        filename = f"{filename.rsplit('.', 1)[0]}.txt"
-        return converted, "text/plain", filename, ""
-    return raw, mime_type, filename, ""
-
-
-def _looks_like_har(raw: bytes) -> bool:
-    try:
-        document = json.loads(raw.decode("utf-8-sig"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        return False
-    log = document.get("log") if isinstance(document, dict) else None
-    return isinstance(log, dict) and isinstance(log.get("entries"), list)
 
 
 def _convert_charles_session(raw: bytes) -> tuple[bytes, str]:
@@ -995,12 +769,6 @@ def _convert_charles_session(raw: bytes) -> tuple[bytes, str]:
 
 _CHARLES_MAX_BODY_CHARS = 2_000
 _CHARLES_MAX_TOTAL_BODY_CHARS = 80_000
-_HAR_MAX_BODY_CHARS = 3_000
-_HAR_MAX_TOTAL_CHARS = 600_000
-_HAR_INDEX_MAX_CHARS = 10_000
-_HAR_IMPORTANT_HEADERS = {
-    "content-type", "x-request-id", "x-correlation-id", "traceparent", "x-b3-traceid",
-}
 
 _PROTO_GENERIC_NAME_PARTS = {
     "api", "v1", "v2", "v3", "v4", "request", "response", "get", "fetch", "create", "update",
