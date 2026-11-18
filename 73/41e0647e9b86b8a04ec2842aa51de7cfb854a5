@@ -1,0 +1,29 @@
+src/agents/learning_refinement.py
+  s_d64d842862b242::t_c93f60822e6db3 90-106,235-236
+  s_d64d842862b242::t_ebcfc16cec4ca1 17,201,208
+  s_d64d842862b242::t_d8ad7d8457b74c 16,114,117-121,196-200,209,214-218,263
+src/api/learning_routes.py
+  s_d64d842862b242::t_ebcfc16cec4ca1 287-289,292-295
+  s_d64d842862b242::t_dd06bd639c267a 284
+  s_d64d842862b242::t_d8ad7d8457b74c 263
+src/agents/orchestrator_agent.py
+  s_d64d842862b242::t_d8ad7d8457b74c 55,64
+src/api/templates/learnings.html
+  s_d64d842862b242::t_69e3c565a0aaf6 87-97,380,387-414,421,429,431-434,441,446,451
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "7341e0647e9b86b8a04ec2842aa51de7cfb854a5",
+  "prompts": {},
+  "sessions": {
+    "s_d64d842862b242": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1e91c-299b-7211-8163-1c56254bbfb0",
+        "model": "gpt-6-luna"
+      },
+      "human_author": null
+    }
+  }
+}
