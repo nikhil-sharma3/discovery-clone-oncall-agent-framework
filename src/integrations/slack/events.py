@@ -9,6 +9,19 @@ from slack_sdk.socket_mode.request import SocketModeRequest
 logger = logging.getLogger(__name__)
 
 
+def _mention_query(event: dict, bot_id: str, files: list[dict]) -> str | None:
+    query = re.sub(
+        r"<@" + re.escape(bot_id) + r">\s*", "", str(event.get("text") or "")
+    ).strip()
+    if query:
+        return query
+    if event.get("thread_ts"):
+        return "Investigate the issue described earlier in this Slack thread."
+    if files:
+        return "Please inspect the file attached to this Slack message and explain what it shows."
+    return None
+
+
 class SlackEventsMixin:
     def _channel_enabled(self, channel_id: str) -> bool:
         return channel_id not in self.slack_cfg.denied_channel_ids
@@ -56,13 +69,10 @@ class SlackEventsMixin:
             return
         if bot_id and user_id == bot_id:
             return
-        query = str(event.get("text") or "")
-        if bot_id:
-            query = re.sub(r"<@" + re.escape(bot_id) + r">\s*", "", query).strip()
-        if not query.strip():
-            if not event.get("thread_ts"):
-                return
-            query = "Investigate the issue described earlier in this Slack thread."
+        files = event.get("files") if isinstance(event.get("files"), list) else []
+        query = _mention_query(event, bot_id, files)
+        if query is None:
+            return
         if not self._claim_message(channel_id, current_ts):
             return
         await self._add_reaction(channel_id, current_ts, "acknowledge")
@@ -73,4 +83,5 @@ class SlackEventsMixin:
             user_id=user_id,
             query=query,
             is_thread_reply=bool(event.get("thread_ts")),
+            files=files,
         )

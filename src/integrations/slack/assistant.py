@@ -16,7 +16,7 @@ class SlackAssistantMixin:
             and event.get("type") == "message"
             and not event.get("subtype")
             and not event.get("bot_id")
-            and bool((event.get("text") or "").strip())
+            and (bool((event.get("text") or "").strip()) or bool(event.get("files")))
         )
 
     async def _handle_assistant_thread_started(self, event: dict) -> None:
@@ -34,8 +34,11 @@ class SlackAssistantMixin:
         thread_ts = event.get("thread_ts") or current_ts
         user_id = event.get("user", "")
         query = (event.get("text") or "").strip()
-        if not all((channel_id, current_ts, user_id, query)):
+        files = event.get("files") if isinstance(event.get("files"), list) else []
+        if not all((channel_id, current_ts, user_id)) or (not query and not files):
             return
+        if not query:
+            query = "Please inspect the file attached to this Slack message and explain what it shows."
         if not self._claim_message(channel_id, current_ts):
             return
 
@@ -47,6 +50,7 @@ class SlackAssistantMixin:
             query=query,
             is_thread_reply=bool(event.get("thread_ts")),
             show_context_status=True,
+            files=files,
         )
 
     async def _set_assistant_status(self, channel_id: str, thread_ts: str, status: str) -> None:

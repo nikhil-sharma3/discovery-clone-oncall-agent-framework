@@ -61,6 +61,14 @@
       textarea { min-height: 176px; resize: vertical; padding: 13px 14px; line-height: 1.55; }
       select:focus, textarea:focus { border-color: #68a990; box-shadow: 0 0 0 3px rgb(23 107 85 / 10%); }
       .field + .field { margin-top: 18px; }
+      .attachments { margin-top: 14px; padding: 12px; border: 1px dashed #b8c9bd; border-radius: 11px; background: #fbfcfa; transition: border-color .15s, background .15s; }
+      .attachments[data-dragging="true"] { border-color: var(--green); background: var(--soft-green); }
+      .attachment-actions { display: flex; align-items: center; gap: 10px; }
+      .attachment-button { padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: white; color: var(--green); cursor: pointer; font-size: 12px; font-weight: 700; }
+      .attachment-list { display: grid; gap: 5px; margin: 9px 0 0; padding: 0; list-style: none; }
+      .attachment-list:empty { display: none; }
+      .attachment-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: #52625a; font-size: 12px; overflow-wrap: anywhere; }
+      .attachment-remove { border: 0; background: transparent; color: var(--red); cursor: pointer; font-weight: 700; }
       .hint { margin: 7px 0 0; color: #849089; font-size: 12px; }
       .examples { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 13px; }
       .example { padding: 6px 9px; border: 1px solid #e3e9e3; border-radius: 999px; background: #f8faf6; color: #52625a; cursor: pointer; font-size: 11px; transition: background .15s, border-color .15s; }
@@ -173,6 +181,14 @@
           <div class="field">
             <label for="question">What do you want to investigate?</label>
             <textarea id="question" name="question" placeholder="Describe the symptom, service, and any useful trace or request ID…" required></textarea>
+            <div class="attachments" id="attachments-dropzone">
+              <div class="attachment-actions">
+                <input id="file-input" type="file" multiple hidden>
+                <button class="attachment-button" id="attach-files-button" type="button">Attach files</button>
+                <span class="hint" id="attachment-hint">Paste or drop files here · up to 5 files, 10 MB each</span>
+              </div>
+              <ul class="attachment-list" id="attachment-list" aria-live="polite"></ul>
+            </div>
             <p class="hint" id="thread-hint" aria-live="polite">New thread · no prior messages</p>
             <p class="hint">Previous messages accompany each reply. Start a new thread for a separate issue. No Slack messages are sent.</p>
             <div class="examples" aria-label="Example questions">
@@ -219,6 +235,15 @@
     <script>
       const form = document.getElementById("query-form");
       const questionField = document.getElementById("question");
+      const fileInput = document.getElementById("file-input");
+      const attachFilesButton = document.getElementById("attach-files-button");
+      const attachmentList = document.getElementById("attachment-list");
+      const attachmentHint = document.getElementById("attachment-hint");
+      const attachmentsDropzone = document.getElementById("attachments-dropzone");
+      const MAX_FILES = 5;
+      const MAX_FILE_BYTES = 10 * 1024 * 1024;
+      const MAX_TOTAL_BYTES = 20 * 1024 * 1024;
+      let selectedFiles = [];
       const submitButton = document.getElementById("submit-button");
       const statusBadge = document.getElementById("status");
       const answerBox = document.getElementById("answer");
@@ -278,9 +303,10 @@
         updateThreadHint();
       }
 
-      function renderThread(pendingQuestion = "") {
+      function renderThread(pendingQuestion = "", pendingFiles = []) {
         answerBox.replaceChildren();
-        const messages = pendingQuestion ? [...threadHistory, { role: "user", content: pendingQuestion, pending: true }] : threadHistory;
+        const pendingContent = pendingFiles.length ? `${pendingQuestion}\n\nAttached files: ${pendingFiles.join(", ")}` : pendingQuestion;
+        const messages = pendingQuestion ? [...threadHistory, { role: "user", content: pendingContent, pending: true }] : threadHistory;
         for (const message of [...messages].reverse()) {
           const article = document.createElement("article");
           article.className = "thread-message";
@@ -303,6 +329,54 @@
         placeholder.hidden = Boolean(messages.length);
         answerBox.scrollTop = 0;
       }
+
+      function renderAttachments() {
+        attachmentList.replaceChildren();
+        selectedFiles.forEach((file, index) => {
+          const row = document.createElement("li");
+          row.className = "attachment-item";
+          const name = document.createElement("span");
+          name.textContent = `${file.name} · ${(file.size / 1024 / 1024).toFixed(2)} MB`;
+          const remove = document.createElement("button");
+          remove.type = "button";
+          remove.className = "attachment-remove";
+          remove.textContent = "Remove";
+          remove.setAttribute("aria-label", `Remove ${file.name}`);
+          remove.addEventListener("click", () => { selectedFiles.splice(index, 1); renderAttachments(); });
+          row.append(name, remove);
+          attachmentList.append(row);
+        });
+        attachmentHint.textContent = selectedFiles.length
+          ? `${selectedFiles.length}/5 files · ${(selectedFiles.reduce((sum, file) => sum + file.size, 0) / 1024 / 1024).toFixed(2)}/20 MB · not saved in browser storage`
+          : "Paste or drop files here · up to 5 files, 10 MB each";
+      }
+
+      function addFiles(files) {
+        const incoming = Array.from(files || []).map((file, index) => {
+          if (file.name) return file;
+          const extension = { "image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif" }[file.type] || ".bin";
+          return new File([file], `pasted-file-${Date.now()}-${index}${extension}`, { type: file.type, lastModified: file.lastModified });
+        });
+        const combined = [...selectedFiles];
+        for (const file of incoming) {
+          if (combined.length >= MAX_FILES) { attachmentHint.textContent = "Attach at most 5 files."; break; }
+          if (file.size > MAX_FILE_BYTES) { attachmentHint.textContent = `${file.name} is larger than 10 MB.`; continue; }
+          if (combined.reduce((sum, item) => sum + item.size, 0) + file.size > MAX_TOTAL_BYTES) { attachmentHint.textContent = "Files must total 20 MB or less."; break; }
+          if (!combined.some(item => item.name === file.name && item.size === file.size && item.lastModified === file.lastModified)) combined.push(file);
+        }
+        selectedFiles = combined;
+        renderAttachments();
+      }
+
+      attachFilesButton.addEventListener("click", () => fileInput.click());
+      fileInput.addEventListener("change", () => { addFiles(fileInput.files); fileInput.value = ""; });
+      document.addEventListener("paste", (event) => {
+        const files = Array.from(event.clipboardData?.items || []).filter(item => item.kind === "file").map(item => item.getAsFile()).filter(Boolean);
+        if (files.length) { event.preventDefault(); addFiles(files); }
+      });
+      attachmentsDropzone.addEventListener("dragover", (event) => { event.preventDefault(); attachmentsDropzone.dataset.dragging = "true"; });
+      attachmentsDropzone.addEventListener("dragleave", (event) => { if (!attachmentsDropzone.contains(event.relatedTarget)) delete attachmentsDropzone.dataset.dragging; });
+      attachmentsDropzone.addEventListener("drop", (event) => { event.preventDefault(); delete attachmentsDropzone.dataset.dragging; addFiles(event.dataTransfer?.files); });
 
       function elapsedLabel() {
         const seconds = Math.floor((Date.now() - startedAt) / 1000);
@@ -627,7 +701,7 @@
         showProgress(resuming ? "Resuming the existing investigation" : "Starting investigation", "starting");
         if (timerId) window.clearInterval(timerId);
         timerId = window.setInterval(() => { activityTime.textContent = elapsedLabel(); }, 1000);
-        renderThread(question);
+        renderThread(question, resuming ? [] : selectedFiles.map(file => file.name));
         metaBox.dataset.visible = "false";
         details.dataset.visible = "false";
 
@@ -636,10 +710,14 @@
         try {
           if (!resuming) {
             savePending({ id: crypto.randomUUID(), question, startedAt });
+            const requestBody = new FormData();
+            requestBody.append("question", payload.question);
+            requestBody.append("thread_history", JSON.stringify(payload.thread_history));
+            selectedFiles.forEach(file => requestBody.append("files", file, file.name));
             const response = await fetch("/query/jobs", {
               method: "POST",
-              headers: { "Content-Type": "application/json", "Idempotency-Key": pendingJob.id },
-              body: JSON.stringify(payload), signal: AbortSignal.timeout(10000),
+              headers: { "Idempotency-Key": pendingJob.id },
+              body: requestBody, signal: AbortSignal.timeout(30000),
             });
             const accepted = await response.json();
             if (!response.ok) {
@@ -654,15 +732,19 @@
           }
           const text = typeof data.response === "string" ? data.response : JSON.stringify(data.response ?? data, null, 2);
           if (!data.error && text.trim() && !threadHistory.some(message => message.query_id === data.query_id)) {
-            threadHistory.push({ role: "user", content: question }, { role: "assistant", content: text, query_id: data.query_id, investigation_context: data.investigation_context });
+            const submittedFiles = selectedFiles.map(file => file.name);
+            const userContent = submittedFiles.length ? `${question}\n\nAttached files: ${submittedFiles.join(", ")}` : question;
+            threadHistory.push({ role: "user", content: userContent }, { role: "assistant", content: text, query_id: data.query_id, investigation_context: data.investigation_context });
             saveThread();
             questionField.value = "";
+            selectedFiles = [];
+            renderAttachments();
           }
           savePending(null);
           renderResult(data);
           if (data.error) throw new Error(text || "Investigation failed. Your message was not added to the thread.");
         } catch (error) {
-          renderThread(question);
+          renderThread(question, selectedFiles.map(file => file.name));
           const notice = document.createElement("div");
           notice.className = "thread-error";
           notice.textContent = error.message || "The request failed. Try sending this reply again.";
@@ -690,6 +772,8 @@
         saveThread();
         renderThread();
         questionField.value = "";
+        selectedFiles = [];
+        renderAttachments();
         lastAnswer = "";
         lastRunDetails = "";
         metaBox.dataset.visible = "false";

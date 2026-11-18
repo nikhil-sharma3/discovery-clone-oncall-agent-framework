@@ -81,6 +81,23 @@
     summary { cursor:pointer; color:var(--muted); }
     pre { font:12px/1.6 ui-monospace,SFMono-Regular,monospace; white-space:pre-wrap; overflow-wrap:anywhere; background:#f5f7f3; padding:12px; border-radius:9px; }
     .source-link { color:var(--green); font-size:12px; }
+    .refinement { margin-top:26px; padding-top:22px; border-top:1px solid var(--line); }
+    .refinement h3 { margin:0 0 6px; font-size:16px; }
+    .refinement-copy,.refinement-meta { color:var(--muted); font-size:12px; }
+    .chat-log { display:grid; gap:9px; max-height:300px; overflow:auto; margin:14px 0; }
+    .chat-message { padding:11px 13px; border:1px solid var(--line); border-radius:11px; white-space:pre-wrap; overflow-wrap:anywhere; font-size:13px; }
+    .chat-message[data-role=user] { margin-left:24px; background:var(--soft); border-color:#d9e9df; }
+    .chat-message[data-role=assistant] { margin-right:12px; background:#fafbf9; }
+    .chat-label { display:block; margin-bottom:4px; color:var(--muted); font-size:10px; font-weight:750; letter-spacing:.07em; }
+    .chat-compose { display:grid; gap:8px; }
+    .chat-compose textarea { min-height:78px; resize:vertical; border:1px solid var(--line); border-radius:9px; padding:10px 12px; color:var(--ink); font:inherit; }
+    .chat-compose .actions { justify-content:space-between; }
+    .proposal { margin-top:15px; padding:16px; border:1px solid #c8dfd1; border-radius:12px; background:#f8fbf7; }
+    .proposal h4 { margin:0 0 7px; font-size:16px; }
+    .proposal p { margin:8px 0; font-size:13px; }
+    .proposal-fact { margin-top:10px; padding-top:10px; border-top:1px solid #dfe9df; }
+    .proposal-fact blockquote { margin-bottom:7px; }
+    .proposal-actions { margin-top:12px; }
     @media(max-width:800px) { .workspace { grid-template-columns:1fr; } #learning-list { max-height:370px; }
       .shell { width:calc(100% - 24px); padding-top:20px; } .topbar { gap:15px; flex-wrap:wrap; margin-bottom:28px; }
       nav { gap:2px; } .detail { padding:20px; } }
@@ -238,9 +255,10 @@
     }
     panel.append(badge(row.status), node("h2", row.title || "Untitled learning"),
       node("div", [row.category, "Scope: " + (row.db_key || "unspecified"), "Created: " + date(row.created_at)].join(" · "), "detail-meta"));
-    const actions = node("div", undefined, "actions detail-actions");
+      const actions = node("div", undefined, "actions detail-actions");
     for (const [status, label, css] of [["approved", "Approve", "primary"], ["rejected", "Reject", "reject"]]) {
-      const button = node("button", label, css);
+      const hasDraft = refinementState.id === row.memory_id && refinementState.data?.draft;
+      const button = node("button", status === "approved" && hasDraft ? "Approve current finding" : label, css);
       button.disabled = busy || row.status === status || (status === "approved" && !checked(row));
       button.addEventListener("click", () => decide([row], status));
       actions.append(button);
@@ -269,6 +287,7 @@
       }
     } else panel.append(node("h3", "Stored content"), node("pre", row.content || "No stored content"));
     panel.append(node("p", "Learning ID: " + row.memory_id, "detail-meta"));
+    if (row.status === "pending") renderRefinement(panel, row);
   }
   async function request(url, options = {}) {
     const response = await fetch(url, {cache: "no-store", ...options});
@@ -276,6 +295,126 @@
     try { data = await response.json(); } catch (_) { throw new Error("The service returned an unreadable response. Please retry."); }
     if (!response.ok) throw new Error(typeof data.error === "string" ? data.error : "Request failed (" + response.status + ").");
     return data;
+  }
+  let refinementState = {id: null, data: null, loading: false, error: ""};
+  function loadRefinement(id) {
+    refinementState = {id, data: null, loading: true, error: ""};
+    request(api + "/" + encodeURIComponent(id) + "/refinement")
+      .then(data => {
+        if (active !== id) return;
+        refinementState = {id, data, loading: false, error: ""};
+        renderDetail();
+      })
+      .catch(error => {
+        if (active !== id) return;
+        refinementState = {id, data: null, loading: false, error: error.message};
+        renderDetail();
+      });
+  }
+  function renderRefinement(parent, row) {
+    const section = node("section", undefined, "refinement");
+    section.append(node("h3", "Discuss with CORE"), node("p",
+      "Clarify the finding or ask CORE to check another source. Any suggested revision stays pending until you apply it and approve it.",
+      "refinement-copy"));
+    if (refinementState.id !== row.memory_id) loadRefinement(row.memory_id);
+    const data = refinementState.id === row.memory_id ? refinementState.data : null;
+    if (!data) {
+      section.append(node("p", refinementState.loading ? "Loading discussion…" : refinementState.error || "Loading discussion…", "refinement-meta"));
+      parent.append(section);
+      return;
+    }
+    const log = node("div", undefined, "chat-log");
+    for (const item of data.messages || []) {
+      const bubble = node("div", undefined, "chat-message");
+      bubble.dataset.role = item.role;
+      bubble.append(node("span", item.role === "user" ? "REVIEWER" : "CORE", "chat-label"), node("span", item.content || ""));
+      if (item.proposal_title) bubble.append(node("span", "Suggested revision: " + item.proposal_title, "tool"));
+      log.append(bubble);
+    }
+    if (!data.messages?.length) log.append(node("p", "Ask CORE to clarify a statement, improve the wording, or investigate a source. The original citations are included in the discussion.", "refinement-meta"));
+    section.append(log);
+    if (data.draft) {
+      const proposal = node("section", undefined, "proposal");
+      proposal.append(node("span", "SUGGESTED REVISION · NOT APPROVED", "tool"), node("h4", data.draft.title || "Revised finding"));
+      proposal.append(node("p", [data.draft.category, data.draft.when_to_use].filter(Boolean).join(" · ") || "No reuse guidance"));
+      const facts = data.draft.metadata?.facts || [];
+      for (const fact of facts) {
+        const factBox = node("div", undefined, "proposal-fact");
+        factBox.append(node("span", fact.kind === "inference" ? "Inference · unverified" : "Fact", "tool"), node("p", fact.statement || ""));
+        for (const citation of fact.evidence || []) {
+          factBox.append(node("div", citation.tool || "Source", "tool"), node("blockquote", citation.quote || ""));
+          addSource(factBox, citation.source);
+        }
+        proposal.append(factBox);
+      }
+      const actions = node("div", undefined, "actions proposal-actions");
+      const apply = node("button", "Use this revision", "primary");
+      apply.disabled = busy;
+      apply.addEventListener("click", () => applyRefinement(row, data));
+      actions.append(apply, node("span", "Applying keeps it pending for approval.", "refinement-meta"));
+      proposal.append(actions);
+      section.append(proposal);
+    }
+    const form = node("form", undefined, "chat-compose");
+    const input = node("textarea");
+    input.maxLength = 2000;
+    input.placeholder = "What should CORE clarify or check?";
+    input.setAttribute("aria-label", "Message CORE about this learning");
+    const actions = node("div", undefined, "actions");
+    actions.append(node("span", `${data.revision || 0}/12 discussion turns`, "refinement-meta"));
+    const send = node("button", "Send to CORE", "primary");
+    send.disabled = busy || (data.revision || 0) >= 12;
+    actions.append(send);
+    form.append(input, actions);
+    form.addEventListener("submit", event => { event.preventDefault(); sendRefinement(row, data, input, send); });
+    input.addEventListener("keydown", event => {
+      if ((event.metaKey || event.ctrlKey) && event.key === "Enter") { event.preventDefault(); form.requestSubmit(); }
+    });
+    section.append(form);
+    parent.append(section);
+  }
+  async function sendRefinement(row, data, input, send) {
+    const text = input.value.trim();
+    if (!text || busy) return;
+    busy = true;
+    send.disabled = true;
+    send.textContent = "CORE is thinking…";
+    controls();
+    try {
+      const result = await request(api + "/" + encodeURIComponent(row.memory_id) + "/refinement", {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({message: text, revision: data.revision || 0})
+      });
+      refinementState = {id: row.memory_id, data: result, loading: false, error: ""};
+      message("CORE replied. Review any suggested revision below; it is still pending.");
+      renderDetail();
+    } catch (error) {
+      message(error.message, true);
+      send.disabled = false;
+      send.textContent = "Retry with CORE";
+    } finally {
+      busy = false;
+      controls();
+      renderList();
+      renderDetail();
+    }
+  }
+  async function applyRefinement(row, data) {
+    if (busy || !data.draft) return;
+    busy = true; controls(); renderDetail();
+    try {
+      const result = await request(api + "/" + encodeURIComponent(row.memory_id) + "/refinement/apply", {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({revision: data.revision || 0})
+      });
+      message(result.message);
+      refinementState = {id: row.memory_id, data: null, loading: true, error: ""};
+      loadRefinement(row.memory_id);
+      await load(false);
+    } catch (error) {
+      message(error.message, true);
+      busy = false; controls(); renderDetail();
+    }
   }
   async function load(clearMessage = true) {
     const ticket = ++generation;

@@ -462,27 +462,8 @@ def _validate_scope(  # noqa: C901
 
 
 _MCP_CONTENT_REF_PREFIX = "\n[mcp-content-for-model:"
-_MAX_MCP_IMAGE_BYTES = 10 * 1024 * 1024
-_MAX_REQUEST_MCP_IMAGE_BYTES = 40 * 1024 * 1024
-_SUPPORTED_MCP_FILE_TYPES = {
-    "application/pdf", "application/json", "application/xml", "application/javascript",
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    "application/vnd.oasis.opendocument.text", "application/vnd.oasis.opendocument.spreadsheet",
-    "application/vnd.oasis.opendocument.presentation", "application/msword", "application/vnd.ms-excel",
-    "application/vnd.ms-powerpoint", "application/rtf", "application/csv", "application/tsv",
-    "application/x-iif", "text/plain", "text/markdown",
-    "text/csv", "text/tsv", "text/xml", "text/html", "text/rtf", "text/x-yaml", "application/x-yaml",
-}
-_SUPPORTED_MCP_FILE_EXTENSIONS = {
-    ".pdf", ".json", ".xml", ".js", ".ts", ".txt", ".md", ".csv", ".tsv", ".iif",
-    ".doc", ".docx", ".dot", ".odt", ".rtf", ".ppt", ".pptx", ".pot", ".pps",
-    ".xls", ".xlsx", ".xla", ".xlb", ".xlc", ".xlm", ".xlt", ".xlw", ".yaml", ".yml",
-    ".html", ".htm", ".sql", ".py", ".go", ".rs", ".sh", ".diff", ".patch", ".log",
-    ".har", ".jsonl", ".ndjson", ".toml", ".ini", ".conf", ".cfg", ".properties",
-    ".proto", ".graphql", ".gql", ".ipynb", ".chls",
-}
+_MAX_MCP_ATTACHMENT_BYTES = 10 * 1024 * 1024
+_MAX_REQUEST_ATTACHMENT_BYTES = 40 * 1024 * 1024
 _PIL_FORMAT_MIME_TYPES = {
     "PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp", "GIF": "image/gif",
 }
@@ -692,7 +673,8 @@ def _store_mcp_content(
     filename: str = "",
 ) -> str:
     """Keep MCP binary data request-local; return a small opaque reference to the tool adapter."""
-    filename = unquote(urlsplit(filename).path).rsplit("/", 1)[-1] if filename else ""
+    filename = unquote(urlsplit(filename).path).replace("\\", "/").rsplit("/", 1)[-1] if filename else ""
+    filename = re.sub(r"[\x00-\x1f\x7f]", "", filename).strip()[:160]
     mime_type = _infer_attachment_mime(mime_type, filename)
     is_image = is_image or mime_type.startswith("image/") or _extension(filename) in _IMAGE_EXTENSIONS
     raw, error = _decode_mcp_attachment(data)
@@ -700,13 +682,15 @@ def _store_mcp_content(
         return error
     if is_image:
         original_mime_type = mime_type
-        mime_type, raw, error = _normalize_mcp_image(raw, mime_type, filename)
+        mime_type, raw, error = _normalize_mcp_image(raw, mime_type)
         if error:
-            return error
-        if mime_type != original_mime_type:
+            if error == "image could not be decoded":
+                return "[MCP returned an image that could not be decoded]"
+            # Preserve unusual image formats as files if Pillow cannot decode them.
+            mime_type = original_mime_type or "application/octet-stream"
+            is_image = False
+        elif mime_type != original_mime_type:
             filename = _image_filename(filename, mime_type)
-    elif not _is_supported_mcp_file(mime_type, filename):
-        return f"[MCP returned an unsupported binary attachment type: {mime_type or 'unknown'}]"
     elif _extension(filename) == ".chls":
         raw, error = _convert_charles_session(raw)
         if error:
@@ -719,8 +703,9 @@ def _store_mcp_content(
     # Content-addressed keys let repeated agent reads reuse the same bytes.
     image_id = hashlib.sha256(raw).hexdigest()[:24]
     current_size = sum((len(item["data"]) * 3) // 4 for item in store.values())
-    if image_id not in store and current_size + len(raw) > _MAX_REQUEST_MCP_IMAGE_BYTES:
-        return "[MCP attachment omitted: this request has reached its 40 MB binary-data limit]"
+    if image_id not in store and current_size + len(raw) > _MAX_REQUEST_ATTACHMENT_BYTES:
+        return "[MCP attachment omitted: this request has reached its 40 MB attachment-data limit]"
+    mime_type = mime_type or "application/octet-stream"
     suffix = mimetypes.guess_extension(mime_type) or ".bin"
     store[image_id] = {
         "mime_type": mime_type,
@@ -754,7 +739,7 @@ def _convert_charles_session(raw: bytes) -> tuple[bytes, str]:
             )
             if result.returncode != 0 or not target.is_file():
                 return b"", "[CHLS session could not be decoded by the Charles converter.]"
-            if target.stat().st_size > _MAX_MCP_IMAGE_BYTES:
+            if target.stat().st_size > _MAX_MCP_ATTACHMENT_BYTES:
                 return b"", "[Converted CHLS session omitted: XML exceeds the 10 MB attachment limit]"
             converted = target.read_bytes()
             if not converted:
@@ -911,7 +896,7 @@ def _decode_charles_proto_bodies(  # noqa: C901
             except (binascii.Error, UnicodeEncodeError, ValueError):
                 decoded[(index, side)] = f"[Protobuf body could not be decoded as {message_name}: invalid encoding]"
                 continue
-            if not raw or len(raw) > _MAX_MCP_IMAGE_BYTES:
+            if not raw or len(raw) > _MAX_MCP_ATTACHMENT_BYTES:
                 decoded[(index, side)] = f"[Protobuf body for {message_name} is empty or exceeds the size limit]"
                 continue
             try:
@@ -1066,26 +1051,25 @@ def _compact_charles_xml(raw: bytes) -> bytes:  # noqa: C901
 
 
 def _decode_mcp_attachment(data: str) -> tuple[bytes, str]:
-    if len(data) > ((_MAX_MCP_IMAGE_BYTES + 2) // 3) * 4:
+    if len(data) > ((_MAX_MCP_ATTACHMENT_BYTES + 2) // 3) * 4:
         return b"", "[MCP attachment omitted: encoded size exceeds the 10 MB limit]"
     try:
         raw = base64.b64decode(data, validate=True)
     except (binascii.Error, ValueError):
         return b"", "[MCP returned binary data that was not valid base64]"
-    if not raw or len(raw) > _MAX_MCP_IMAGE_BYTES:
+    if not raw or len(raw) > _MAX_MCP_ATTACHMENT_BYTES:
         return b"", f"[MCP attachment omitted: decoded size {len(raw)} bytes exceeds the 10 MB limit]"
     return raw, ""
 
 
-def _normalize_mcp_image(raw: bytes, mime_type: str, filename: str) -> tuple[str, bytes, str]:
+def _normalize_mcp_image(raw: bytes, mime_type: str) -> tuple[str, bytes, str]:
     try:
         normalized_mime, normalized = _prepare_image_for_model(raw, mime_type)
     except (ImportError, OSError, ValueError) as exc:
         logger.info("Could not normalize MCP image attachment (%s)", type(exc).__name__)
-        label = filename or mime_type or "unknown image"
-        return mime_type, raw, f"[MCP returned an image that could not be decoded: {label}]"
-    if len(normalized) > _MAX_MCP_IMAGE_BYTES:
-        return mime_type, raw, "[MCP attachment omitted: normalized image exceeds the 10 MB limit]"
+        return mime_type, raw, "image could not be decoded"
+    if len(normalized) > _MAX_MCP_ATTACHMENT_BYTES:
+        return mime_type, raw, "normalized image exceeds the 10 MB limit"
     return normalized_mime, normalized, ""
 
 
@@ -1095,10 +1079,6 @@ def _image_filename(filename: str, mime_type: str) -> str:
         return filename
     stem = filename.rsplit(".", 1)[0] if "." in filename else filename
     return f"{stem}{extension}"
-
-
-def _is_supported_mcp_file(mime_type: str, filename: str) -> bool:
-    return mime_type in _SUPPORTED_MCP_FILE_TYPES or _extension(filename) in _SUPPORTED_MCP_FILE_EXTENSIONS
 
 
 def _extension(filename: str) -> str:

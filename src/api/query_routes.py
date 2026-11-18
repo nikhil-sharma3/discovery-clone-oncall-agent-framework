@@ -3,10 +3,13 @@
 import hashlib
 import json
 import logging
+import mimetypes
 import queue
+import re
 import threading
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 
 from flask import Response, jsonify, render_template, request, stream_with_context
 
@@ -24,6 +27,9 @@ _EMPTY_TOKEN_USAGE = {
 
 MAX_THREAD_MESSAGES = 40
 MAX_THREAD_CHARACTERS = 60_000
+MAX_PLAYGROUND_FILE_COUNT = 5
+MAX_PLAYGROUND_FILE_BYTES = 10 * 1024 * 1024
+MAX_PLAYGROUND_UPLOAD_BYTES = 22 * 1024 * 1024
 
 
 def prepare_thread_question(body: dict) -> tuple[str, dict]:
@@ -129,6 +135,12 @@ def _record_rate_limit(app: AgentFlask, token_usage: dict) -> None:
 
 
 def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
+    app.config["MAX_CONTENT_LENGTH"] = MAX_PLAYGROUND_UPLOAD_BYTES
+
+    @app.errorhandler(413)
+    def upload_too_large(_error):
+        return jsonify({"error": "Uploads must total 20 MB or less."}), 413
+
     services = app.services
     jobs = QueryJobs(
         ttl_seconds=max(1, int(setting("PLAYGROUND_JOB_TTL_SECONDS", "1800"))),
@@ -137,7 +149,36 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
 
     @app.post("/query/jobs")
     def start_query_job():
-        body = request.get_json(silent=True) or {}
+        uploads = []
+        if request.mimetype == "multipart/form-data":
+            if request.content_length and request.content_length > MAX_PLAYGROUND_UPLOAD_BYTES:
+                return jsonify({"error": "Uploads must total 20 MB or less."}), 413
+            try:
+                body = {
+                    "question": request.form.get("question", ""),
+                    "thread_history": json.loads(request.form.get("thread_history", "[]")),
+                }
+            except (TypeError, ValueError):
+                return jsonify({"error": "thread_history must be valid JSON."}), 400
+            files = request.files.getlist("files")
+            if len(files) > MAX_PLAYGROUND_FILE_COUNT:
+                return jsonify({"error": f"Attach at most {MAX_PLAYGROUND_FILE_COUNT} files."}), 400
+            total_size = 0
+            for upload in files:
+                submitted_name = (upload.filename or "").replace("\\", "/")
+                filename = re.sub(r"[\x00-\x1f\x7f]", "", Path(submitted_name).name).strip()[:160]
+                if not filename:
+                    continue
+                data = upload.read(MAX_PLAYGROUND_FILE_BYTES + 1)
+                if len(data) > MAX_PLAYGROUND_FILE_BYTES:
+                    return jsonify({"error": f"{filename} is larger than the 10 MB per-file limit."}), 413
+                total_size += len(data)
+                if total_size > MAX_PLAYGROUND_UPLOAD_BYTES - 2 * 1024 * 1024:
+                    return jsonify({"error": "Uploads must total 20 MB or less."}), 413
+                mime_type = upload.mimetype or mimetypes.guess_type(filename)[0] or "application/octet-stream"
+                uploads.append({"filename": filename, "mime_type": mime_type, "data": data})
+        else:
+            body = request.get_json(silent=True) or {}
         try:
             question, thread_context = prepare_thread_question(body)
         except ValueError as error:
@@ -151,6 +192,7 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
                     question,
                     progress_callback=publish,
                     user_statements=user_statements,
+                    user_attachments=uploads,
                 ).to_dict()
             except Exception:
                 logger.exception("[query_job] failed query_id=%s", query_id)
@@ -178,7 +220,14 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
                 request_id = str(uuid.UUID(request_id))
         except ValueError:
             return jsonify({"error": "Idempotency-Key must be a UUID"}), 400
-        fingerprint = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
+        fingerprint_payload = {
+            "body": body,
+            "files": [
+                {"filename": item["filename"], "sha256": hashlib.sha256(item["data"]).hexdigest()}
+                for item in uploads
+            ],
+        }
+        fingerprint = hashlib.sha256(json.dumps(fingerprint_payload, sort_keys=True).encode()).hexdigest()
         try:
             query_id = jobs.start(investigate, request_id, fingerprint)
         except JobCapacityError as error:

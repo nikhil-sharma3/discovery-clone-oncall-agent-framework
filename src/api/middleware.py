@@ -41,7 +41,13 @@ def setup_middleware(app: AgentFlask) -> None:  # noqa: C901
             g.token_tracker_token = tracker_token
 
         if request.method == "POST" and request.path in {"/query", "/query/stream", "/query/jobs"}:
-            estimated = max(50, len(request.get_data(as_text=True) or "") // 4)
+            if request.path == "/query/jobs" and request.mimetype == "multipart/form-data":
+                estimated_chars = len(request.form.get("question", "")) + len(
+                    request.form.get("thread_history", "")
+                )
+            else:
+                estimated_chars = len(request.get_data(as_text=True) or "")
+            estimated = max(50, estimated_chars // 4)
             can_proceed, usage = services.rate_limiter.can_accept_request(estimated)
             if not can_proceed:
                 logger.warning(

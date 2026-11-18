@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from agents import Agent
 from src.agents.tools.tool_def import ToolDef
@@ -21,6 +22,7 @@ def build_tool_agent(
     quotas: QuotaMap | None = None,
     reasoning_effort: str | None = None,
     tool_selection_scope: str | None = None,
+    output_type: Any = str,
 ) -> Agent:
     function_tools = bind_tools(tools, quotas=quotas, scope=tool_selection_scope)
     agent = build_agent(
@@ -28,8 +30,12 @@ def build_tool_agent(
         instructions=instructions,
         model=model_id,
         tools=function_tools,
-        output_type=str,
-        reasoning_effort=(reasoning_effort if reasoning_effort is not None else config.llm.reasoning_effort),
+        output_type=output_type,
+        reasoning_effort=(
+            reasoning_effort
+            if reasoning_effort is not None
+            else config.llm.reasoning_effort
+        ),
     )
     logger.debug(
         "Built agent name=%s model=%s tool_count=%d",

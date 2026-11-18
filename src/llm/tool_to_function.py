@@ -49,7 +49,7 @@ def to_function_tool(  # noqa: C901
             return result
 
         # The MCP bridge stores bytes outside tool logs and returns opaque refs.
-        # Convert them to typed model input so images and supported attachments
+        # Convert them to typed model input so images and arbitrary attachments
         # reach the model without copying their bytes into tool logs.
         outputs: list[ToolOutputImage | ToolOutputFileContent | ToolOutputText] = []
         cursor = 0

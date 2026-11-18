@@ -10,6 +10,35 @@ from src.services.llm.token_tracker import create_token_tracker
 
 logger = logging.getLogger(__name__)
 
+
+def _thread_attachment_context(
+    thread_history: list[dict], files: list[dict] | None, user_id: str, bot_id: str | None
+) -> str:
+    """Describe user-uploaded files in the current Slack message or thread."""
+    file_names: dict[str, str] = {}
+    messages = [*thread_history, {"files": files or [], "user": user_id}]
+    for message in messages:
+        if message.get("bot_id") or (bot_id and message.get("user") == bot_id):
+            continue
+        for file in message.get("files", []) or []:
+            if not isinstance(file, dict):
+                continue
+            file_id = str(file.get("id") or file.get("file_id") or "").strip()
+            if file_id:
+                file_names[file_id] = str(
+                    file.get("name") or file.get("title") or file_id
+                ).strip()
+    if not file_names:
+        return ""
+    file_list = "; ".join(
+        f"{name} (file ID {file_id})" for file_id, name in file_names.items()
+    )
+    return (
+        f"\n\nAttached files in this Slack message or thread: {file_list}. "
+        "Inspect these files with slack_read_file when they are relevant to the investigation."
+    )
+
+
 _AGENT_ERROR_TEXT = "Something went wrong while answering. Please try again."
 _CLARIFY_PREFIX = "clarify_"
 
@@ -80,6 +109,7 @@ class SlackAgentMixin:
         query: str,
         is_thread_reply: bool,
         show_context_status: bool = False,
+        files: list[dict] | None = None,
     ) -> None:
         create_token_tracker()
         thread_history = await self._load_query_context(channel_id, thread_ts, is_thread_reply)
@@ -90,6 +120,8 @@ class SlackAgentMixin:
             if not message.get("bot_id") and not (bot_id and message.get("user") == bot_id)
         ]
         user_statements.append(query)
+
+        query += _thread_attachment_context(thread_history, files, user_id, bot_id)
 
         if show_context_status:
             context_tokens = self._estimate_thread_context_tokens(query, thread_history, current_ts)

@@ -7,6 +7,10 @@ from flask import jsonify, render_template, request
 from src.api.types import AgentFlask
 from src.integrations.code_index_graph import cached_repositories, code_index_graph
 from src.services.memory.agent_memory_postgres import KNOWLEDGE_DB_KEY
+from src.services.memory.learning_repository import (
+    ExistingLearning,
+    LearningRevisionConflict,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +38,9 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
 
     @app.get("/learnings/graph/code-index/repositories")
     def code_index_repositories():
-        cache = getattr(getattr(app.services.agent, "_team", None), "_repository_cache", None)
+        cache = getattr(
+            getattr(app.services.agent, "_team", None), "_repository_cache", None
+        )
         if cache is None:
             return jsonify({"error": "Repository cache is disabled."}), 503
         try:
@@ -45,7 +51,9 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
 
     @app.get("/learnings/graph/code-index/data")
     def code_index_graph_data():
-        cache = getattr(getattr(app.services.agent, "_team", None), "_repository_cache", None)
+        cache = getattr(
+            getattr(app.services.agent, "_team", None), "_repository_cache", None
+        )
         repo = request.args.get("repo", "").strip()
         if cache is None:
             return jsonify({"error": "Repository cache is disabled."}), 503
@@ -63,10 +71,33 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
     if memory_db is None:
 
         def unavailable(**_params):
-            return jsonify({"error": "Database is disabled; learning storage and approval are unavailable."}), 503
+            return jsonify(
+                {
+                    "error": "Database is disabled; learning storage and approval are unavailable."
+                }
+            ), 503
 
-        app.add_url_rule("/learnings", "learnings_disabled", unavailable, methods=["GET", "POST"])
-        app.add_url_rule("/learnings/<learning_id>", "learning_disabled", unavailable, methods=["PATCH", "DELETE"])
+        app.add_url_rule(
+            "/learnings", "learnings_disabled", unavailable, methods=["GET", "POST"]
+        )
+        app.add_url_rule(
+            "/learnings/<learning_id>",
+            "learning_disabled",
+            unavailable,
+            methods=["PATCH", "DELETE"],
+        )
+        app.add_url_rule(
+            "/learnings/<learning_id>/refinement",
+            "learning_refinement_disabled",
+            unavailable,
+            methods=["GET", "POST"],
+        )
+        app.add_url_rule(
+            "/learnings/<learning_id>/refinement/apply",
+            "learning_refinement_apply_disabled",
+            unavailable,
+            methods=["POST"],
+        )
         app.add_url_rule(
             "/learnings/graph/data",
             "learning_graph_data_disabled",
@@ -106,7 +137,9 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
         status = request.args.get("status", "").strip() or None
         db_key = request.args.get("db_key", "").strip() or None
         if status and status not in _LIST_STATUSES:
-            return jsonify({"error": "status must be 'pending', 'approved', or 'rejected'"}), 400
+            return jsonify(
+                {"error": "status must be 'pending', 'approved', or 'rejected'"}
+            ), 400
         pagination = _pagination()
         if pagination is None:
             return jsonify({"error": "limit and offset must be integers"}), 400
@@ -133,6 +166,140 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
         except Exception:
             logger.exception("[learnings] failed to list learnings")
             return jsonify({"error": "Internal error"}), 500
+
+    @app.get("/learnings/<learning_id>/refinement")
+    def get_learning_refinement(learning_id: str):
+        try:
+            learning = memory_db.get_learning_for_refinement(learning_id)
+            if learning is None:
+                return jsonify({"error": f"Learning not found: {learning_id}"}), 404
+            return jsonify(
+                {
+                    "memory_id": learning["memory_id"],
+                    "status": learning["status"],
+                    **learning["refinement"],
+                }
+            )
+        except Exception:
+            logger.exception(
+                "[learnings] failed to load refinement chat for %s", learning_id
+            )
+            return jsonify({"error": "Could not load the learning discussion."}), 500
+
+    @app.post("/learnings/<learning_id>/refinement")
+    def refine_learning(learning_id: str):
+        body = request.get_json(silent=True) or {}
+        if not isinstance(body, dict):
+            return jsonify({"error": "A JSON object is required"}), 400
+        message = body.get("message")
+        expected_revision = body.get("revision")
+        if not isinstance(message, str) or not message.strip() or len(message) > 2000:
+            return jsonify({"error": "message must contain 1–2000 characters"}), 400
+        if (
+            not isinstance(expected_revision, int)
+            or isinstance(expected_revision, bool)
+            or expected_revision < 0
+        ):
+            return jsonify({"error": "revision must be a nonnegative integer"}), 400
+
+        try:
+            learning = memory_db.get_learning_for_refinement(learning_id)
+            if learning is None:
+                return jsonify({"error": f"Learning not found: {learning_id}"}), 404
+            if learning["status"] != "pending":
+                return jsonify({"error": "Only pending learnings can be refined."}), 409
+            estimate_text = message + "".join(
+                str(item.get("content") or "")
+                for item in learning["refinement"]["messages"]
+            )
+            can_proceed, usage = app.services.rate_limiter.can_accept_request(
+                max(50, len(estimate_text) // 4)
+            )
+            if not can_proceed:
+                return jsonify(
+                    {
+                        "error": "Token budget reached. Try again later.",
+                        "rate_limited": True,
+                        "tokens_used_this_hour": usage.get("tokens_used_this_hour"),
+                        "hourly_limit": usage.get("hourly_limit"),
+                    }
+                ), 429
+            result = app.services.agent.refine_learning(
+                learning,
+                learning["refinement"]["messages"],
+                message.strip(),
+            )
+            try:
+                app.services.rate_limiter.record_tokens(result.get("input_tokens", 0))
+            except Exception:
+                logger.exception(
+                    "[learnings] failed to record refinement token usage for %s",
+                    learning_id,
+                )
+            revision = memory_db.save_learning_refinement_turn(
+                learning_id,
+                expected_revision=expected_revision,
+                user_message=message.strip(),
+                assistant_message=result["reply"],
+                proposal=result.get("proposal"),
+            )
+            updated = memory_db.get_learning_for_refinement(learning_id)
+            return jsonify({"revision": revision, **updated["refinement"]})
+        except LearningRevisionConflict as error:
+            return jsonify({"error": str(error)}), 409
+        except LookupError as error:
+            return jsonify({"error": str(error)}), 404
+        except ValueError as error:
+            return jsonify({"error": str(error)}), 422
+        except Exception:
+            logger.exception("[learnings] CORE refinement failed for %s", learning_id)
+            return (
+                jsonify(
+                    {
+                        "error": "CORE could not complete the refinement. Your pending learning is unchanged."
+                    }
+                ),
+                500,
+            )
+
+    @app.post("/learnings/<learning_id>/refinement/apply")
+    def apply_learning_refinement(learning_id: str):
+        body = request.get_json(silent=True) or {}
+        if not isinstance(body, dict):
+            return jsonify({"error": "A JSON object is required"}), 400
+        expected_revision = body.get("revision")
+        if (
+            not isinstance(expected_revision, int)
+            or isinstance(expected_revision, bool)
+            or expected_revision < 0
+        ):
+            return jsonify({"error": "revision must be a nonnegative integer"}), 400
+        try:
+            learning = memory_db.apply_learning_refinement(
+                learning_id, expected_revision=expected_revision
+            )
+            if learning is None:
+                return jsonify({"error": f"Learning not found: {learning_id}"}), 404
+            return jsonify(
+                {
+                    "memory_id": learning["memory_id"],
+                    "title": learning["title"],
+                    "status": learning["status"],
+                    "revision": learning["refinement"]["revision"],
+                    "message": "Revision applied. The learning is still pending approval.",
+                }
+            )
+        except LearningRevisionConflict as error:
+            return jsonify({"error": str(error)}), 409
+        except ExistingLearning as error:
+            return jsonify({"error": str(error)}), 409
+        except ValueError as error:
+            return jsonify({"error": str(error)}), 422
+        except Exception:
+            logger.exception(
+                "[learnings] failed to apply refinement for %s", learning_id
+            )
+            return jsonify({"error": "Could not apply the suggested revision."}), 500
 
     @app.patch("/learnings/<learning_id>")
     def update_learning(learning_id: str):
