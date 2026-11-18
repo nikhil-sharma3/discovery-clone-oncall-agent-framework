@@ -1,0 +1,23 @@
+src/agents/learning_refinement.py
+  s_d64d842862b242::t_c93f60822e6db3 89-105,217-218
+  s_d64d842862b242::t_ebcfc16cec4ca1 16,189,196
+src/api/learning_routes.py
+  s_d64d842862b242::t_ebcfc16cec4ca1 286-288,291-294
+  s_d64d842862b242::t_dd06bd639c267a 283
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "997e8a8eae831c57de08324aad6368e1243a3fb2",
+  "prompts": {},
+  "sessions": {
+    "s_d64d842862b242": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1e91c-299b-7211-8163-1c56254bbfb0",
+        "model": "gpt-6-luna"
+      },
+      "human_author": null
+    }
+  }
+}
