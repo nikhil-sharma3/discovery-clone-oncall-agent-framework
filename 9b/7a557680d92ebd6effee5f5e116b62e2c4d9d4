@@ -1,0 +1,19 @@
+src/llm/gateway_responses_model.py
+  s_d64d842862b242::t_eba3ff41c19b43 12
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "9b7a557680d92ebd6effee5f5e116b62e2c4d9d4",
+  "prompts": {},
+  "sessions": {
+    "s_d64d842862b242": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1e91c-299b-7211-8163-1c56254bbfb0",
+        "model": "gpt-6-luna"
+      },
+      "human_author": null
+    }
+  }
+}
