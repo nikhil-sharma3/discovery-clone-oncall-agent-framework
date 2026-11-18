@@ -1,0 +1,54 @@
+src/agents/prompts.py
+  s_d64d842862b242::t_be4297533cfabb 37
+  s_d64d842862b242::t_831a4c18c1d90d 28-33,39
+  s_d64d842862b242::t_ccf6a604891398 34-36
+  s_d64d842862b242::t_d536f1d4911ae5 49-52
+README.md
+  s_d64d842862b242::t_46cc47abae6f43 83,86
+  s_d64d842862b242::t_0d9c2736952e15 87
+  s_d64d842862b242::t_b5f1a51cf4fffb 85
+src/integrations/read_only_mcp_client.py
+  s_d64d842862b242::t_9a6d83858b8c38 468-469,739-740,923,925-927,929-930,932-934,938-948
+  s_d64d842862b242::t_97670887db92fb 682-686
+  s_d64d842862b242::t_7bdc226b418b6f 924,928,931,935-937
+  s_d64d842862b242::t_44cb3a848766bc 949-957
+  s_d64d842862b242::t_f11ab1bcfbd5a1 624,634-642
+  s_d64d842862b242::t_cd69f9044986a1 536-545,550-554,559,562,567
+  s_d64d842862b242::t_92c84883dac343 958-959
+  s_d64d842862b242::t_6eebf8d8c1690e 729-731,756-765
+  s_d64d842862b242::t_c3ee6be42fc7dc 769-854,856-860,862-876,883-922
+  s_d64d842862b242::t_7b3d10e5b37d48 998-1003
+  s_d64d842862b242::t_2366602d8ebf4d 877-882
+  s_d64d842862b242::t_63ccc3acd25a17 855,861
+tests/test_mcp_binary_content.py
+  s_d64d842862b242::t_35838fa655e11d 278
+  s_d64d842862b242::t_9ca937ae049715 205,209-210
+  s_d64d842862b242::t_1e7ff323bc92a4 4
+  s_d64d842862b242::t_d466c4b4fe0005 23,169-204,211-233
+  s_d64d842862b242::t_98a5378048df15 15,206-208
+  s_d64d842862b242::t_82fedae3b058f0 234
+src/agents/tools/search_tools.py
+  s_d64d842862b242::t_0d9c2736952e15 287-289
+src/llm/tool_to_function.py
+  s_d64d842862b242::t_b3055e4477869d 61-72
+src/agents/investigation.py
+  s_d64d842862b242::t_ccf6a604891398 188-192
+src/agents/agent_routing_config.py
+  s_d64d842862b242::t_d536f1d4911ae5 233-237
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "df861423684c27f8499aea4b71d093d21c48472b",
+  "prompts": {},
+  "sessions": {
+    "s_d64d842862b242": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1e91c-299b-7211-8163-1c56254bbfb0",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
