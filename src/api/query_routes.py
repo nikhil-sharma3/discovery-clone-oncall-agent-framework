@@ -146,6 +146,7 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
         ttl_seconds=max(1, int(setting("PLAYGROUND_JOB_TTL_SECONDS", "1800"))),
         max_active=max(1, int(setting("PLAYGROUND_MAX_ACTIVE_JOBS", "4"))),
     )
+    app.extensions["core_query_jobs"] = jobs
 
     @app.post("/query/jobs")
     def start_query_job():

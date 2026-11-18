@@ -1,9 +1,13 @@
 # pyright: reportUnusedFunction=false
 
+import hashlib
+import json
 import logging
+import uuid
 
-from flask import jsonify, render_template, request
+from flask import Response, jsonify, render_template, request
 
+from src.api.query_jobs import JobCapacityError, JobConflictError
 from src.api.types import AgentFlask
 from src.integrations.code_index_graph import cached_repositories, code_index_graph
 from src.services.memory.agent_memory_postgres import KNOWLEDGE_DB_KEY
@@ -68,6 +72,7 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
             return jsonify({"error": "Could not build the code index graph."}), 500
 
     memory_db = app.services.memory_db_manager.get()
+    jobs = app.extensions.get("core_query_jobs")
     if memory_db is None:
 
         def unavailable(**_params):
@@ -97,6 +102,12 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
             "learning_refinement_apply_disabled",
             unavailable,
             methods=["POST"],
+        )
+        app.add_url_rule(
+            "/learnings/refinement/jobs/<uuid:job_id>",
+            "learning_refinement_job_disabled",
+            unavailable,
+            methods=["GET"],
         )
         app.add_url_rule(
             "/learnings/graph/data",
@@ -224,27 +235,72 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
                         "hourly_limit": usage.get("hourly_limit"),
                     }
                 ), 429
-            result = app.services.agent.refine_learning(
-                learning,
-                learning["refinement"]["messages"],
-                message.strip(),
-            )
+            if jobs is None:
+                return jsonify({"error": "Background discussion service is unavailable."}), 503
             try:
-                app.services.rate_limiter.record_tokens(result.get("input_tokens", 0))
-            except Exception:
-                logger.exception(
-                    "[learnings] failed to record refinement token usage for %s",
-                    learning_id,
-                )
-            revision = memory_db.save_learning_refinement_turn(
-                learning_id,
-                expected_revision=expected_revision,
-                user_message=message.strip(),
-                assistant_message=result["reply"],
-                proposal=result.get("proposal"),
+                request_id = request.headers.get("Idempotency-Key")
+                if request_id:
+                    request_id = str(uuid.UUID(request_id))
+            except ValueError:
+                return jsonify({"error": "Idempotency-Key must be a UUID"}), 400
+            fingerprint = hashlib.sha256(
+                json.dumps(
+                    {
+                        "learning_id": learning_id,
+                        "revision": expected_revision,
+                        "message": message.strip(),
+                    },
+                    sort_keys=True,
+                ).encode()
+            ).hexdigest()
+
+            def refine(_job_id, _publish):
+                try:
+                    result = app.services.agent.refine_learning(
+                        learning,
+                        learning["refinement"]["messages"],
+                        message.strip(),
+                    )
+                    try:
+                        app.services.rate_limiter.record_tokens(
+                            result.get("input_tokens", 0)
+                        )
+                    except Exception:
+                        logger.exception(
+                            "[learnings] failed to record refinement token usage for %s",
+                            learning_id,
+                        )
+                    revision = memory_db.save_learning_refinement_turn(
+                        learning_id,
+                        expected_revision=expected_revision,
+                        user_message=message.strip(),
+                        assistant_message=result["reply"],
+                        proposal=result.get("proposal"),
+                    )
+                    updated = memory_db.get_learning_for_refinement(learning_id)
+                    return {"revision": revision, **updated["refinement"]}
+                except (LearningRevisionConflict, LookupError, ValueError) as error:
+                    return {"error": str(error)}
+                except Exception:
+                    logger.exception(
+                        "[learnings] CORE refinement failed for %s", learning_id
+                    )
+                    return {
+                        "error": "CORE could not complete the discussion. Your pending learning is unchanged."
+                    }
+
+            try:
+                query_id = jobs.start(refine, request_id, fingerprint)
+            except JobCapacityError as error:
+                return jsonify({"error": str(error)}), 429, {"Retry-After": "5"}
+            except JobConflictError as error:
+                return jsonify({"error": str(error)}), 409
+            status_url = f"/learnings/refinement/jobs/{query_id}"
+            return (
+                jsonify({"query_id": query_id, "status_url": status_url}),
+                202,
+                {"Location": status_url, "Cache-Control": "no-store"},
             )
-            updated = memory_db.get_learning_for_refinement(learning_id)
-            return jsonify({"revision": revision, **updated["refinement"]})
         except LearningRevisionConflict as error:
             return jsonify({"error": str(error)}), 409
         except LookupError as error:
@@ -261,6 +317,26 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
                 ),
                 500,
             )
+
+    @app.get("/learnings/refinement/jobs/<uuid:job_id>")
+    def get_learning_refinement_job(job_id):
+        if jobs is None:
+            return jsonify({"error": "Background discussion service is unavailable."}), 503
+        try:
+            cursor = int(request.args.get("after", "0"))
+            if cursor < 0:
+                raise ValueError
+        except ValueError:
+            return jsonify({"error": "after must be a nonnegative integer"}), 400
+        snapshot = jobs.snapshot(str(job_id), cursor)
+        if snapshot is None:
+            return jsonify({"error": "Discussion unavailable: it expired or this pod restarted."}), 404
+        response = Response(
+            json.dumps(snapshot, ensure_ascii=False, default=str),
+            mimetype="application/json",
+        )
+        response.headers["Cache-Control"] = "no-store"
+        return response
 
     @app.post("/learnings/<learning_id>/refinement/apply")
     def apply_learning_refinement(learning_id: str):

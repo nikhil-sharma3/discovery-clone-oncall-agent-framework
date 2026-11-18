@@ -381,10 +381,20 @@
     send.textContent = "CORE is thinking…";
     controls();
     try {
-      const result = await request(api + "/" + encodeURIComponent(row.memory_id) + "/refinement", {
-        method: "POST", headers: {"Content-Type": "application/json"},
+      const accepted = await request(api + "/" + encodeURIComponent(row.memory_id) + "/refinement", {
+        method: "POST", headers: {"Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID()},
         body: JSON.stringify({message: text, revision: data.revision || 0})
       });
+      let result = accepted;
+      if (accepted.status_url) {
+        while (true) {
+          const job = await request(accepted.status_url);
+          if (job.status === "error") throw new Error(job.error || "CORE could not complete the discussion.");
+          if (job.status === "complete") { result = job.result || {}; break; }
+          await new Promise(resolve => window.setTimeout(resolve, 900));
+        }
+      }
+      if (result.error) throw new Error(result.error);
       refinementState = {id: row.memory_id, data: result, loading: false, error: ""};
       message("CORE replied. Review any suggested revision below; it is still pending.");
       renderDetail();
