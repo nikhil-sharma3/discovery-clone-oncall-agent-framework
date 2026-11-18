@@ -1,0 +1,37 @@
+src/integrations/read_only_mcp_client.py
+  s_d64d842862b242::t_6eebf8d8c1690e 729-731,756-765
+  s_d64d842862b242::t_c3ee6be42fc7dc 769-854,856-860,862-876,883-922
+  s_d64d842862b242::t_7b3d10e5b37d48 998-1003
+  s_d64d842862b242::t_2366602d8ebf4d 877-882
+  s_d64d842862b242::t_63ccc3acd25a17 855,861
+src/llm/tool_to_function.py
+  s_d64d842862b242::t_b3055e4477869d 61-72
+src/agents/investigation.py
+  s_d64d842862b242::t_ccf6a604891398 188-192
+src/agents/prompts.py
+  s_d64d842862b242::t_ccf6a604891398 34-36
+tests/test_mcp_binary_content.py
+  s_d64d842862b242::t_9ca937ae049715 205,209-210
+  s_d64d842862b242::t_1e7ff323bc92a4 4
+  s_d64d842862b242::t_d466c4b4fe0005 23,169-204,211-233
+  s_d64d842862b242::t_98a5378048df15 15,206-208
+  s_d64d842862b242::t_82fedae3b058f0 234
+README.md
+  s_d64d842862b242::t_b5f1a51cf4fffb 85
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "cb94ed707ca015dd3552166ecaa74ab902dea95a",
+  "prompts": {},
+  "sessions": {
+    "s_d64d842862b242": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1e91c-299b-7211-8163-1c56254bbfb0",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
