@@ -1,0 +1,35 @@
+src/api/templates/learnings.html
+  s_d64d842862b242::t_b87a49ccd8fe00 272-273,363-365
+  s_d64d842862b242::t_35820c71765849 271,348-359,362,366-375,377,379-383,475-476,481
+  s_d64d842862b242::t_a55df3103394b9 360-361,378
+src/services/memory/learning_repository.py
+  s_d64d842862b242::t_1e91b40cd2a0fe 464,470-471,478
+  s_d64d842862b242::t_f97c3d2ddc6f64 414,565,594
+  s_d64d842862b242::t_59320098c8e7ea 30-37,41-56,397,410-413,474-477,479-484,493-497,518-523,526,557,563-564,590-593
+  s_d64d842862b242::t_8b339db9211ce7 27-29,38-40,558-562
+  s_d64d842862b242::t_5684409c204ea8 455
+  s_d64d842862b242::t_b3e2781c1940c9 469
+  s_d64d842862b242::t_1519781800e0d2 524-525
+src/agents/learning_refinement.py
+  s_d64d842862b242::t_3fd71600a47506 41-51
+src/api/learning_routes.py
+  s_d64d842862b242::t_daeb46d02c3c0f 366-369,372-374
+  s_d64d842862b242::t_4daae6191b48ca 359
+  s_d64d842862b242::t_8b339db9211ce7 239-241,332-334,343-345
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "ea0ff21cb4f8d3a1a342a82d0f27635ca04f9bcb",
+  "prompts": {},
+  "sessions": {
+    "s_d64d842862b242": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1e91c-299b-7211-8163-1c56254bbfb0",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
