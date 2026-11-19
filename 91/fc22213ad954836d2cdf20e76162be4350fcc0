@@ -1,0 +1,50 @@
+compose.yaml
+  s_d64d842862b242::t_04f96daa1abf43 70
+  s_d64d842862b242::t_c719e50a26b188 52
+  s_d64d842862b242::t_52262dca292b71 71
+python-worker/runner.py
+  s_d64d842862b242::t_93f81b17503aa5 1-23,41-51,65-81,87-91
+  s_d64d842862b242::t_5705775fb2bbf2 24,52-64
+  s_d64d842862b242::t_53316957484041 25-40,82-86
+python-worker/server.py
+  s_d64d842862b242::t_c84347d98b502e 56,60-62,64-65,140,155-157,159
+  s_d64d842862b242::t_62c32c43713054 42-43,57-59,89-91,127,158
+  s_d64d842862b242::t_109b0a4066e0d4 1-41,44-55,63,106-126,128-139,141-146,161
+  s_d64d842862b242::t_470f2aad5da906 66-88,92-105
+  s_d64d842862b242::t_52262dca292b71 147-154,160
+docs/python-worker.md
+  s_d64d842862b242::t_350bb803512896 20-22,24-28
+  s_d64d842862b242::t_7379ee1a0d8352 1-19,23,29-41
+src/agents/agent_team.py
+  s_d64d842862b242::t_22213d68b69d06 37,139
+src/agents/tools/python_execution.py
+  s_d64d842862b242::t_9328f6232c6a65 104-107
+  s_d64d842862b242::t_4c9c78c09c204b 1-27,30-41,44-50,103,108-112,119-123,130-138
+  s_d64d842862b242::t_42285ffd510e54 28-29,42-43,124-129
+  s_d64d842862b242::t_77ab2d20b3a58e 51-102,113-118
+Dockerfile.local
+  s_d64d842862b242::t_c719e50a26b188 10,17-20,22,24,32,35,37
+  s_d64d842862b242::t_8eb8fae2f40098 23
+Dockerfile
+  s_d64d842862b242::t_c719e50a26b188 7,14-17,22,24,32,35,38-39
+  s_d64d842862b242::t_8eb8fae2f40098 23
+entrypoint.sh
+  s_d64d842862b242::t_0fa5c79488415c 9,14-50
+  s_d64d842862b242::t_8eb8fae2f40098 10-13
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "91fc22213ad954836d2cdf20e76162be4350fcc0",
+  "prompts": {},
+  "sessions": {
+    "s_d64d842862b242": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1e91c-299b-7211-8163-1c56254bbfb0",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
