@@ -4,19 +4,24 @@ USER root
 WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    git ripgrep jq grep sed findutils coreutils ca-certificates curl \
+    git ripgrep jq grep sed findutils coreutils ca-certificates curl util-linux \
     && mkdir -p /etc/apt/keyrings \
     && curl -fsSL https://www.charlesproxy.com/packages/apt/charles-repo.asc -o /etc/apt/keyrings/charles-repo.asc \
     && echo 'deb [signed-by=/etc/apt/keyrings/charles-repo.asc] https://www.charlesproxy.com/packages/apt/ charles-proxy main' \
         > /etc/apt/sources.list.d/charles.list \
     && apt-get update \
     && apt-get install -y --no-install-recommends charles-proxy5 \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 1001 python-worker \
+    && useradd --uid 1001 --gid 1001 --no-create-home --home-dir /nonexistent \
+        --shell /usr/sbin/nologin python-worker
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     CHARLES_CLI_PATH=/usr/bin/charles \
-    HOME=/tmp
+    HOME=/tmp \
+    PYTHON_WORKER_ENABLED=true \
+    PYTHON_WORKER_URL=http://127.0.0.1:8081/execute
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
@@ -24,11 +29,14 @@ RUN mkdir -p /app/repository-cache && chown -R 1000:1000 /app
 
 COPY --chown=1000:1000 src/ src/
 COPY --chown=1000:1000 configs/ configs/
+COPY --chown=1001:1001 python-worker/ /app/python-worker/
 COPY --chown=1000:1000 schema.sql /app/schema.sql
 COPY --chown=1000:1000 --chmod=0755 entrypoint.sh /app/entrypoint.sh
+RUN mkdir -p /work && chown 1001:1001 /work
 
 # Vault/deployment injects environment variables at runtime; no .env is baked in.
-USER 1000:1000
+# The entrypoint starts the worker as UID 1001 and the app as UID 1000.
+USER root
 EXPOSE 8080 9090
 
 HEALTHCHECK --interval=30s --timeout=7s --start-period=90s --retries=3 \

@@ -34,6 +34,7 @@ from src.agents.tools.launchdarkly_tools import create_launchdarkly_tools
 from src.agents.tools.layout_context import create_layout_context_tools
 from src.agents.tools.native_sql_tools import create_native_sql_tools
 from src.agents.tools.playground_attachments import create_playground_attachment_tools
+from src.agents.tools.python_execution import create_python_execution_tools
 from src.agents.tools.pcomp_context import create_pcomp_context_tools
 from src.agents.tools.remote_mcp_tools import create_remote_mcp_tools
 from src.agents.tools.repository_tools import create_repository_tools
@@ -135,6 +136,7 @@ class AgentTeam:
             ),
             *(tool for client in remote_mcp_clients.values() for tool in create_remote_mcp_tools(client)),
             *create_playground_attachment_tools(),
+            *create_python_execution_tools(),
             *create_search_tools(rovo_mcp),
             *create_github_actions_tools(GitHubActionsReadClient(config.github_pat)),
         ]

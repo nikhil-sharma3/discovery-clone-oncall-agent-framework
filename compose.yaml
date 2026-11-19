@@ -49,6 +49,7 @@ services:
       HIVE_CDN_QA: ${HIVE_CDN_QA:-}
       HIVE_CDN_PP: ${HIVE_CDN_PP:-}
       HIVE_CDN_LOAD: ${HIVE_CDN_LOAD:-}
+      PYTHON_WORKER_URL: ${PYTHON_WORKER_URL:-http://127.0.0.1:8081/execute}
     ports:
     - 127.0.0.1:8080:8080
     - 127.0.0.1:9090:9090
@@ -66,6 +67,8 @@ services:
     - ./.local-certs:/app/.local-certs:ro,z
     - repository-cache:/app/repository-cache
     - ./configs/default.yaml:/app/configs/default.yaml:ro,z
+    tmpfs:
+    - /work:rw,noexec,nosuid,nodev,size=64m,uid=1001,gid=1001
 volumes:
   postgres-data: null
   repository-cache: null
