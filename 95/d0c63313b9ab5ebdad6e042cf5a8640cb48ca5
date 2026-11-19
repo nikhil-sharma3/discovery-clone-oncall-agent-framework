@@ -1,0 +1,21 @@
+src/agents/tools/python_execution.py
+  s_d64d842862b242::t_77ab2d20b3a58e 51-102,113-118
+python-worker/Dockerfile
+  s_d64d842862b242::t_afbc09764e202f 1,3,7
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "95d0c63313b9ab5ebdad6e042cf5a8640cb48ca5",
+  "prompts": {},
+  "sessions": {
+    "s_d64d842862b242": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1e91c-299b-7211-8163-1c56254bbfb0",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
