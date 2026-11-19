@@ -1,0 +1,23 @@
+Dockerfile.local
+  s_d64d842862b242::t_8eb8fae2f40098 23
+entrypoint.sh
+  s_d64d842862b242::t_8eb8fae2f40098 10-13
+Dockerfile
+  s_d64d842862b242::t_8eb8fae2f40098 23
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "574f93e989df14e3cfee8a0b6e6d423d5c44cb1b",
+  "prompts": {},
+  "sessions": {
+    "s_d64d842862b242": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1e91c-299b-7211-8163-1c56254bbfb0",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
