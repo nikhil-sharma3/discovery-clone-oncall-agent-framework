@@ -24,6 +24,36 @@ _VALID_STATUSES = frozenset({"approved", "rejected"})
 MAX_REFINEMENT_TURNS = 12
 
 
+def _refinement_proposals(
+    refinement: dict[str, Any],
+) -> tuple[list[dict], str | None, dict | None]:
+    proposals = [
+        item
+        for item in refinement.get("proposals", [])
+        if isinstance(item, dict)
+        and isinstance(item.get("id"), str)
+        and isinstance(item.get("proposal"), dict)
+    ]
+    if not proposals and isinstance(refinement.get("draft"), dict):
+        revision = int(
+            refinement.get("draft_revision") or refinement.get("revision", 0)
+        )
+        proposals = [
+            {
+                "id": f"r{revision}",
+                "revision": revision,
+                "created_at": refinement.get("updated_at", ""),
+                "proposal": refinement["draft"],
+            }
+        ]
+    selected_id = refinement.get("selected_proposal_id")
+    selected = next((item for item in proposals if item["id"] == selected_id), None)
+    if selected is None and proposals:
+        selected = proposals[-1]
+        selected_id = selected["id"]
+    return proposals, selected_id, selected
+
+
 class LearningRevisionConflict(ValueError):
     """Another reviewer update changed this learning during refinement."""
 
@@ -364,6 +394,7 @@ class LearningRepository(PostgresMemoryRepository):
                 return None
             metadata = cast(dict[str, Any] | None, record.metadata_json) or {}
             refinement = metadata.get("refinement") or {}
+            proposals, selected_id, selected = _refinement_proposals(refinement)
             return {
                 "memory_id": str(record.memory_id),
                 "title": record.question or "",
@@ -376,8 +407,11 @@ class LearningRepository(PostgresMemoryRepository):
                 "refinement": {
                     "revision": int(refinement.get("revision", 0)),
                     "messages": refinement.get("messages", []),
-                    "draft": refinement.get("draft"),
-                    "draft_revision": refinement.get("draft_revision"),
+                    "draft": selected.get("proposal") if selected else None,
+                    "draft_revision": selected.get("revision") if selected else None,
+                    "proposals": proposals,
+                    "selected_proposal_id": selected_id,
+                    "applied_proposal_id": refinement.get("applied_proposal_id"),
                 },
             }
 
@@ -418,6 +452,7 @@ class LearningRepository(PostgresMemoryRepository):
                 )
             timestamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
             messages = list(refinement.get("messages") or [])
+            proposals, _, _ = _refinement_proposals(refinement)
             messages.extend(
                 [
                     {"role": "user", "content": user_message, "created_at": timestamp},
@@ -426,12 +461,27 @@ class LearningRepository(PostgresMemoryRepository):
                         "content": assistant_message,
                         "created_at": timestamp,
                         "proposal_title": proposal.get("title") if proposal else None,
+                        "proposal_id": None,
                     },
                 ]
             )
             revision += 1
+            followup_number = sum(1 for item in messages if item.get("role") == "user")
+            proposal_id = f"r{revision}" if proposal is not None else None
+            messages[-1]["proposal_id"] = proposal_id
             refinement.update({"revision": revision, "messages": messages})
             if proposal is not None:
+                proposals.append(
+                    {
+                        "id": proposal_id,
+                        "revision": revision,
+                        "turn": followup_number,
+                        "created_at": timestamp,
+                        "proposal": proposal,
+                    }
+                )
+                refinement["proposals"] = proposals[-MAX_REFINEMENT_TURNS:]
+                refinement["selected_proposal_id"] = proposal_id
                 refinement["draft"] = proposal
                 refinement["draft_revision"] = revision
             refinement["updated_at"] = timestamp
@@ -440,7 +490,11 @@ class LearningRepository(PostgresMemoryRepository):
         return revision
 
     def apply_learning_refinement(
-        self, memory_id: str, *, expected_revision: int
+        self,
+        memory_id: str,
+        *,
+        expected_revision: int,
+        proposal_id: str | None = None,
     ) -> dict[str, Any] | None:
         with self._transaction() as session:
             record = session.execute(
@@ -461,7 +515,15 @@ class LearningRepository(PostgresMemoryRepository):
                 raise LearningRevisionConflict(
                     "This learning changed in another review. Refresh and try again."
                 )
-            draft = refinement.get("draft")
+            proposals, selected_id, selected = _refinement_proposals(refinement)
+            if proposal_id is not None:
+                selected = next(
+                    (item for item in proposals if item["id"] == proposal_id), None
+                )
+                selected_id = proposal_id if selected else None
+                if selected is None:
+                    raise ValueError("The selected suggested revision no longer exists")
+            draft = selected.get("proposal") if selected else refinement.get("draft")
             if not isinstance(draft, dict):
                 raise ValueError("There is no suggested revision to apply")
             draft_metadata = draft.get("metadata")
@@ -492,8 +554,15 @@ class LearningRepository(PostgresMemoryRepository):
                 }
             )
             refinement["applied_revisions"] = history[-10:]
-            refinement["draft"] = None
-            refinement["draft_revision"] = None
+            refinement["draft"] = draft
+            refinement["draft_revision"] = (
+                selected.get("revision")
+                if selected
+                else refinement.get("draft_revision")
+            )
+            refinement["proposals"] = proposals
+            refinement["selected_proposal_id"] = selected_id
+            refinement["applied_proposal_id"] = selected_id
             refinement["revision"] = int(refinement.get("revision", 0)) + 1
             refinement["updated_at"] = timestamp
             metadata.update(draft_metadata)
@@ -518,8 +587,11 @@ class LearningRepository(PostgresMemoryRepository):
                 "refinement": {
                     "revision": refinement["revision"],
                     "messages": refinement.get("messages", []),
-                    "draft": None,
-                    "draft_revision": None,
+                    "draft": draft,
+                    "draft_revision": refinement["draft_revision"],
+                    "proposals": proposals,
+                    "selected_proposal_id": selected_id,
+                    "applied_proposal_id": selected_id,
                 },
             }
 

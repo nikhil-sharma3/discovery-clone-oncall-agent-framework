@@ -268,8 +268,9 @@
       node("div", [row.category, "Scope: " + (row.db_key || "unspecified"), "Created: " + date(row.created_at)].join(" · "), "detail-meta"));
       const actions = node("div", undefined, "actions detail-actions");
     for (const [status, label, css] of [["approved", "Approve", "primary"], ["rejected", "Reject", "reject"]]) {
-      const hasDraft = refinementState.id === row.memory_id && refinementState.data?.draft;
-      const button = node("button", status === "approved" && hasDraft ? "Approve current finding" : label, css);
+      const refinement = refinementState.id === row.memory_id ? refinementState.data : null;
+      const hasAppliedRevision = Boolean(refinement?.applied_proposal_id);
+      const button = node("button", status === "approved" && hasAppliedRevision ? "Approve applied revision" : label, css);
       button.disabled = busy || row.status === status || (status === "approved" && !checked(row));
       button.addEventListener("click", () => decide([row], status));
       actions.append(button);
@@ -344,27 +345,43 @@
     }
     if (!data.messages?.length) log.append(node("p", "Ask CORE to clarify a statement, improve the wording, or investigate a source. The original citations are included in the discussion.", "refinement-meta"));
     section.append(log);
-    if (data.draft) {
-      const proposal = node("section", undefined, "proposal");
-      proposal.append(node("span", "SUGGESTED REVISION · NOT APPROVED", "tool"), node("h4", data.draft.title || "Revised finding"));
-      proposal.append(node("p", [data.draft.category, data.draft.when_to_use].filter(Boolean).join(" · ") || "No reuse guidance"));
-      const facts = data.draft.metadata?.facts || [];
-      for (const fact of facts) {
-        const factBox = node("div", undefined, "proposal-fact");
-        factBox.append(node("span", fact.kind === "inference" ? "Inference · unverified" : "Fact", "tool"), node("p", fact.statement || ""));
-        for (const citation of fact.evidence || []) {
-          factBox.append(node("div", citation.tool || "Source", "tool"), node("blockquote", citation.quote || ""));
-          addSource(factBox, citation.source);
+    const proposals = Array.isArray(data.proposals) && data.proposals.length
+      ? data.proposals
+      : data.draft
+        ? [{id: `r${data.draft_revision || data.revision || 0}`, revision: data.draft_revision || data.revision || 0, proposal: data.draft}]
+        : [];
+    if (proposals.length) {
+      section.append(node("h3", "Suggested revisions"), node("p",
+        "Each card is a proposal CORE produced during a follow-up. Review them and apply the one you prefer; applying keeps the learning pending for approval.",
+        "refinement-copy"));
+      for (const item of proposals) {
+        const candidate = item.proposal || {};
+        const proposal = node("section", undefined, "proposal");
+        const followup = item.turn || item.revision;
+        const revisionLabel = followup ? `FOLLOW-UP ${followup}` : "SUGGESTED REVISION";
+        proposal.append(node("span", `${revisionLabel} · NOT APPROVED`, "tool"), node("h4", candidate.title || "Revised finding"));
+        if (item.id === data.applied_proposal_id) {
+          proposal.append(node("span", "CURRENTLY APPLIED · STILL PENDING APPROVAL", "tool"));
         }
-        proposal.append(factBox);
+        proposal.append(node("p", [candidate.category, candidate.when_to_use].filter(Boolean).join(" · ") || "No reuse guidance"));
+        const facts = candidate.metadata?.facts || [];
+        for (const fact of facts) {
+          const factBox = node("div", undefined, "proposal-fact");
+          factBox.append(node("span", fact.kind === "inference" ? "Inference · unverified" : "Fact", "tool"), node("p", fact.statement || ""));
+          for (const citation of fact.evidence || []) {
+            factBox.append(node("div", citation.tool || "Source", "tool"), node("blockquote", citation.quote || ""));
+            addSource(factBox, citation.source);
+          }
+          proposal.append(factBox);
+        }
+        const actions = node("div", undefined, "actions proposal-actions");
+        const apply = node("button", `Use follow-up ${followup || "revision"}`, "primary");
+        apply.disabled = busy;
+        apply.addEventListener("click", () => applyRefinement(row, data, item.id));
+        actions.append(apply);
+        proposal.append(actions);
+        section.append(proposal);
       }
-      const actions = node("div", undefined, "actions proposal-actions");
-      const apply = node("button", "Use this revision", "primary");
-      apply.disabled = busy;
-      apply.addEventListener("click", () => applyRefinement(row, data));
-      actions.append(apply, node("span", "Applying keeps it pending for approval.", "refinement-meta"));
-      proposal.append(actions);
-      section.append(proposal);
     }
     const form = node("form", undefined, "chat-compose");
     const input = node("textarea");
@@ -455,13 +472,13 @@
       renderDetail();
     }
   }
-  async function applyRefinement(row, data) {
-    if (busy || !data.draft) return;
+  async function applyRefinement(row, data, proposalId) {
+    if (busy || !proposalId) return;
     busy = true; controls(); renderDetail();
     try {
       const result = await request(api + "/" + encodeURIComponent(row.memory_id) + "/refinement/apply", {
         method: "POST", headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({revision: data.revision || 0})
+        body: JSON.stringify({revision: data.revision || 0, proposal_id: proposalId})
       });
       message(result.message);
       refinementState = {id: row.memory_id, data: null, loading: true, error: ""};

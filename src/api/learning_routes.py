@@ -236,7 +236,9 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
                     }
                 ), 429
             if jobs is None:
-                return jsonify({"error": "Background discussion service is unavailable."}), 503
+                return jsonify(
+                    {"error": "Background discussion service is unavailable."}
+                ), 503
             try:
                 request_id = request.headers.get("Idempotency-Key")
                 if request_id:
@@ -327,7 +329,9 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
     @app.get("/learnings/refinement/jobs/<uuid:job_id>")
     def get_learning_refinement_job(job_id):
         if jobs is None:
-            return jsonify({"error": "Background discussion service is unavailable."}), 503
+            return jsonify(
+                {"error": "Background discussion service is unavailable."}
+            ), 503
         try:
             cursor = int(request.args.get("after", "0"))
             if cursor < 0:
@@ -336,7 +340,9 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
             return jsonify({"error": "after must be a nonnegative integer"}), 400
         snapshot = jobs.snapshot(str(job_id), cursor)
         if snapshot is None:
-            return jsonify({"error": "Discussion unavailable: it expired or this pod restarted."}), 404
+            return jsonify(
+                {"error": "Discussion unavailable: it expired or this pod restarted."}
+            ), 404
         response = Response(
             json.dumps(snapshot, ensure_ascii=False, default=str),
             mimetype="application/json",
@@ -350,15 +356,22 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
         if not isinstance(body, dict):
             return jsonify({"error": "A JSON object is required"}), 400
         expected_revision = body.get("revision")
+        proposal_id = body.get("proposal_id")
         if (
             not isinstance(expected_revision, int)
             or isinstance(expected_revision, bool)
             or expected_revision < 0
         ):
             return jsonify({"error": "revision must be a nonnegative integer"}), 400
+        if proposal_id is not None and (
+            not isinstance(proposal_id, str) or not proposal_id or len(proposal_id) > 32
+        ):
+            return jsonify({"error": "proposal_id must be a nonempty string"}), 400
         try:
             learning = memory_db.apply_learning_refinement(
-                learning_id, expected_revision=expected_revision
+                learning_id,
+                expected_revision=expected_revision,
+                proposal_id=proposal_id,
             )
             if learning is None:
                 return jsonify({"error": f"Learning not found: {learning_id}"}), 404

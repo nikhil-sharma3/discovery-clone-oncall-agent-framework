@@ -38,13 +38,17 @@ its exact tool name, quote, and input/output location. New citations must quote 
 results. A reviewer statement may be cited as user_query only when the resulting fact explicitly says it is
 user-reported; it remains pending for approval. Do not cite your own answer or another agent's conclusion.
 
-When a complete, evidence-grounded revision is ready, append exactly one <learning_revision> element after
-your prose. Its contents must be a JSON object with title, category, when_to_use, and 1–3 facts. Each fact
-has kind (observation or inference), a 15–500 character statement, evidence (1–2 citations with tool, exact
-quote, and location input/output/user_query), optional entities (name and kind), and optional relations
-(subject, predicate, object). Do not use a code fence around the JSON. Omit the element if no revision is ready.
-The proposal is only a suggestion; the reviewer must apply it and separately approve it. Do not say it has
-been saved or approved."""
+After every reviewer follow-up, append exactly one <learning_revision> candidate after your prose whenever
+the current learning has source-checked facts. If the reviewer asks a question or no change is warranted,
+you may retain the existing title and facts as a candidate; do not invent changes to make it look different.
+Update wording or facts when the discussion and evidence support an improvement. Omit the element only when
+no source-checked candidate can be formed, and explain which evidence is missing. The element contents must
+be a JSON object with title, category, when_to_use, and 1–3 facts. Each fact has kind (observation or
+inference), a 15–500 character statement, evidence (1–2 citations with tool, exact quote, and location
+input/output/user_query), optional entities (name and kind), and optional relations (subject, predicate,
+object). Do not use a code fence around the JSON. Every candidate is a separate suggestion; the reviewer
+can compare them, choose one to apply, and must separately approve the learning. Do not say it has been
+saved or approved."""
 
 _REVISION_BLOCK = re.compile(
     r"<learning_revision>\s*(.*?)\s*</learning_revision>", re.DOTALL
