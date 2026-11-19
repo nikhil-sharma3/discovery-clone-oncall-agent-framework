@@ -1,0 +1,41 @@
+compose.yaml
+  s_d64d842862b242::t_04f96daa1abf43 73-92,105-107
+  s_d64d842862b242::t_0241f809241528 28-30
+  s_d64d842862b242::t_570444a82d9d5d 55,93-101
+python-worker/runner.py
+  s_d64d842862b242::t_93f81b17503aa5 1-23,41-51,65-81,87-91
+  s_d64d842862b242::t_5705775fb2bbf2 24,52-64
+  s_d64d842862b242::t_53316957484041 25-40,82-86
+python-worker/server.py
+  s_d64d842862b242::t_c84347d98b502e 56,60-62,64-65,140,149-151,153
+  s_d64d842862b242::t_62c32c43713054 42-43,57-59,89-91,127,152
+  s_d64d842862b242::t_109b0a4066e0d4 1-41,44-55,63,106-126,128-139,141-148,154-155
+  s_d64d842862b242::t_470f2aad5da906 66-88,92-105
+docs/python-worker.md
+  s_d64d842862b242::t_350bb803512896 1-46
+python-worker/Dockerfile
+  s_d64d842862b242::t_109b0a4066e0d4 1-4,6-11
+  s_d64d842862b242::t_93f81b17503aa5 5
+src/agents/agent_team.py
+  s_d64d842862b242::t_22213d68b69d06 37,139
+src/agents/tools/python_execution.py
+  s_d64d842862b242::t_9328f6232c6a65 52-55
+  s_d64d842862b242::t_4c9c78c09c204b 1-27,30-41,44-51,56-69,74-76,80,84-86,89-101,106-113,120-128
+  s_d64d842862b242::t_42285ffd510e54 28-29,42-43,70-73,77-79,81-83,87-88,102-105,114-119
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "43fda85e4e6f9ef2972b3839eeaa348aa835b9cf",
+  "prompts": {},
+  "sessions": {
+    "s_d64d842862b242": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1e91c-299b-7211-8163-1c56254bbfb0",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
