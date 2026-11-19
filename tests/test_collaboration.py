@@ -60,11 +60,15 @@ class DelegationTests(unittest.IsolatedAsyncioTestCase):
                 nested_ctx, '{"input":"A completely different auth question"}'
             )
 
-        result = await tool(deployment, target="deployment").on_invoke_tool(ctx, '{"input":"Check deployment"}')
+        result = await tool(deployment, target="deployment").on_invoke_tool(
+            ctx, '{"input":"Check deployment"}'
+        )
         self.assertIn("already investigating", result)
         auth.assert_not_awaited()
         self.assertEqual(ctx.context.request_state["collaboration_rounds_used"], 1)
-        self.assertEqual(ctx.context.request_state["_active_agent_roles"], {"auth_services"})
+        self.assertEqual(
+            ctx.context.request_state["_active_agent_roles"], {"auth_services"}
+        )
 
     async def test_parallel_different_questions_do_not_start_same_agent_twice(self):
         ctx = context()
@@ -76,7 +80,10 @@ class DelegationTests(unittest.IsolatedAsyncioTestCase):
         invoke = AsyncMock(side_effect=investigate)
         delegate = tool(invoke, target="deployment")
         results = await asyncio.gather(
-            *[delegate.on_invoke_tool(ctx, json.dumps({"input": question})) for question in ("Check image", "Check pods")]
+            *[
+                delegate.on_invoke_tool(ctx, json.dumps({"input": question}))
+                for question in ("Check image", "Check pods")
+            ]
         )
         self.assertEqual(invoke.await_count, 1)
         self.assertTrue(any("already investigating" in result for result in results))
@@ -86,10 +93,27 @@ class DelegationTests(unittest.IsolatedAsyncioTestCase):
         ctx = context()
         ctx.context.tool_calls_log.append(evidence("live image:abc123"))
         ctx.context.request_state["_runtime_scope"] = {"environment": "QA"}
+        ctx.context.request_state["_shared_findings"] = {
+            "version": 1,
+            "items": {
+                "image": {
+                    "id": "image",
+                    "status": "supported",
+                    "finding": "QA runs image abc123.",
+                    "reasoning_chain": [
+                        "EKS returned image abc123 for the QA workload"
+                    ],
+                    "evidence_tools": ["eks_filter_resources"],
+                    "sources": [],
+                    "updated_by": "deployment",
+                }
+            },
+        }
         invoke = AsyncMock(return_value="finding")
         await tool(invoke).on_invoke_tool(ctx, '{"input":"Check this image"}')
         forwarded = json.loads(invoke.call_args.args[1])["input"]
         self.assertIn("live image:abc123", forwarded)
+        self.assertIn("QA runs image abc123", forwarded)
         self.assertIn("eks_filter_resources", forwarded)
         self.assertIn('"environment": "QA"', forwarded)
 
@@ -99,7 +123,9 @@ class DelegationTests(unittest.IsolatedAsyncioTestCase):
         service._agent = Agent(name="deployment", instructions="Check image.")
         service.config = SimpleNamespace(agent_max_turns=2)
         delegate = guarded_delegation(
-            service.as_tool(tool_name="delegate_to_deployment", tool_description="Check image"),
+            service.as_tool(
+                tool_name="delegate_to_deployment", tool_description="Check image"
+            ),
             target="deployment",
             maximum=3,
         )
@@ -110,14 +136,18 @@ class DelegationTests(unittest.IsolatedAsyncioTestCase):
             prompt = args[1] if args else kwargs["input"]
             if agent.tools == [] and kwargs["max_turns"] == 1:
                 self.assertIn("image:abc123", prompt)
-                return SimpleNamespace(final_output="QA image is abc123; prod not checked.")
+                return SimpleNamespace(
+                    final_output="QA image is abc123; prod not checked."
+                )
             nested = kwargs["context"]
             if hasattr(nested, "context"):
                 nested = nested.context
             nested.tool_calls_log.append(evidence("image:abc123"))
             raise MaxTurnsExceeded("turn limit")
 
-        with patch("agents.run.Runner.run", new=AsyncMock(side_effect=execute)) as runner:
+        with patch(
+            "agents.run.Runner.run", new=AsyncMock(side_effect=execute)
+        ) as runner:
             result = await delegate.on_invoke_tool(ctx, '{"input":"Check deployments"}')
         self.assertIn("QA image is abc123", result)
         self.assertIn("prod not checked", result)
@@ -131,13 +161,18 @@ class DelegationTests(unittest.IsolatedAsyncioTestCase):
         service._agent = Agent(name="deployment", instructions="Check image.")
         service.config = SimpleNamespace(agent_max_turns=2)
         delegate = guarded_delegation(
-            service.as_tool(tool_name="delegate_to_deployment", tool_description="Check image"),
+            service.as_tool(
+                tool_name="delegate_to_deployment", tool_description="Check image"
+            ),
             target="deployment",
             maximum=3,
         )
         ctx = context()
         ctx.context.tool_calls_log.append(evidence("image:abc123"))
-        with patch("agents.run.Runner.run", new=AsyncMock(side_effect=MaxTurnsExceeded("limit"))):
+        with patch(
+            "agents.run.Runner.run",
+            new=AsyncMock(side_effect=MaxTurnsExceeded("limit")),
+        ):
             result = await delegate.on_invoke_tool(ctx, '{"input":"Check deployments"}')
         self.assertIn("image:abc123", result)
         self.assertIn("not a completed conclusion", result)
@@ -157,7 +192,9 @@ class DelegationTests(unittest.IsolatedAsyncioTestCase):
         ctx = context()
         ctx.context.audit_current_request = {"service": "agent:pcomp"}
         result = SimpleNamespace(final_output="image:v1", interruptions=[])
-        with patch("agents.run.Runner.run", new=AsyncMock(return_value=result)) as runner:
+        with patch(
+            "agents.run.Runner.run", new=AsyncMock(return_value=result)
+        ) as runner:
             self.assertEqual(
                 await delegate.on_invoke_tool(ctx, '{"input":"Which image?"}'),
                 "image:v1",
@@ -212,7 +249,9 @@ class DelegationTests(unittest.IsolatedAsyncioTestCase):
         invoke = AsyncMock(side_effect=investigate)
         ctx = context()
         delegates = [tool(invoke, target=str(i), maximum=2) for i in range(5)]
-        results = await asyncio.gather(*[t.on_invoke_tool(ctx, '{"input":"focused task"}') for t in delegates])
+        results = await asyncio.gather(
+            *[t.on_invoke_tool(ctx, '{"input":"focused task"}') for t in delegates]
+        )
         self.assertEqual(invoke.await_count, 2)
         self.assertEqual(ctx.context.request_state["collaboration_rounds_used"], 2)
         self.assertEqual(sum("round limit" in r for r in results), 3)
@@ -232,20 +271,40 @@ class DelegationTests(unittest.IsolatedAsyncioTestCase):
     async def test_zero_budget_and_request_isolation(self):
         invoke = AsyncMock(return_value="finding")
         disabled = tool(invoke, maximum=0)
-        self.assertIn("round limit", await disabled.on_invoke_tool(context(), '{"input":"task"}'))
+        self.assertIn(
+            "round limit", await disabled.on_invoke_tool(context(), '{"input":"task"}')
+        )
         invoke.assert_not_awaited()
         delegate = tool(invoke, maximum=1)
         for ctx in (context(), context()):
-            self.assertEqual(await delegate.on_invoke_tool(ctx, '{"input":"task"}'), "finding")
+            self.assertEqual(
+                await delegate.on_invoke_tool(ctx, '{"input":"task"}'), "finding"
+            )
         self.assertEqual(invoke.await_count, 2)
+
+    async def test_core_collation_can_delegate_after_shared_round_budget(self):
+        invoke = AsyncMock(return_value="new evidence")
+        ctx = context()
+        ctx.context.request_state.update(
+            {"_core_collating": True, "collaboration_rounds_used": 3}
+        )
+        delegate = tool(invoke, maximum=3)
+        result = await delegate.on_invoke_tool(
+            ctx, '{"input":"Resolve the remaining scope"}'
+        )
+        self.assertEqual(result, "new evidence")
+        invoke.assert_awaited_once()
+        self.assertEqual(ctx.context.request_state["collaboration_rounds_used"], 3)
 
     async def test_shared_findings_reach_another_agent(self):
         ctx = context()
-        await tool(AsyncMock(return_value="Auth evidence"), target="auth_services").on_invoke_tool(
-            ctx, '{"input":"check auth"}'
-        )
+        await tool(
+            AsyncMock(return_value="Auth evidence"), target="auth_services"
+        ).on_invoke_tool(ctx, '{"input":"check auth"}')
         invoke = AsyncMock(return_value="Deployment evidence")
-        await tool(invoke, target="deployment").on_invoke_tool(ctx, '{"input":"check deployment"}')
+        await tool(invoke, target="deployment").on_invoke_tool(
+            ctx, '{"input":"check deployment"}'
+        )
         forwarded = json.loads(invoke.call_args.args[1])["input"]
         self.assertIn("Auth evidence", forwarded)
         self.assertIn("original question", forwarded)
@@ -260,15 +319,25 @@ class CollaborationDecisionTests(unittest.TestCase):
             self.assertEqual(kwargs["context"].active_agents, ("auth_services",))
             raise MaxTurnsExceeded("limit")
 
-        with patch("src.llm.agent_runtime.Runner.run", new=AsyncMock(side_effect=execute)):
+        with patch(
+            "src.llm.agent_runtime.Runner.run", new=AsyncMock(side_effect=execute)
+        ):
             with self.assertRaises(MaxTurnsExceeded):
                 run_agent(Agent(name="auth_services"), "question", request_state=state)
         self.assertFalse(state["_active_agent_roles"])
 
     def test_evidence_packet_is_bounded_and_keeps_multiple_providers(self):
         calls = [
-            {"tool": "repository_read_files", "input": {"repo": "auth"}, "output": "code" * 10000},
-            {"tool": "ld_get_flag", "input": {"environment": "qa"}, "output": "QA enabled"},
+            {
+                "tool": "repository_read_files",
+                "input": {"repo": "auth"},
+                "output": "code" * 10000,
+            },
+            {
+                "tool": "ld_get_flag",
+                "input": {"environment": "qa"},
+                "output": "QA enabled",
+            },
         ]
         packet = shared_evidence(calls)
         self.assertIn("QA enabled", packet)
@@ -384,14 +453,19 @@ class CollaborationDecisionTests(unittest.TestCase):
         self.assertFalse(parse_verdict("{}")["is_correct"])
         self.assertEqual(parse_verdict("bad output")["status"], "blocked")
 
-    def test_core_collates_without_any_tools(self):
+    def test_core_collates_with_its_registered_tools(self):
         core = ServiceAgent.__new__(ServiceAgent)
-        core._agent = SimpleNamespace(clone=lambda **kw: SimpleNamespace(**kw))
+        core.config = SimpleNamespace(agent_max_turns=6)
+        core._agent = SimpleNamespace(tools=["repository_search", "eks_list_clusters"])
         ctx = AgentContext(query="question", agent_role="pcomp")
-        with patch("src.agents.service_agent.run_agent", return_value='{"draft":"collated"}') as run:
+        with patch(
+            "src.agents.service_agent.run_agent", return_value='{"draft":"collated"}'
+        ) as run:
             self.assertEqual(core.collate(ctx, "team finding"), "collated")
-        self.assertEqual(run.call_args.args[0].tools, [])
-        self.assertEqual(run.call_args.kwargs["max_turns"], 1)
+        self.assertEqual(
+            run.call_args.args[0].tools, ["repository_search", "eks_list_clusters"]
+        )
+        self.assertEqual(run.call_args.kwargs["max_turns"], 6)
 
     def test_collaboration_config_accepts_current_setting(self):
         for values, expected in [

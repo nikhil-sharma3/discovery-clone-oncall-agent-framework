@@ -59,6 +59,16 @@ targeted check against the relevant code, configuration, runtime, telemetry or d
 source. Activate a needed tool with discover_tools if its schema is not loaded. Do not
 repeat completed reads or restart the investigation.
 
+This is an evidence audit, not a demand that verification repeat the agents' work.
+Successful tool results gathered by CORE or collaborators are valid evidence for this
+review. Check that each result is relevant to the claim, scope, revision and time asked
+about; a tool call by itself does not prove a claim. An open checklist item prompts you
+to compare the existing results with that question; it is not automatically a failure
+if the results already answer it. Lack of a tool in this verification pass is not a
+reason to reject a claim supported by gathered evidence. Research-budget exhaustion
+prevents more reads but does not invalidate evidence already collected. If a claim is
+still unsupported, name the specific missing or conflicting evidence.
+
 Determine the evidence required by the actual question and thread context.
 A statement accurate about repository defaults does not answer a current-state question.
 Trace configuration precedence: defining code,

@@ -8,6 +8,7 @@ from src.agents.thread_context import (
     ThreadNotes,
     compact_thread,
     investigation_note,
+    thread_shared_findings,
 )
 from src.api.query_routes import prepare_thread_question
 from src.integrations.slack.agent import SlackAgentMixin
@@ -21,8 +22,16 @@ def context_note():
         "agent": "auth_services",
         "status": "blocked",
         "checks": [
-            {"id": "config", "status": "checked", "finding": "Config key is feature.enabled"},
-            {"id": "targeting", "status": "blocked", "finding": "LD authentication required"},
+            {
+                "id": "config",
+                "status": "checked",
+                "finding": "Config key is feature.enabled",
+            },
+            {
+                "id": "targeting",
+                "status": "blocked",
+                "finding": "LD authentication required",
+            },
         ],
         "source_revisions": [{"repo": "um-token-validator", "commit": "a" * 40}],
         "source_files": [{"repo": "um-token-validator", "path": "app/config.go"}],
@@ -32,7 +41,9 @@ def context_note():
 
 
 class FollowupContextTests(unittest.TestCase):
-    def test_compaction_keeps_every_user_message_latest_answers_sources_and_blockers(self):
+    def test_compaction_keeps_every_user_message_latest_answers_sources_and_blockers(
+        self,
+    ):
         transcript = [
             "[user]: only prod SGP; do not change anything",
             "[assistant]: " + "older explanation " * 1000,
@@ -62,13 +73,21 @@ class FollowupContextTests(unittest.TestCase):
 
     def test_api_roundtrip_validates_notes_and_reports_actual_context_size(self):
         history = [
-            {"role": "assistant", "content": "old " * 5000, "investigation_context": context_note()},
+            {
+                "role": "assistant",
+                "content": "old " * 5000,
+                "investigation_context": context_note(),
+            },
             {"role": "assistant", "content": "recent"},
             {"role": "assistant", "content": "latest"},
         ]
-        query, metadata = prepare_thread_question({"question": "check PP too", "thread_history": history})
+        query, metadata = prepare_thread_question(
+            {"question": "check PP too", "thread_history": history}
+        )
         self.assertEqual(metadata["messages_compacted"], 1)
-        self.assertLess(metadata["approx_context_tokens"], metadata["original_context_tokens"])
+        self.assertLess(
+            metadata["approx_context_tokens"], metadata["original_context_tokens"]
+        )
         self.assertIn("prod-sgp", query)
         self.assertIn("new scope", query)
         self.assertTrue(query.endswith("check PP too"))
@@ -80,7 +99,10 @@ class FollowupContextTests(unittest.TestCase):
                         {
                             "role": "assistant",
                             "content": "old",
-                            "investigation_context": {**context_note(), "checks": [{"large": "x" * 9000}]},
+                            "investigation_context": {
+                                **context_note(),
+                                "checks": [{"large": "x" * 9000}],
+                            },
                         }
                     ],
                 }
@@ -92,14 +114,56 @@ class FollowupContextTests(unittest.TestCase):
         state = {
             "_investigations": {"auth_services": {"checks": context_note()["checks"]}},
             "_repository_revisions": {("um-token-validator", "HEAD"): "a" * 40},
-            "_repository_files": {("um-token-validator", "app/config.go", "HEAD"): ("private full source", "blob")},
+            "_repository_files": {
+                ("um-token-validator", "app/config.go", "HEAD"): (
+                    "private full source",
+                    "blob",
+                )
+            },
         }
         note = investigation_note(
-            SimpleNamespace(request_state=state, agent_role="auth_services", verifications=[{"status": "blocked"}])
+            SimpleNamespace(
+                request_state=state,
+                agent_role="auth_services",
+                verifications=[{"status": "blocked"}],
+            )
         )
         self.assertIn("app/config.go", str(note))
         self.assertNotIn("private full source", str(note))
         self.assertEqual(note["checks"][1]["status"], "blocked")
+
+    def test_followup_note_carries_shared_findings_pad(self):
+        finding = {
+            "id": "auth-flow",
+            "status": "supported",
+            "finding": "Gateway delegates token checks to validator.",
+            "reasoning_chain": [
+                "Gateway config names validator → call site invokes validator"
+            ],
+            "evidence_tools": ["github_search_code"],
+            "sources": ["repo/path/auth.go"],
+            "updated_by": "core",
+            "updated_at": "2026-11-19T00:00:00+00:00",
+        }
+        note = investigation_note(
+            SimpleNamespace(
+                request_state={
+                    "_shared_findings": {"version": 1, "items": {"auth-flow": finding}}
+                },
+                agent_role="core",
+                verifications=[],
+            )
+        )
+        self.assertEqual(note["shared_findings"], [finding])
+        history = [
+            {"role": "assistant", "content": "summary", "investigation_context": note}
+        ]
+        query, _ = prepare_thread_question(
+            {"question": "continue", "thread_history": history}
+        )
+        self.assertIn("auth-flow", query)
+        self.assertIn("validator", query)
+        self.assertEqual(thread_shared_findings(history), [finding])
 
     def test_slack_notes_are_bounded_expire_and_are_isolated_by_thread(self):
         clock = [0]
@@ -120,10 +184,16 @@ class SlackFollowupContextTests(unittest.IsolatedAsyncioTestCase):
 
         client = Client()
         client._get_bot_user_id = AsyncMock(return_value="BOT")
-        client._read_thread = AsyncMock(return_value=[{"ts": "2", "user": "BOT", "text": "Prior response"}])
-        client._remember_thread_note("channel", "thread", "2", {"investigation_context": context_note()})
+        client._read_thread = AsyncMock(
+            return_value=[{"ts": "2", "user": "BOT", "text": "Prior response"}]
+        )
+        client._remember_thread_note(
+            "channel", "thread", "2", {"investigation_context": context_note()}
+        )
         history = await client._load_query_context("channel", "thread", True)
         query = await client._build_thread_query("and PP?", history)
         self.assertIn("app/config.go", query)
         other = await client._load_query_context("channel", "other-thread", True)
-        self.assertNotIn("app/config.go", await client._build_thread_query("unrelated", other))
+        self.assertNotIn(
+            "app/config.go", await client._build_thread_query("unrelated", other)
+        )

@@ -13,7 +13,12 @@ from pathlib import Path
 
 from flask import Response, jsonify, render_template, request, stream_with_context
 
-from src.agents.thread_context import build_thread_query, compact_thread, validated_note
+from src.agents.thread_context import (
+    build_thread_query,
+    compact_thread,
+    thread_shared_findings,
+    validated_note,
+)
 from src.api.query_jobs import JobCapacityError, JobConflictError, QueryJobs
 from src.api.types import AgentFlask
 from src.settings import setting
@@ -34,12 +39,18 @@ MAX_PLAYGROUND_UPLOAD_BYTES = 22 * 1024 * 1024
 
 def prepare_thread_question(body: dict) -> tuple[str, dict]:
     """Validate explicit client history; never infer or retrieve another session."""
-    if not isinstance(body, dict) or not isinstance(body.get("question"), str) or not body["question"].strip():
+    if (
+        not isinstance(body, dict)
+        or not isinstance(body.get("question"), str)
+        or not body["question"].strip()
+    ):
         raise ValueError("question must be a nonempty string")
     question = body["question"].strip()
     history = body.get("thread_history", [])
     if not isinstance(history, list) or len(history) > MAX_THREAD_MESSAGES:
-        raise ValueError(f"thread_history must contain at most {MAX_THREAD_MESSAGES} messages; start a new thread")
+        raise ValueError(
+            f"thread_history must contain at most {MAX_THREAD_MESSAGES} messages; start a new thread"
+        )
     transcript = []
     notes = {}
     characters = len(question)
@@ -51,14 +62,23 @@ def prepare_thread_question(body: dict) -> tuple[str, dict]:
             or not isinstance(message.get("content"), str)
             or not message["content"].strip()
         ):
-            raise ValueError("thread_history messages require role user/assistant and nonempty content")
+            raise ValueError(
+                "thread_history messages require role user/assistant and nonempty content"
+            )
         content = message["content"].strip()
         characters += len(content)
         transcript.append(f"[{message['role']}]: {content}")
-        if message["role"] == "assistant" and message.get("investigation_context") is not None:
-            notes[len(transcript) - 1] = validated_note(message["investigation_context"])
+        if (
+            message["role"] == "assistant"
+            and message.get("investigation_context") is not None
+        ):
+            notes[len(transcript) - 1] = validated_note(
+                message["investigation_context"]
+            )
     if characters > MAX_THREAD_CHARACTERS:
-        raise ValueError(f"Conversation exceeds {MAX_THREAD_CHARACTERS} characters; start a new thread")
+        raise ValueError(
+            f"Conversation exceeds {MAX_THREAD_CHARACTERS} characters; start a new thread"
+        )
     compact, replaced = compact_thread(transcript, notes)
     context_characters = len(question) + sum(map(len, compact))
     if transcript:
@@ -101,7 +121,9 @@ def _record_query(
     audit_requests = []
     for call in token_usage.get("llm_requests", []) or []:
         audit_call = {
-            key: value for key, value in call.items() if key not in {"system_prompt", "input_items", "tools_available"}
+            key: value
+            for key, value in call.items()
+            if key not in {"system_prompt", "input_items", "tools_available"}
         }
         response_text = audit_call.get("response_text")
         if isinstance(response_text, str) and len(response_text) > 2000:
@@ -152,32 +174,51 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
     def start_query_job():
         uploads = []
         if request.mimetype == "multipart/form-data":
-            if request.content_length and request.content_length > MAX_PLAYGROUND_UPLOAD_BYTES:
+            if (
+                request.content_length
+                and request.content_length > MAX_PLAYGROUND_UPLOAD_BYTES
+            ):
                 return jsonify({"error": "Uploads must total 20 MB or less."}), 413
             try:
                 body = {
                     "question": request.form.get("question", ""),
-                    "thread_history": json.loads(request.form.get("thread_history", "[]")),
+                    "thread_history": json.loads(
+                        request.form.get("thread_history", "[]")
+                    ),
                 }
             except (TypeError, ValueError):
                 return jsonify({"error": "thread_history must be valid JSON."}), 400
             files = request.files.getlist("files")
             if len(files) > MAX_PLAYGROUND_FILE_COUNT:
-                return jsonify({"error": f"Attach at most {MAX_PLAYGROUND_FILE_COUNT} files."}), 400
+                return jsonify(
+                    {"error": f"Attach at most {MAX_PLAYGROUND_FILE_COUNT} files."}
+                ), 400
             total_size = 0
             for upload in files:
                 submitted_name = (upload.filename or "").replace("\\", "/")
-                filename = re.sub(r"[\x00-\x1f\x7f]", "", Path(submitted_name).name).strip()[:160]
+                filename = re.sub(
+                    r"[\x00-\x1f\x7f]", "", Path(submitted_name).name
+                ).strip()[:160]
                 if not filename:
                     continue
                 data = upload.read(MAX_PLAYGROUND_FILE_BYTES + 1)
                 if len(data) > MAX_PLAYGROUND_FILE_BYTES:
-                    return jsonify({"error": f"{filename} is larger than the 10 MB per-file limit."}), 413
+                    return jsonify(
+                        {
+                            "error": f"{filename} is larger than the 10 MB per-file limit."
+                        }
+                    ), 413
                 total_size += len(data)
                 if total_size > MAX_PLAYGROUND_UPLOAD_BYTES - 2 * 1024 * 1024:
                     return jsonify({"error": "Uploads must total 20 MB or less."}), 413
-                mime_type = upload.mimetype or mimetypes.guess_type(filename)[0] or "application/octet-stream"
-                uploads.append({"filename": filename, "mime_type": mime_type, "data": data})
+                mime_type = (
+                    upload.mimetype
+                    or mimetypes.guess_type(filename)[0]
+                    or "application/octet-stream"
+                )
+                uploads.append(
+                    {"filename": filename, "mime_type": mime_type, "data": data}
+                )
         else:
             body = request.get_json(silent=True) or {}
         try:
@@ -185,6 +226,7 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
         except ValueError as error:
             return jsonify({"error": str(error)}), 400
         user_statements = learning_user_statements(body)
+        prior_findings = thread_shared_findings(body.get("thread_history", []))
         email = request.headers.get("X-User-Email", "").strip() or None
 
         def investigate(query_id, publish):
@@ -194,6 +236,7 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
                     progress_callback=publish,
                     user_statements=user_statements,
                     user_attachments=uploads,
+                    prior_findings=prior_findings,
                 ).to_dict()
             except Exception:
                 logger.exception("[query_job] failed query_id=%s", query_id)
@@ -206,7 +249,9 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
             try:
                 _record_rate_limit(app, token_usage)
             except Exception:
-                logger.exception("[rate_limit] failed to record tokens query_id=%s", query_id)
+                logger.exception(
+                    "[rate_limit] failed to record tokens query_id=%s", query_id
+                )
             return {
                 **result,
                 "query_id": query_id,
@@ -224,11 +269,16 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
         fingerprint_payload = {
             "body": body,
             "files": [
-                {"filename": item["filename"], "sha256": hashlib.sha256(item["data"]).hexdigest()}
+                {
+                    "filename": item["filename"],
+                    "sha256": hashlib.sha256(item["data"]).hexdigest(),
+                }
                 for item in uploads
             ],
         }
-        fingerprint = hashlib.sha256(json.dumps(fingerprint_payload, sort_keys=True).encode()).hexdigest()
+        fingerprint = hashlib.sha256(
+            json.dumps(fingerprint_payload, sort_keys=True).encode()
+        ).hexdigest()
         try:
             query_id = jobs.start(investigate, request_id, fingerprint)
         except JobCapacityError as error:
@@ -253,9 +303,14 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
         data = jobs.snapshot(str(query_id), cursor)
         if data is None:
             return jsonify(
-                {"error": "Investigation unavailable: it expired, the pod restarted, or this is another replica."}
+                {
+                    "error": "Investigation unavailable: it expired, the pod restarted, or this is another replica."
+                }
             ), 404
-        response = Response(json.dumps(data, ensure_ascii=False, default=str), mimetype="application/json")
+        response = Response(
+            json.dumps(data, ensure_ascii=False, default=str),
+            mimetype="application/json",
+        )
         response.headers["Cache-Control"] = "no-store"
         return response
 
@@ -272,7 +327,11 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
             {
                 "status": "ok",
                 "databases": services.registry.keys(),
-                "database_enabled": bool(getattr(getattr(services, "config", None), "database_enabled", False)),
+                "database_enabled": bool(
+                    getattr(
+                        getattr(services, "config", None), "database_enabled", False
+                    )
+                ),
             }
         )
 
@@ -284,10 +343,15 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
         except ValueError as error:
             return jsonify({"error": str(error)}), 400
         user_statements = learning_user_statements(body)
+        prior_findings = thread_shared_findings(body.get("thread_history", []))
         logger.debug("[query] received chars=%d", len(question))
 
         try:
-            result = services.agent.process_query(question, user_statements=user_statements).to_dict()
+            result = services.agent.process_query(
+                question,
+                user_statements=user_statements,
+                prior_findings=prior_findings,
+            ).to_dict()
             query_id = str(uuid.uuid4())
             token_usage = result.get("token_usage") or _EMPTY_TOKEN_USAGE
 
@@ -304,7 +368,9 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
             try:
                 _record_rate_limit(app, token_usage)
             except Exception:
-                logger.exception("[rate_limit] failed to record tokens query_id=%s", query_id)
+                logger.exception(
+                    "[rate_limit] failed to record tokens query_id=%s", query_id
+                )
 
             response_text = result.get("response", "")
             logger.debug(
@@ -345,6 +411,7 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
         except ValueError as error:
             return jsonify({"error": str(error)}), 400
         user_statements = learning_user_statements(body)
+        prior_findings = thread_shared_findings(body.get("thread_history", []))
         query_id = str(uuid.uuid4())
         email = request.headers.get("X-User-Email", "").strip() or None
         events: queue.Queue[dict] = queue.Queue()
@@ -358,16 +425,21 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
                     question,
                     progress_callback=publish,
                     user_statements=user_statements,
+                    prior_findings=prior_findings,
                 ).to_dict()
                 token_usage = result.get("token_usage") or _EMPTY_TOKEN_USAGE
                 try:
                     _record_query(app, query_id, question, result, email)
                 except Exception:
-                    logger.exception("[audit_log] failed to record query_id=%s", query_id)
+                    logger.exception(
+                        "[audit_log] failed to record query_id=%s", query_id
+                    )
                 try:
                     _record_rate_limit(app, token_usage)
                 except Exception:
-                    logger.exception("[rate_limit] failed to record tokens query_id=%s", query_id)
+                    logger.exception(
+                        "[rate_limit] failed to record tokens query_id=%s", query_id
+                    )
                 publish(
                     {
                         "type": "complete",

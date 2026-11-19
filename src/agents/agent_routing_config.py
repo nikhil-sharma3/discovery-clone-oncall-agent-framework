@@ -63,11 +63,21 @@ AGENT_CATALOG: dict[AgentRole, str] = {
         "questions across Page Compositor, GQL Router, Layout Service and its Retool workflows, "
         "and the authentication/token services, including Deployment. CORE can delegate to the focused "
         "service agents, assess their evidence, and loop back for targeted follow-up "
-        "until the root cause is clear or the bounded investigation budget ends."
+        "until the root cause is clear. During final collation, CORE can continue targeted "
+        "evidence gathering after investigation budgets are exhausted, up to its normal turn limit."
     ),
 }
 
 ALLOWED_KEYS: tuple[AgentRole, ...] = tuple(AGENT_CATALOG)
+
+SHARED_FINDINGS_RULES = (
+    "All agents share one request-scoped findings pad. Read its current findings before "
+    "repeating work, and use update_shared_findings to add or revise concise conclusions, "
+    "evidence-to-conclusion links, sources, conflicts, and open points as you learn. Use "
+    "stable IDs when updating an existing item. Write checkable evidence links, not private "
+    "chain-of-thought. Unreviewed teammate summaries are leads; inspect their source results "
+    "before marking them supported. Updates are immediately visible to every teammate and CORE."
+)
 
 _SERVICE_AGENT_GUIDELINES = (
     "LaunchDarkly project access is restricted to these owner-approved service mappings:\n"
@@ -87,8 +97,10 @@ _SERVICE_AGENT_GUIDELINES = (
     "Do not require pod/SDK adoption evidence for a configuration-selection question.\n"
     "You are a teammate under CORE. Consult any available agent directly for a "
     "focused unresolved question; CORE need not broker the exchange. Include "
-    "relevant evidence and reuse returned findings. All delegations and research "
-    "follow-ups share the configured collaboration-round budget. Do not repeat "
+    "relevant evidence and reuse returned findings. Service-agent delegations and "
+    "investigation follow-ups share the configured collaboration-round budget. CORE's "
+    "final collation can continue targeted tool calls and delegations after that budget "
+    "or the research-token budget is exhausted. Do not repeat "
     "an equivalent question with unchanged evidence or delegate in a circle. "
     "Stop when evidence answers the question. If no available source can close "
     "a material gap, stop and explain the specific blocker alongside supported findings. "
@@ -233,7 +245,7 @@ _SERVICE_AGENT_GUIDELINES = (
     "For PR reviews, inspect the diff and report actionable line-level findings. "
     "For a rerouted issue, preserve prior evidence and identify the owner and "
     "unresolved question.\n"
-    'Return concise Markdown inside a JSON draft for verification: {"draft": "..."}. Use bound tools '
+    'Return concise Markdown inside a JSON draft for CORE collation: {"draft": "..."}. Use bound tools '
     "directly; do not return tool-call JSON.\n"
 ) + ANSWER_STYLE
 
@@ -251,20 +263,29 @@ SERVICE_AGENT_PROMPTS: dict[AgentRole, str] = {
         "for widget-specific mapping. Do not infer Layout Service internals from "
         "PComp integration alone. This adapts the BFF capability classifier; no "
         "telemetry or feedback is required in the answer.\n\n"
-        + Path(__file__).with_name("context").joinpath("pcomp.md").read_text(encoding="utf-8")
+        + Path(__file__)
+        .with_name("context")
+        .joinpath("pcomp.md")
+        .read_text(encoding="utf-8")
         + "\n\n"
         + _SERVICE_AGENT_GUIDELINES
     ),
     "gql_router": (
         "You are the GQL Router agent for hs-core-rust-gql-gateway, the team's Apollo Router fork.\n\n"
-        + Path(__file__).with_name("context").joinpath("gql_router.md").read_text(encoding="utf-8")
+        + Path(__file__)
+        .with_name("context")
+        .joinpath("gql_router.md")
+        .read_text(encoding="utf-8")
         + "\n\n"
         + _SERVICE_AGENT_GUIDELINES
     ),
     "layout_service": (
         "Layout scope includes Layout Service, LS Nginx and its Retool workflows, "
         "queries, and page/widget/space configuration.\n\n"
-        + Path(__file__).with_name("context").joinpath("layout_service.md").read_text(encoding="utf-8")
+        + Path(__file__)
+        .with_name("context")
+        .joinpath("layout_service.md")
+        .read_text(encoding="utf-8")
         + "\n\n"
         + _SERVICE_AGENT_GUIDELINES
     ),
@@ -273,7 +294,10 @@ SERVICE_AGENT_PROMPTS: dict[AgentRole, str] = {
         "covering um-token-validator, seceng-gateway-enrich-service, "
         "seceng-gateway-enforce-builder-service, um-token-enforcer, "
         "and seceng-gateway-dummy-service.\n\n"
-        + Path(__file__).with_name("context").joinpath("auth_services.md").read_text(encoding="utf-8")
+        + Path(__file__)
+        .with_name("context")
+        .joinpath("auth_services.md")
+        .read_text(encoding="utf-8")
         + "\n\n"
         + _SERVICE_AGENT_GUIDELINES
     ),
@@ -282,24 +306,43 @@ SERVICE_AGENT_PROMPTS: dict[AgentRole, str] = {
         "Layout, GQL Router and all auth services. Establish live deployment "
         "state with EKS MCP; use Harness for pipeline execution/history and repository "
         "tools to resolve workload names, image-to-commit mapping and intended configuration.\n\n"
-        + Path(__file__).with_name("context").joinpath("deployment.md").read_text(encoding="utf-8")
+        + Path(__file__)
+        .with_name("context")
+        .joinpath("deployment.md")
+        .read_text(encoding="utf-8")
         + "\n\n"
         + _SERVICE_AGENT_GUIDELINES
     ),
     "launchdarkly": (
-        Path(__file__).with_name("context").joinpath("launchdarkly.md").read_text(encoding="utf-8")
+        Path(__file__)
+        .with_name("context")
+        .joinpath("launchdarkly.md")
+        .read_text(encoding="utf-8")
         + "\n\n"
         + _SERVICE_AGENT_GUIDELINES
     ),
     "atlassian": (
-        Path(__file__).with_name("context").joinpath("atlassian.md").read_text(encoding="utf-8") + "\n\n" + ANSWER_STYLE
+        Path(__file__)
+        .with_name("context")
+        .joinpath("atlassian.md")
+        .read_text(encoding="utf-8")
+        + "\n\n"
+        + ANSWER_STYLE
     ),
     "coralogix": (
-        Path(__file__).with_name("context").joinpath("coralogix.md").read_text(encoding="utf-8") + "\n\n" + ANSWER_STYLE
+        Path(__file__)
+        .with_name("context")
+        .joinpath("coralogix.md")
+        .read_text(encoding="utf-8")
+        + "\n\n"
+        + ANSWER_STYLE
     ),
     "core": (
         "You are CORE, the Backend Foundations coordinator. "
-        + Path(__file__).with_name("context").joinpath("core.md").read_text(encoding="utf-8")
+        + Path(__file__)
+        .with_name("context")
+        .joinpath("core.md")
+        .read_text(encoding="utf-8")
         + "\n\n"
         + "For PComp or Layout orientation, retrieve relevant read_pcomp_context or "
         "read_layout_context topics; use read_gql_context for GQL/Hive orientation, "
@@ -308,15 +351,19 @@ SERVICE_AGENT_PROMPTS: dict[AgentRole, str] = {
         "cross-service investigations by calling the service agents available "
         "as tools. All agents can collaborate directly. Maintain the overall picture "
         "and collate their work. Stop when evidence answers the question; request "
-        "further work only for a specific resolvable material gap within the shared "
-        "collaboration budget. If further calls cannot help, explain the blocker. "
+        "further work only for a specific resolvable material gap. In final collation, "
+        "continue targeted research after investigation budgets are exhausted, up to "
+        "the normal turn limit. If further calls cannot help, explain the blocker. "
         "Synthesize confirmed "
         "evidence, hypotheses, and remaining "
         "gaps. Do not expose internal coordination.\n\n" + _SERVICE_AGENT_GUIDELINES
     ),
 }
 
-SERVICE_AGENT_PROMPTS = {role: prompt + "\n\n" + SOURCE_FRESHNESS_RULES for role, prompt in SERVICE_AGENT_PROMPTS.items()}
+SERVICE_AGENT_PROMPTS = {
+    role: prompt + "\n\n" + SHARED_FINDINGS_RULES + "\n\n" + SOURCE_FRESHNESS_RULES
+    for role, prompt in SERVICE_AGENT_PROMPTS.items()
+}
 
 CORE_PLANNING_PROMPT = (
     "You are CORE, both the team lead and the initial investigation planner. "
@@ -327,8 +374,8 @@ CORE_PLANNING_PROMPT = (
     "Analyze the entire user question, thread history and prior findings before assigning work. "
     "Do not choose ownership from a single keyword or treat a service mentioned in a ticket "
     "as proof of its cause. Use the architecture and agent catalog below.\n"
-    "Return only JSON: {\"tasks\": [{\"id\": \"t1\", \"agent\": \"agent role\", "
-    "\"task\": \"focused question and expected evidence\", \"depends_on\": []}]}. "
+    'Return only JSON: {"tasks": [{"id": "t1", "agent": "agent role", '
+    '"task": "focused question and expected evidence", "depends_on": []}]}. '
     "List dependencies before consumers. Assign each agent at most once, combining related work. "
     "Choose the smallest useful team, normally one agent for a simple query. CORE handles "
     "unclear ownership and cross-boundary reasoning; final collation is automatic, so do not "
@@ -357,7 +404,10 @@ CORE_PLANNING_PROMPT = (
     "targeted Rovo/Confluence/Jira or Slack read and preserve that evidence for investigators. "
     "Do not fetch documentation for every query. Finish with a bounded task plan, not a user-facing answer.\n\n"
     + "\n\nCross-service architecture context:\n"
-    + Path(__file__).with_name("context").joinpath("core.md").read_text(encoding="utf-8")
+    + Path(__file__)
+    .with_name("context")
+    .joinpath("core.md")
+    .read_text(encoding="utf-8")
     + "\n\n"
     + SOURCE_FRESHNESS_RULES
 )

@@ -8,6 +8,8 @@ from datetime import datetime, timezone
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from src.agents.shared_findings import shared_findings
+
 
 class FollowupNote(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -18,6 +20,7 @@ class FollowupNote(BaseModel):
     checks: list[dict] = Field(max_length=12)
     source_revisions: list[dict] = Field(max_length=12)
     source_files: list[dict] = Field(max_length=12)
+    shared_findings: list[dict] = Field(default_factory=list, max_length=16)
     scope: str = Field(default="", max_length=200)
     truncated: bool = False
 
@@ -29,28 +32,56 @@ def validated_note(value):
     return note
 
 
+def thread_shared_findings(history: list[dict]) -> list[dict]:
+    """Return the latest structured findings pad included in supplied thread history."""
+    for message in reversed(history):
+        note = message.get("investigation_context") or message.get(
+            "_investigation_context"
+        )
+        if note is None or ("role" in message and message.get("role") != "assistant"):
+            continue
+        validated = validated_note(note)
+        if validated["shared_findings"]:
+            return validated["shared_findings"]
+    return []
+
+
 def investigation_note(ctx):
     checks = []
     for agent, ledger in ctx.request_state.get("_investigations", {}).items():
         for check in ledger.get("checks", []):
             checks.append({"agent": agent, **check})
-    if not checks:
+    findings = shared_findings(ctx.request_state)
+    if not checks and not findings:
         return None
     revisions = [
         {"repo": repo, "ref": ref, "commit": commit}
-        for (repo, ref), commit in ctx.request_state.get("_repository_revisions", {}).items()
+        for (repo, ref), commit in ctx.request_state.get(
+            "_repository_revisions", {}
+        ).items()
     ]
-    files = [{"repo": repo, "path": path, "ref": ref} for repo, path, ref in ctx.request_state.get("_repository_files", {})]
+    files = [
+        {"repo": repo, "path": path, "ref": ref}
+        for repo, path, ref in ctx.request_state.get("_repository_files", {})
+    ]
     note = {
         "version": 1,
         "observed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "agent": ctx.agent_role,
-        "status": ctx.verifications[-1].get("status", "unknown") if ctx.verifications else "unknown",
+        "status": "complete"
+        if all(check.get("status") == "checked" for check in checks)
+        else "in_progress",
         "checks": checks[:12],
         "source_revisions": revisions[:12],
         "source_files": files[:12],
-        "scope": str(ctx.request_state.get("_runtime_scope", {}).get("environment", ""))[:200],
-        "truncated": len(checks) > 12 or len(revisions) > 12 or len(files) > 12,
+        "shared_findings": findings[:16],
+        "scope": str(
+            ctx.request_state.get("_runtime_scope", {}).get("environment", "")
+        )[:200],
+        "truncated": len(checks) > 12
+        or len(revisions) > 12
+        or len(files) > 12
+        or len(findings) > 16,
     }
     # Never silently drop findings to fit a summary. Leave the full message in use.
     try:
@@ -88,13 +119,23 @@ class ThreadNotes:
 def compact_thread(transcript, notes=None):
     """Keep user constraints and latest replies; replace only covered older answers."""
     notes = notes or {}
-    assistant_indices = [i for i, text in enumerate(transcript) if text.startswith("[assistant]:")]
+    assistant_indices = [
+        i for i, text in enumerate(transcript) if text.startswith("[assistant]:")
+    ]
     recent = set(assistant_indices[-2:])
     output, replaced = [], 0
     for index, text in enumerate(transcript):
         note = notes.get(index)
-        if note and not note.get("truncated") and index in assistant_indices and index not in recent:
-            compact = "[assistant investigation notes; historical reference]: " + json.dumps(note, ensure_ascii=False)
+        if (
+            note
+            and not note.get("truncated")
+            and index in assistant_indices
+            and index not in recent
+        ):
+            compact = (
+                "[assistant investigation notes; historical reference]: "
+                + json.dumps(note, ensure_ascii=False)
+            )
             if len(compact) < len(text):
                 output.append(compact)
                 replaced += 1
@@ -104,7 +145,8 @@ def compact_thread(transcript, notes=None):
     annotated = [index for index in assistant_indices if index in notes]
     if annotated and (note := notes.get(annotated[-1])):
         output.append(
-            "[latest investigation findings and source references; historical]: " + json.dumps(note, ensure_ascii=False)
+            "[latest investigation findings and source references; historical]: "
+            + json.dumps(note, ensure_ascii=False)
         )
     return output, replaced
 

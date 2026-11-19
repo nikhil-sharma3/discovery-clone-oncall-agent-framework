@@ -14,8 +14,10 @@ def check_investigation_budget(tools: list) -> None:
     run = current_request_context.get(None)
     tracker = get_token_tracker()
     if run is None or tracker is None or not tools:
-        return  # Final synthesis/review has no tools and can preserve partial findings.
+        return
     state = run.request_state
+    if state.get("_core_collating"):
+        return
     maximum = state.get("_investigation_max_input_tokens", 0)
     if maximum and tracker.get_totals().get("total_input_tokens", 0) >= maximum:
         state["_research_budget_exhausted"] = True

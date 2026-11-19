@@ -654,6 +654,7 @@
         lastRunDetails = JSON.stringify({
           agent: data.agent,
           authentication_required: data.authentication_required,
+          needs_clarification: data.needs_clarification,
           task_plan: data.task_plan,
           tool_calls: (data.tool_calls || []).map(compactToolCall),
           trace: data.trace,
@@ -671,7 +672,7 @@
         details.dataset.visible = "true";
         details.open = false;
         copyButton.hidden = false;
-        const needsReply = data.verifications?.at(-1)?.status === "needs_clarification";
+        const needsReply = data.needs_clarification === true;
         setStatus(data.error ? "Completed with error" : needsReply ? "Needs your reply" : "Reply ready", data.error ? "error" : "ready");
       }
 

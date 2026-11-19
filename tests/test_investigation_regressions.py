@@ -144,19 +144,17 @@ class InvestigationRegressions(unittest.TestCase):
             self.assertEqual(verifier.verify(ctx, "Execution abc: PP succeeded"), "Execution abc: PP succeeded")
             self.assertEqual(critic.call_args.args[-1], 0)
 
-    def test_verifier_text_correction_has_no_tools_or_extra_research(self):
+    def test_core_followup_keeps_registered_tools_available(self):
         service = ServiceAgent.__new__(ServiceAgent)
         service._agent_key = "auth_services"
         service.config = SimpleNamespace(agent_max_turns=24)
-        service._agent = SimpleNamespace(clone=lambda **kwargs: SimpleNamespace(tools=kwargs["tools"]))
+        service._agent = SimpleNamespace(tools=["repository_read_files", "eks_list_clusters"])
         ctx = AgentContext(query="config", agent_role="auth_services", draft="Existing findings")
-        ctx.verifications.append(
-            {"is_correct": False, "issues": ["Clarify existing path evidence"], "next_investigations": []}
-        )
         with patch("src.agents.service_agent.run_agent", return_value='{"draft":"Corrected findings"}') as run:
             self.assertEqual(service.run(ctx), "Corrected findings")
-            self.assertEqual(run.call_args.args[0].tools, [])
-            self.assertEqual(run.call_args.kwargs["max_turns"], 1)
+            self.assertIs(run.call_args.args[0], service._agent)
+            self.assertEqual(run.call_args.args[0].tools, ["repository_read_files", "eks_list_clusters"])
+            self.assertEqual(run.call_args.kwargs["max_turns"], 24)
 
     def test_markdown_formatting_uses_no_model_request(self):
         formatter = ResponseFormatter()

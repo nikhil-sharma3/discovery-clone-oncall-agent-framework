@@ -72,13 +72,8 @@ class VerificationAgent:
         remaining = max(0, self._maximum - state.get("collaboration_rounds_used", 0))
         correction_only = bool(ctx.verifications and ctx.verifications[-1].get("correction_only"))
         gap = completion_gap(ctx)
-        verdict = (
-            gap if gap and gap["status"] == "continue" else self._run_critic(ctx, draft, 0 if correction_only else remaining)
-        )
-        if gap and gap["status"] in {"blocked", "needs_clarification"} and verdict.get("is_correct"):
-            verdict = {**verdict, "is_correct": False, "status": gap["status"], "blocker": gap["blocker"]}
-        if gap and gap["status"] in {"blocked", "needs_clarification"} and verdict.get("next_investigations"):
-            verdict = {**gap, "summary": verdict.get("summary", gap["summary"])}
+        verdict = self._run_critic(ctx, draft, 0 if correction_only else remaining)
+        verdict = self._apply_hard_gap(gap, verdict)
         verdict["correction_audit"] = correction_only
         ctx.verifications.append(verdict)
         status = verdict.get("status")
@@ -105,6 +100,9 @@ class VerificationAgent:
                 "correction_limit",
                 "The evidence-based correction could not be verified; some findings remain unverified.",
             )
+
+        if stopped := self._stop_if_research_exhausted(ctx, draft, verdict):
+            return stopped
 
         checks = verdict.get("next_investigations") or []
         if not checks and verdict.get("issues"):
@@ -145,6 +143,35 @@ class VerificationAgent:
         return None
 
     @staticmethod
+    def _apply_hard_gap(gap: dict[str, Any] | None, verdict: dict[str, Any]) -> dict[str, Any]:
+        if not gap or gap["status"] not in {"blocked", "needs_clarification"}:
+            return verdict
+        if verdict.get("is_correct"):
+            verdict = {
+                **verdict,
+                "is_correct": False,
+                "status": gap["status"],
+                "blocker": gap["blocker"],
+            }
+        if verdict.get("next_investigations"):
+            return {**gap, "summary": verdict.get("summary", gap["summary"])}
+        return verdict
+
+    @staticmethod
+    def _stop_if_research_exhausted(
+        ctx: AgentContext, draft: str, verdict: dict[str, Any]
+    ) -> str | None:
+        if not ctx.request_state.get("_research_budget_exhausted") or verdict["is_correct"]:
+            return None
+        blocker = (
+            verdict.get("blocker")
+            or "The remaining claim is not supported by the evidence gathered before the research budget ran out."
+        )
+        return VerificationAgent._stop(
+            ctx, draft, verdict, "research_budget_exhausted", blocker
+        )
+
+    @staticmethod
     def _stop(ctx: AgentContext, draft: str, verdict: dict, reason: str, blocker: str) -> str:
         verdict["stop_reason"] = reason
         verdict["blocker"] = blocker
@@ -182,7 +209,12 @@ class VerificationAgent:
                     ),
                 )
                 if may_research
-                else "No additional tools are available for verification. Use only the evidence already gathered."
+                else (
+                    "Final evidence review only; no additional research calls are allowed in this pass. "
+                    "Assess the tool results already gathered. Do not reject a supported finding, "
+                    "or report tool unavailability, just because you cannot make another call. "
+                    "If evidence is insufficient, identify the specific unsupported claim and gap."
+                )
             ),
             followups_remaining=followups_remaining,
             maximum_followups=self._maximum,

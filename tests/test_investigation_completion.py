@@ -11,8 +11,12 @@ from src.agents.investigation import (
     create_investigation_tools,
 )
 from src.agents.orchestrator_agent import OrchestratorAgent
-from src.agents.task_plan import single_task_plan
 from src.agents.response_formatter import ResponseFormatter
+from src.agents.shared_findings import (
+    format_shared_findings,
+    restore_shared_findings,
+)
+from src.agents.task_plan import single_task_plan
 from src.agents.tool_selection import select_mcp_tool_names
 from src.agents.verification_agent import VerificationAgent
 from src.llm.evidence_compaction import compact_model_input, evidence_slice
@@ -25,15 +29,33 @@ from src.llm.run_context import AgentRunContext, current_request_context
 
 class CompletionTests(unittest.TestCase):
     def test_query_wording_does_not_control_initial_schemas(self):
-        names = ["repository_search", "github_search_code", "eks_filter_resources", "harness_get"]
-        self.assertEqual(select_mcp_tool_names("Explain config", names), {"repository_search"})
-        self.assertEqual(select_mcp_tool_names("Why is the deployment not running?", names), {"repository_search"})
+        names = [
+            "repository_search",
+            "github_search_code",
+            "eks_filter_resources",
+            "harness_get",
+        ]
+        self.assertEqual(
+            select_mcp_tool_names("Explain config", names), {"repository_search"}
+        )
+        self.assertEqual(
+            select_mcp_tool_names("Why is the deployment not running?", names),
+            {"repository_search"},
+        )
 
     def test_live_question_goes_to_semantic_verification_without_wording_override(self):
-        ctx = AgentContext(query="Is the new client feature enabled?", agent_role="pcomp")
-        ctx.tool_calls_log.append({"tool": "repository_read_files", "output": "enabled=false"})
-        self.assertIsNone(completion_gap(ctx))  # Not a declaration that the draft is correct.
-        ctx.request_state["_investigations"] = {"pcomp": {"question_type": "any task description", "checks": []}}
+        ctx = AgentContext(
+            query="Is the new client feature enabled?", agent_role="pcomp"
+        )
+        ctx.tool_calls_log.append(
+            {"tool": "repository_read_files", "output": "enabled=false"}
+        )
+        self.assertIsNone(
+            completion_gap(ctx)
+        )  # Not a declaration that the draft is correct.
+        ctx.request_state["_investigations"] = {
+            "pcomp": {"question_type": "any task description", "checks": []}
+        }
         self.assertIsNone(completion_gap(ctx))
 
     def test_behavior_explanations_do_not_require_unrelated_live_reads(self):
@@ -42,10 +64,14 @@ class CompletionTests(unittest.TestCase):
             "Explain whether it is enabled in the code",
             "What config keys implement selective enrichment?",
         ):
-            self.assertIsNone(completion_gap(AgentContext(query=query, agent_role="auth_services")))
+            self.assertIsNone(
+                completion_gap(AgentContext(query=query, agent_role="auth_services"))
+            )
 
     def test_open_override_dependency_remains_a_gap_even_after_a_live_read(self):
-        ctx = AgentContext(query="What is the current configuration?", agent_role="pcomp")
+        ctx = AgentContext(
+            query="What is the current configuration?", agent_role="pcomp"
+        )
         ctx.tool_calls_log.append({"tool": "ld_get_flag", "output": "first flag"})
         ctx.request_state["_investigations"] = {
             "pcomp": {
@@ -61,14 +87,27 @@ class CompletionTests(unittest.TestCase):
             }
         }
         verdict = completion_gap(ctx)
-        self.assertEqual(verdict["next_investigations"], ["ld_get_flag with discovered prerequisite key"])
+        self.assertEqual(
+            verdict["next_investigations"],
+            ["ld_get_flag with discovered prerequisite key"],
+        )
 
     def test_tool_presence_does_not_resolve_explicit_deployment_gap(self):
-        ctx = AgentContext(query="What is the current deployed version?", agent_role="deployment")
-        ctx.request_state["_investigations"] = {"deployment": {"checks": [{
-            "id": "deployment", "question": "Which image is running?", "status": "open",
-            "next_check": "Read the scoped workload",
-        }]}}
+        ctx = AgentContext(
+            query="What is the current deployed version?", agent_role="deployment"
+        )
+        ctx.request_state["_investigations"] = {
+            "deployment": {
+                "checks": [
+                    {
+                        "id": "deployment",
+                        "question": "Which image is running?",
+                        "status": "open",
+                        "next_check": "Read the scoped workload",
+                    }
+                ]
+            }
+        }
         for name in ("eks_list_clusters", "eks_filter_resources", "harness_get"):
             ctx.tool_calls_log.append({"tool": name, "output": "irrelevant data"})
             self.assertEqual(completion_gap(ctx)["status"], "continue")
@@ -76,11 +115,20 @@ class CompletionTests(unittest.TestCase):
     def test_critic_checks_evidence_semantically_instead_of_regex_short_circuit(self):
         verifier = VerificationAgent.__new__(VerificationAgent)
         verifier._maximum = 3
-        ctx = AgentContext(query="Check whether the new platform is enabled", agent_role="auth_services")
-        with patch.object(verifier, "_run_critic", return_value={
-            "is_correct": False, "status": "continue", "issues": ["Missing override evidence"],
-            "next_investigations": ["Read the code-discovered flag"],
-        }) as critic:
+        ctx = AgentContext(
+            query="Check whether the new platform is enabled",
+            agent_role="auth_services",
+        )
+        with patch.object(
+            verifier,
+            "_run_critic",
+            return_value={
+                "is_correct": False,
+                "status": "continue",
+                "issues": ["Missing override evidence"],
+                "next_investigations": ["Read the code-discovered flag"],
+            },
+        ) as critic:
             self.assertIsNone(verifier.verify(ctx, "No in repository defaults."))
         critic.assert_called_once()
         self.assertEqual(ctx.verifications[-1]["status"], "continue")
@@ -102,9 +150,17 @@ class CompletionTests(unittest.TestCase):
             }
         }
         with patch.object(
-            verifier, "_run_critic", return_value={"is_correct": True, "status": "complete", "next_investigations": []}
+            verifier,
+            "_run_critic",
+            return_value={
+                "is_correct": True,
+                "status": "complete",
+                "next_investigations": [],
+            },
         ):
-            answer = verifier.verify(ctx, "Repository defaults exclude it. Which environment should I check?")
+            answer = verifier.verify(
+                ctx, "Repository defaults exclude it. Which environment should I check?"
+            )
         self.assertIn("Which environment", answer)
         self.assertEqual(ctx.verifications[-1]["status"], "needs_clarification")
         self.assertFalse(ctx.verifications[-1]["is_correct"])
@@ -113,10 +169,17 @@ class CompletionTests(unittest.TestCase):
         verifier = VerificationAgent.__new__(VerificationAgent)
         verifier._maximum = 3
         verifier._tool_catalog = {}
-        verifier._agent = SimpleNamespace(clone=lambda **kwargs: SimpleNamespace(**kwargs))
+        verifier._agent = SimpleNamespace(
+            clone=lambda **kwargs: SimpleNamespace(**kwargs)
+        )
         ctx = AgentContext(query="Explain implementation", agent_role="pcomp")
-        ctx.tool_calls_log.append({"tool": "repository_read_files", "output": "source" * 10000})
-        with patch("src.agents.verification_agent.run_agent", return_value='{"is_correct":true,"status":"complete"}') as run:
+        ctx.tool_calls_log.append(
+            {"tool": "repository_read_files", "output": "source" * 10000}
+        )
+        with patch(
+            "src.agents.verification_agent.run_agent",
+            return_value='{"is_correct":true,"status":"complete"}',
+        ) as run:
             verifier._run_critic(ctx, "supported finding", 3)
         self.assertEqual(run.call_args.args[0].tools, [])
         self.assertEqual(run.call_args.kwargs["max_turns"], 1)
@@ -126,7 +189,10 @@ class CompletionTests(unittest.TestCase):
 class ChecklistTests(unittest.TestCase):
     def setUp(self):
         self.run = AgentRunContext(
-            request_state={"_available_tool_names": ["ld_get_flag", "repository_read_files"]}, active_agents=("auth_services",)
+            request_state={
+                "_available_tool_names": ["ld_get_flag", "repository_read_files"]
+            },
+            active_agents=("auth_services",),
         )
         self.token = current_request_context.set(self.run)
         self.tool = create_investigation_tools()[0]
@@ -137,17 +203,40 @@ class ChecklistTests(unittest.TestCase):
     def update(self, **changes):
         check = {"id": "override", "question": "Read override", "status": "open"}
         check.update(changes)
-        return self.tool.invoke({"question_type": "current_configuration", "checks": [check]})
+        return self.tool.invoke(
+            {"question_type": "current_configuration", "checks": [check]}
+        )
 
     def test_cannot_close_check_without_actual_evidence(self):
-        self.assertIn("Error:", self.update(status="checked", evidence_tools=["ld_get_flag"]))
+        self.assertIn(
+            "Error:", self.update(status="checked", evidence_tools=["ld_get_flag"])
+        )
         self.run.tool_calls_log.append({"tool": "ld_get_flag", "output": "targeting"})
-        self.assertNotIn("Error:", self.update(status="checked", evidence_tools=["ld_get_flag"], finding="Targeting read"))
+        self.assertNotIn(
+            "Error:",
+            self.update(
+                status="checked",
+                evidence_tools=["ld_get_flag"],
+                finding="Targeting read",
+            ),
+        )
 
     def test_unattempted_available_source_is_not_a_blocker(self):
-        self.assertIn("unattempted", self.update(status="blocked", evidence_tools=["ld_get_flag"], finding="Unavailable"))
-        self.run.tool_calls_log.append({"tool": "ld_get_flag", "output": "Error: HTTP 403"})
-        self.assertNotIn("Error:", self.update(status="blocked", evidence_tools=["ld_get_flag"], finding="HTTP 403"))
+        self.assertIn(
+            "unattempted",
+            self.update(
+                status="blocked", evidence_tools=["ld_get_flag"], finding="Unavailable"
+            ),
+        )
+        self.run.tool_calls_log.append(
+            {"tool": "ld_get_flag", "output": "Error: HTTP 403"}
+        )
+        self.assertNotIn(
+            "Error:",
+            self.update(
+                status="blocked", evidence_tools=["ld_get_flag"], finding="HTTP 403"
+            ),
+        )
 
     def test_new_update_cannot_silently_remove_existing_gap(self):
         self.update()
@@ -175,7 +264,12 @@ class CompactionTests(unittest.TestCase):
         for index in range(12):
             items.extend(
                 [
-                    {"type": "function_call", "name": "read", "call_id": str(index), "arguments": "{}"},
+                    {
+                        "type": "function_call",
+                        "name": "read",
+                        "call_id": str(index),
+                        "arguments": "{}",
+                    },
                     {
                         "type": "function_call_output",
                         "call_id": str(index),
@@ -186,8 +280,12 @@ class CompactionTests(unittest.TestCase):
         original = json.loads(json.dumps(items))
         data = SimpleNamespace(
             context=run,
-            agent=SimpleNamespace(tools=[SimpleNamespace(name="read_investigation_evidence")]),
-            model_data=ModelInputData(input=items, instructions="original instructions"),
+            agent=SimpleNamespace(
+                tools=[SimpleNamespace(name="read_investigation_evidence")]
+            ),
+            model_data=ModelInputData(
+                input=items, instructions="original instructions"
+            ),
         )
         result = compact_model_input(data)
         self.assertEqual(items, original)
@@ -195,16 +293,29 @@ class CompactionTests(unittest.TestCase):
         self.assertEqual(result.input[-16:], items[-16:])
         self.assertEqual(result.input[0], items[0])
         self.assertIn("evidence_id=0", result.input[1]["output"])
-        self.assertIn("needle=enabled", evidence_slice(run.request_state, "0", "needle"))
+        self.assertIn(
+            "needle=enabled", evidence_slice(run.request_state, "0", "needle")
+        )
         self.assertLess(len(json.dumps(result.input)), len(json.dumps(items)) * 0.8)
 
     def test_no_compaction_without_cache_reader_or_for_small_context(self):
         for output, reader in (("small", True), ("x" * 50000, False)):
             data = SimpleNamespace(
                 context=AgentRunContext(),
-                agent=SimpleNamespace(tools=[SimpleNamespace(name="read_investigation_evidence")] if reader else []),
+                agent=SimpleNamespace(
+                    tools=[SimpleNamespace(name="read_investigation_evidence")]
+                    if reader
+                    else []
+                ),
                 model_data=ModelInputData(
-                    input=[{"type": "function_call_output", "call_id": "1", "output": output}], instructions=""
+                    input=[
+                        {
+                            "type": "function_call_output",
+                            "call_id": "1",
+                            "output": output,
+                        }
+                    ],
+                    instructions="",
                 ),
             )
             self.assertIs(compact_model_input(data), data.model_data)
@@ -213,7 +324,9 @@ class CompactionTests(unittest.TestCase):
 class WorkflowTests(unittest.TestCase):
     def orchestrator(self, agent, verifier):
         orchestrator = OrchestratorAgent.__new__(OrchestratorAgent)
-        orchestrator._config = SimpleNamespace(collaboration_max_rounds=3, investigation_max_input_tokens=400000)
+        orchestrator._config = SimpleNamespace(
+            collaboration_max_rounds=3, investigation_max_input_tokens=400000
+        )
         agent.get_info = Mock(return_value={"agent": "pcomp"})
         orchestrator._core = SimpleNamespace(
             plan=Mock(return_value=single_task_plan("pcomp", "Answer the question")),
@@ -231,59 +344,92 @@ class WorkflowTests(unittest.TestCase):
         )
         return orchestrator
 
-    def test_plan_investigate_collate_verify_then_format_order(self):
+    def test_plan_investigate_collate_then_format_order(self):
         events = []
-        agent = SimpleNamespace(run=Mock(side_effect=lambda ctx: events.append("investigate") or "raw findings"))
-        verifier = SimpleNamespace(verify=Mock(side_effect=lambda ctx, draft: events.append("verify") or draft))
+        agent = SimpleNamespace(
+            run=Mock(
+                side_effect=lambda ctx: events.append("investigate") or "raw findings"
+            )
+        )
+        verifier = SimpleNamespace(
+            verify=Mock(side_effect=lambda ctx, draft: events.append("verify") or draft)
+        )
         orchestrator = self.orchestrator(agent, verifier)
         orchestrator._core.plan.side_effect = lambda *args, **kwargs: (
-            events.append("plan") or single_task_plan("pcomp", "Find the relevant implementation")
+            events.append("plan")
+            or single_task_plan("pcomp", "Find the relevant implementation")
         )
-        orchestrator._core.collate.side_effect = lambda ctx, draft: events.append("collate") or "collated findings"
+        orchestrator._core.collate.side_effect = lambda ctx, draft: (
+            events.append("collate") or "collated findings"
+        )
         orchestrator._team.formatting = SimpleNamespace(
-            format_answer=Mock(side_effect=lambda *args, **kwargs: events.append("format") or "formatted findings")
+            format_answer=Mock(
+                side_effect=lambda *args, **kwargs: (
+                    events.append("format") or "formatted findings"
+                )
+            )
         )
         result = orchestrator._process_query("Explain composition").to_dict()
-        self.assertEqual(events, ["plan", "investigate", "collate", "verify", "format"])
+        self.assertEqual(events, ["plan", "investigate", "collate", "format"])
         self.assertEqual(result["response"], "formatted findings")
         self.assertEqual(result["task_plan"]["tasks"][0]["agent"], "pcomp")
 
-    def test_static_answer_is_collated_but_not_accepted_until_live_evidence(self):
+    def test_core_collates_without_a_separate_verification_pass(self):
         calls = []
 
         def investigate(ctx):
             calls.append(ctx)
-            if len(calls) == 1:
-                ctx.request_state.setdefault("_mcp_tool_selection", {})["pcomp"] = {"harness_get"}
-                ctx.tool_calls_log.append({"tool": "repository_read_files", "output": "default disabled"})
-                return "Disabled in defaults."
-            self.assertIn("harness_get", ctx.request_state["_mcp_tool_selection"]["pcomp"])
-            ctx.tool_calls_log.append({"tool": "ld_get_flag", "output": "scoped actual enabled"})
-            return "Enabled in the scoped flag targeting."
+            ctx.tool_calls_log.append(
+                {"tool": "repository_read_files", "output": "default disabled"}
+            )
+            return "Disabled in defaults."
 
         agent = SimpleNamespace(run=Mock(side_effect=investigate))
         verifier = VerificationAgent.__new__(VerificationAgent)
         verifier._maximum = 3
-        verifier._run_critic = Mock(side_effect=[
-            {"is_correct": False, "status": "continue", "issues": ["Defaults do not establish live status"],
-             "next_investigations": ["Read scoped flag targeting"]},
-            {"is_correct": True, "status": "complete", "next_investigations": []},
-        ])
+        verifier._run_critic = Mock(
+            side_effect=[
+                {
+                    "is_correct": False,
+                    "status": "continue",
+                    "issues": ["Defaults do not establish live status"],
+                    "next_investigations": ["Read scoped flag targeting"],
+                },
+                {"is_correct": True, "status": "complete", "next_investigations": []},
+            ]
+        )
         orchestrator = self.orchestrator(agent, verifier)
-        result = orchestrator._process_query("Is the new client feature enabled?").to_dict()
-        self.assertEqual(result["response"], "Enabled in the scoped flag targeting.")
-        self.assertEqual(agent.run.call_count, 2)
-        self.assertEqual(orchestrator._core.collate.call_count, 2)
-        self.assertEqual(verifier._run_critic.call_count, 2)
+        result = orchestrator._process_query(
+            "Is the new client feature enabled?"
+        ).to_dict()
+        self.assertEqual(result["response"], "Disabled in defaults.")
+        self.assertEqual(agent.run.call_count, 1)
+        self.assertEqual(orchestrator._core.collate.call_count, 1)
+        self.assertEqual(verifier._run_critic.call_count, 0)
         orchestrator._team.schedule_learning_review.assert_called_once()
 
     def test_every_verified_question_category_can_be_reviewed_for_learning(self):
-        categories = ("implementation", "current_configuration", "current_deployment", "review", "documentation", "incident")
+        categories = (
+            "implementation",
+            "current_configuration",
+            "current_deployment",
+            "review",
+            "documentation",
+            "incident",
+        )
         for category in categories:
             with self.subTest(category=category):
+
                 def investigate(ctx):
-                    ctx.request_state["_investigations"] = {"auth_services": {"question_type": category, "checks": []}}
-                    ctx.tool_calls_log.append({"tool": "repository_read_files", "output": "Source-backed fact"})
+                    ctx.request_state["_investigations"] = {
+                        "auth_services": {"question_type": category, "checks": []}
+                    }
+                    ctx.tool_calls_log.append(
+                        {
+                            "tool": "repository_read_files",
+                            "output": "Source-backed fact",
+                        }
+                    )
                     return "Supported finding"
 
                 def verify(ctx, draft):
@@ -291,61 +437,88 @@ class WorkflowTests(unittest.TestCase):
                     return draft
 
                 orchestrator = self.orchestrator(
-                    SimpleNamespace(run=Mock(side_effect=investigate)), SimpleNamespace(verify=verify),
+                    SimpleNamespace(run=Mock(side_effect=investigate)),
+                    SimpleNamespace(verify=verify),
                 )
                 orchestrator._process_query("Explain the established behavior")
                 review = orchestrator._team.schedule_learning_review
                 review.assert_called_once()
-                self.assertEqual(review.call_args.args[1], "Explain the established behavior")
+                self.assertEqual(
+                    review.call_args.args[1], "Explain the established behavior"
+                )
                 self.assertEqual(review.call_args.args[2], "Supported finding")
-                self.assertEqual(review.call_args.args[3][0]["tool"], "repository_read_files")
+                self.assertEqual(
+                    review.call_args.args[3][0]["tool"], "repository_read_files"
+                )
 
     def test_partial_final_response_still_reviews_independently_established_facts(self):
         for status in ("blocked", "needs_clarification", "continue", "complete"):
             with self.subTest(status=status):
+
                 def verify(ctx, draft):
                     ctx.verifications.append({"is_correct": False, "status": status})
 
                     # None requests another verification/follow-up pass. If the
                     # budget runs out, the last partial response still gets a
                     # learning review for any independently established facts.
-                    return draft if status in {"blocked", "needs_clarification"} else None
+                    return (
+                        draft if status in {"blocked", "needs_clarification"} else None
+                    )
 
                 def investigate(ctx):
-                    ctx.tool_calls_log.append({"tool": "repository_read_files", "output": "Source-backed fact"})
+                    ctx.tool_calls_log.append(
+                        {
+                            "tool": "repository_read_files",
+                            "output": "Source-backed fact",
+                        }
+                    )
                     return "Partial finding"
 
                 orchestrator = self.orchestrator(
-                    SimpleNamespace(run=Mock(side_effect=investigate)), SimpleNamespace(verify=verify),
+                    SimpleNamespace(run=Mock(side_effect=investigate)),
+                    SimpleNamespace(verify=verify),
                 )
                 orchestrator._process_query("Explain this behavior")
                 orchestrator._team.schedule_learning_review.assert_called_once()
 
-    def test_wording_correction_does_not_restart_the_investigator(self):
+    def test_core_owns_final_wording_in_one_collation_pass(self):
         agent = SimpleNamespace(run=Mock(return_value="supported findings"))
         verifier = VerificationAgent.__new__(VerificationAgent)
         verifier._maximum = 3
         verifier._run_critic = Mock(
             side_effect=[
-                {"is_correct": False, "status": "continue", "issues": ["Narrow this statement"], "next_investigations": []},
-                {"is_correct": True, "status": "complete", "issues": [], "next_investigations": []},
+                {
+                    "is_correct": False,
+                    "status": "continue",
+                    "issues": ["Narrow this statement"],
+                    "next_investigations": [],
+                },
+                {
+                    "is_correct": True,
+                    "status": "complete",
+                    "issues": [],
+                    "next_investigations": [],
+                },
             ]
         )
         orchestrator = self.orchestrator(agent, verifier)
-        orchestrator._core.collate.side_effect = ["supported findings", "corrected findings"]
+        orchestrator._core.collate.side_effect = None
+        orchestrator._core.collate.return_value = "corrected findings"
         result = orchestrator._process_query("Explain how the cache works").to_dict()
         self.assertEqual(result["response"], "corrected findings")
         agent.run.assert_called_once()
 
 
-class BudgetTests(unittest.TestCase):
+class ResearchBudgetTests(unittest.TestCase):
     def test_shared_budget_stops_research_but_allows_final_synthesis(self):
         run = AgentRunContext(request_state={"_investigation_max_input_tokens": 400000})
         token = current_request_context.set(run)
         try:
             with patch(
                 "src.llm.investigation_budget.get_token_tracker",
-                return_value=SimpleNamespace(get_totals=lambda: {"total_input_tokens": 400001}),
+                return_value=SimpleNamespace(
+                    get_totals=lambda: {"total_input_tokens": 400001}
+                ),
             ):
                 with self.assertRaises(InvestigationBudgetExceeded):
                     check_investigation_budget(["repository_search"])
@@ -354,15 +527,113 @@ class BudgetTests(unittest.TestCase):
         finally:
             current_request_context.reset(token)
 
+
+class SharedFindingsTests(unittest.TestCase):
+    def test_updates_are_shared_between_agents_with_evidence_links(self):
+        tools = {tool.name: tool for tool in create_investigation_tools()}
+        run = AgentRunContext(
+            request_state={"agent_role": "core"},
+            tool_calls_log=[
+                {
+                    "tool": "repository_search",
+                    "input": {"query": "cache key"},
+                    "output": "cache key uses widget id",
+                }
+            ],
+            active_agents=("pcomp",),
+        )
+        token = current_request_context.set(run)
+        try:
+            response = tools["update_shared_findings"].invoke(
+                {
+                    "findings": [
+                        {
+                            "id": "cache-key",
+                            "status": "supported",
+                            "finding": "The cache key includes the widget ID.",
+                            "reasoning_chain": [
+                                "Repository search located the key builder",
+                                "The builder appends widget ID",
+                            ],
+                            "evidence_tools": ["repository_search"],
+                            "sources": ["hs-core-page-compositor/cache/key.go"],
+                        }
+                    ]
+                }
+            )
+            self.assertNotIn("Error:", response)
+            run.active_agents = ("core",)
+            visible = tools["read_shared_findings"].invoke({})
+            self.assertIn("The cache key includes the widget ID", visible)
+            self.assertIn("repository_search", visible)
+            self.assertIn(
+                "The builder appends widget ID",
+                format_shared_findings(run.request_state),
+            )
+        finally:
+            current_request_context.reset(token)
+
+    def test_prior_thread_findings_are_restored_into_shared_read_tool(self):
+        finding = {
+            "id": "auth-flow",
+            "status": "supported",
+            "finding": "Gateway delegates token checks to validator.",
+            "reasoning_chain": [
+                "Gateway config names validator → call site invokes it"
+            ],
+            "evidence_tools": ["repository_search"],
+            "sources": ["repo/auth.go"],
+            "updated_by": "core",
+            "updated_at": "2026-11-19T00:00:00+00:00",
+        }
+        state = {}
+        restore_shared_findings(state, [finding])
+        run = AgentRunContext(request_state=state, active_agents=("auth_services",))
+        token = current_request_context.set(run)
+        try:
+            visible = {tool.name: tool for tool in create_investigation_tools()}[
+                "read_shared_findings"
+            ].invoke({})
+            self.assertIn("auth-flow", visible)
+            self.assertIn("validator", visible)
+            self.assertIn("historical", visible)
+        finally:
+            current_request_context.reset(token)
+
+
+class BudgetTests(unittest.TestCase):
     def test_zero_budget_setting_disables_budget_stop(self):
         run = AgentRunContext(request_state={"_investigation_max_input_tokens": 0})
         token = current_request_context.set(run)
         try:
             with patch(
                 "src.llm.investigation_budget.get_token_tracker",
-                return_value=SimpleNamespace(get_totals=lambda: {"total_input_tokens": 9000000}),
+                return_value=SimpleNamespace(
+                    get_totals=lambda: {"total_input_tokens": 9000000}
+                ),
             ):
                 check_investigation_budget(["ld_get_flag"])
             self.assertNotIn("_research_budget_exhausted", run.request_state)
+        finally:
+            current_request_context.reset(token)
+
+    def test_core_collation_can_use_tools_after_research_budget_exhaustion(self):
+        run = AgentRunContext(
+            request_state={
+                "_investigation_max_input_tokens": 400000,
+                "_research_budget_exhausted": True,
+                "_core_collating": True,
+            }
+        )
+        token = current_request_context.set(run)
+        try:
+            with patch(
+                "src.llm.investigation_budget.get_token_tracker",
+                return_value=SimpleNamespace(
+                    get_totals=lambda: {"total_input_tokens": 400001}
+                ),
+            ):
+                check_investigation_budget(["repository_search"])
+            self.assertTrue(run.request_state["_research_budget_exhausted"])
         finally:
             current_request_context.reset(token)

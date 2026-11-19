@@ -13,6 +13,7 @@ from src.agents.db_registry import DBRegistry
 from src.agents.learning_refinement import refine_learning as run_learning_refinement
 from src.agents.query_result import QueryResult
 from src.agents.research_policy import allows_external_documentation
+from src.agents.shared_findings import restore_shared_findings
 from src.agents.thread_context import investigation_note
 from src.config import Config
 from src.integrations.mcp_auth import append_authentication_note, authentication_notes
@@ -71,10 +72,11 @@ class OrchestratorAgent:
         progress_callback: ProgressCallback | None = None,
         user_statements: list[str] | None = None,
         user_attachments: list[dict[str, Any]] | None = None,
+        prior_findings: list[dict[str, Any]] | None = None,
     ) -> QueryResult:
         """Process a query with an isolated tracker when the caller has none.
 
-        CORE plans the investigation and coordinates findings before verification.
+        CORE plans, coordinates, reconciles the evidence, and prepares the answer.
         """
         with token_tracker_scope() as tracker:
             before = tracker.get_totals()
@@ -86,6 +88,7 @@ class OrchestratorAgent:
                     progress_callback=progress_callback,
                     user_statements=user_statements,
                     user_attachments=user_attachments,
+                    prior_findings=prior_findings,
                 )
                 return result
             finally:
@@ -123,6 +126,7 @@ class OrchestratorAgent:
         progress_callback: ProgressCallback | None = None,
         user_statements: list[str] | None = None,
         user_attachments: list[dict[str, Any]] | None = None,
+        prior_findings: list[dict[str, Any]] | None = None,
     ) -> QueryResult:
         content_outputs: dict[str, dict[str, str]] = {}
         attachment_entries = []
@@ -179,6 +183,7 @@ class OrchestratorAgent:
             },
             progress_callback=progress_callback,
         )
+        restore_shared_findings(ctx.request_state, prior_findings or [])
         if not attachment_entries and (reply := social_reply(query)):
             ctx.request_state["_short_circuit"] = "social_reply"
             report_progress(progress_callback, "complete", "Reply ready")
@@ -241,85 +246,32 @@ class OrchestratorAgent:
                 )
 
         try:
-            # Initial investigation, at most the shared budget of research
-            # follow-ups, and one tool-free correction before the final audit.
-            for agent_run in range(1, self._config.collaboration_max_rounds + 3):
-                if agent_run > 1:
-                    report_progress(
-                        progress_callback,
-                        "followup",
-                        f"Checking an evidence gap (follow-up {agent_run - 1})",
-                    )
-                correction_only = bool(
-                    ctx.verifications and ctx.verifications[-1].get("correction_only")
-                )
-                if correction_only:
-                    draft = self._core.collate(ctx, ctx.draft or "")
-                else:
-                    findings = (
-                        self._core.execute_plan(ctx, plan)
-                        if agent_run == 1
-                        else self._core.follow_up(ctx)
-                    )
-                    report_progress(
-                        progress_callback,
-                        "collating",
-                        "CORE is collating the team's findings",
-                    )
-                    draft = self._core.collate(ctx, findings)
-                if not draft:
-                    logger.warning(
-                        "[orchestrator] empty draft on agent run %d; stopping",
-                        agent_run,
-                    )
-                    schedule_learning(ctx.draft or "")
-                    return self._build_result(
-                        ctx,
-                        ctx.draft or "No answer produced.",
-                        agent_info=agent_info,
-                    )
-
-                ctx.draft = draft
-                report_progress(
-                    progress_callback,
-                    "verification",
-                    "Checking the draft against the gathered evidence",
-                )
-                accepted_draft = self._team.verification.verify(ctx, draft)
-                if accepted_draft is not None:
-                    report_progress(
-                        progress_callback,
-                        "formatting",
-                        "Preparing the final response",
-                    )
-                    formatted = self._team.formatting.format_answer(
-                        ctx.query,
-                        accepted_draft,
-                        ctx.request_state,
-                        progress_callback=progress_callback,
-                    )
-                    # The learning pipeline validates proposed facts against
-                    # successful source evidence and leaves them pending approval.
-                    schedule_learning(accepted_draft)
-                    return self._build_result(
-                        ctx,
-                        formatted,
-                        agent_info=agent_info,
-                    )
-
-                logger.debug(
-                    "[orchestrator] verify flagged gaps; scheduling correction %d/%d",
-                    agent_run,
-                    self._config.collaboration_max_rounds,
-                )
-
-            logger.error("[orchestrator] verifier exceeded its follow-up budget")
-            schedule_learning(ctx.draft or "")
-            return self._build_result(
-                ctx,
-                ctx.draft or "No answer produced.",
-                agent_info=agent_info,
+            findings = self._core.execute_plan(ctx, plan)
+            report_progress(
+                progress_callback,
+                "collating",
+                "CORE is connecting the team's findings and checking material gaps",
             )
+            draft = self._core.collate(ctx, findings)
+            if not draft:
+                draft = findings or "No answer produced."
+            ctx.draft = draft
+
+            report_progress(
+                progress_callback,
+                "formatting",
+                "Preparing the final response",
+            )
+            formatted = self._team.formatting.format_answer(
+                ctx.query,
+                draft,
+                ctx.request_state,
+                progress_callback=progress_callback,
+            )
+            # The learning pipeline validates proposed facts against
+            # successful source evidence and leaves them pending approval.
+            schedule_learning(draft)
+            return self._build_result(ctx, formatted, agent_info=agent_info)
         except Exception as e:
             report_progress(
                 progress_callback, "error", "The investigation hit an error"
@@ -368,17 +320,16 @@ class OrchestratorAgent:
             "collaboration": {
                 "rounds_used": ctx.request_state.get("collaboration_rounds_used", 0),
                 "max_rounds": self._config.collaboration_max_rounds,
-                "stop_reason": (
-                    ctx.verifications[-1].get("stop_reason")
-                    if ctx.verifications
-                    else ctx.request_state.get("_short_circuit")
-                ),
+                "stop_reason": ctx.request_state.get("_short_circuit"),
             },
             "task_plan": ctx.request_state.get("_task_plan", {}),
             "investigation": ctx.request_state.get("_investigations", {}),
             "research_budget": {
                 "max_input_tokens": self._config.investigation_max_input_tokens,
                 "exhausted": bool(ctx.request_state.get("_research_budget_exhausted")),
+                "collation_continued_after_limit": bool(
+                    ctx.request_state.get("_core_collation_after_limit")
+                ),
             },
         }
         if note := investigation_note(ctx):
@@ -387,8 +338,8 @@ class OrchestratorAgent:
             result["error"] = True
         if auth_notes:
             result["authentication_required"] = auth_notes
-        if ctx.verifications:
-            result["verifications"] = ctx.verifications
+        if ctx.request_state.get("_needs_clarification"):
+            result["needs_clarification"] = True
         self._clear_mcp_attachment_store(ctx)
         return QueryResult(result)
 

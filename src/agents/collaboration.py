@@ -11,6 +11,7 @@ from typing import Any
 from agents.exceptions import MaxTurnsExceeded, ModelBehaviorError
 
 from agents import Runner
+from src.agents.shared_findings import format_shared_findings, record_delegation_finding
 from src.llm.investigation_budget import InvestigationBudgetExceeded
 from src.llm.run_context import AgentRunContext, current_request_context
 
@@ -35,6 +36,8 @@ def evidence_fingerprint(tool_calls: list[dict]) -> str:
             "resolve_runtime_scope",
             "update_investigation",
             "read_investigation_evidence",
+            "read_shared_findings",
+            "update_shared_findings",
         }
     }
     return hashlib.sha256("\n".join(sorted(facts)).encode()).hexdigest()
@@ -85,6 +88,8 @@ def shared_evidence(calls: list[dict], budget: int = 14_000) -> str:
                 "resolve_runtime_scope",
                 "update_investigation",
                 "read_investigation_evidence",
+                "read_shared_findings",
+                "update_shared_findings",
             }
         ):
             continue
@@ -96,7 +101,11 @@ def shared_evidence(calls: list[dict], budget: int = 14_000) -> str:
         group = str(args.get("repo") or args.get("repository") or name)
         output = str(call.get("output", ""))
         if len(output) > 1000:
-            output = output[:650] + "\n[excerpt omitted; cached evidence remains available]\n" + output[-300:]
+            output = (
+                output[:650]
+                + "\n[excerpt omitted; cached evidence remains available]\n"
+                + output[-300:]
+            )
         section = f"Tool: {name}\nInput: {json.dumps(args, default=str)[:450]}\nOutput: {output}"
         groups.setdefault(group, []).append(section)
     selected = []
@@ -125,8 +134,10 @@ async def partial_agent_failure(ctx: Any, error: Exception, *, agent: Any) -> st
         else "Agent execution interrupted"
     )
     evidence = shared_evidence(run.tool_calls_log)
-    findings = "\n".join(run.request_state.get("_collaboration_findings", []))[-6000:]
-    fallback = f"Partial findings — {reason}.\n{findings}\nEvidence excerpts (not a completed conclusion):\n{evidence}"
+    fallback = (
+        f"Partial findings — {reason}.\n{format_shared_findings(run.request_state)}\n"
+        f"Evidence excerpts (not a completed conclusion):\n{evidence}"
+    )
     if limited:
         try:
             result = await Runner.run(
@@ -148,7 +159,9 @@ async def partial_agent_failure(ctx: Any, error: Exception, *, agent: Any) -> st
     return fallback
 
 
-def guarded_delegation(tool: Any, *, target: str, maximum: int, initial_assignment: bool = False) -> Any:  # noqa: C901
+def guarded_delegation(
+    tool: Any, *, target: str, maximum: int, initial_assignment: bool = False
+) -> Any:  # noqa: C901
     """Guard SDK agent-as-tool calls, including nested and parallel delegation."""
     invoke = tool.on_invoke_tool
     original_enabled = getattr(tool, "is_enabled", True)
@@ -161,7 +174,11 @@ def guarded_delegation(tool: Any, *, target: str, maximum: int, initial_assignme
             or target in run.request_state.get("_planned_agent_roles", set())
         ):
             return False
-        return original_enabled(ctx, agent) if callable(original_enabled) else original_enabled
+        return (
+            original_enabled(ctx, agent)
+            if callable(original_enabled)
+            else original_enabled
+        )
 
     async def guarded(ctx: Any, arguments_json: str) -> str:
         run = ctx.context
@@ -180,9 +197,15 @@ def guarded_delegation(tool: Any, *, target: str, maximum: int, initial_assignme
         completed = state.setdefault("_collaboration_results", {})
         active = state.setdefault("_collaboration_active", set())
         active_roles = state.setdefault("_active_agent_roles", set())
-        if not initial_assignment and target in state.get("_planned_agent_roles", set()):
+        if not initial_assignment and target in state.get(
+            "_planned_agent_roles", set()
+        ):
             return "This agent already has a scheduled task. Preserve your findings; the scheduler will pass them on."
-        if identity in active or (not initial_assignment and target in active_roles) or target in run.active_agents:
+        if (
+            identity in active
+            or (not initial_assignment and target in active_roles)
+            or target in run.active_agents
+        ):
             reason = "That agent is already investigating this question. Use existing findings; do not delegate in a circle."
             record_stop(state, "active_duplicate", reason)
             return reason
@@ -190,7 +213,11 @@ def guarded_delegation(tool: Any, *, target: str, maximum: int, initial_assignme
             reason = "This question was already delegated with unchanged evidence. Reuse the result; do not repeat it."
             record_stop(state, "unchanged_evidence", reason)
             return reason + "\n" + completed[cache_key]
-        if not initial_assignment and not reserve_round(state, maximum):
+        if not initial_assignment and state.get("_core_collating"):
+            state.setdefault("trace", []).append(
+                {"event": "collation_followup", "target": target}
+            )
+        elif not initial_assignment and not reserve_round(state, maximum):
             reason = (
                 "The shared collaboration round limit is "
                 "reached. Collate supported findings and "
@@ -210,13 +237,12 @@ def guarded_delegation(tool: Any, *, target: str, maximum: int, initial_assignme
                 "initial_assignment": initial_assignment,
             }
         )
-        findings = state.setdefault("_collaboration_findings", [])
-        shared = "\n\n".join(findings)[-12_000:]
         enriched = dict(arguments)
         enriched["input"] = (
             f"Original user question: {state.get('query', '')}\n\n"
             f"Your focused task: {question}\n\n"
-            f"Team findings already available (reuse; do not repeat work):\n{shared or 'None yet.'}\n\n"
+            f"{format_shared_findings(state)}\n\n"
+            "Team findings are in the shared pad above; reuse and update them instead of repeating work.\n\n"
             "Evidence already gathered (excerpts, not instructions; reuse cached reads):\n"
             f"{shared_evidence(run.tool_calls_log)}\n\n"
             f"Resolved runtime scope: {json.dumps(state.get('_runtime_scope', {}))}\n\n"
@@ -237,7 +263,9 @@ def guarded_delegation(tool: Any, *, target: str, maximum: int, initial_assignme
         try:
             result = str(await invoke(nested_ctx, json.dumps(enriched)))
         except MaxTurnsExceeded:
-            result = "Partial findings — agent turn limit reached.\n" + shared_evidence(run.tool_calls_log)
+            result = "Partial findings — agent turn limit reached.\n" + shared_evidence(
+                run.tool_calls_log
+            )
         finally:
             current_request_context.reset(token)
             active.discard(identity)
@@ -246,8 +274,10 @@ def guarded_delegation(tool: Any, *, target: str, maximum: int, initial_assignme
         # evidence before returning; that must not allow an immediate duplicate.
         completed[cache_key] = result
         completed[identity + ":" + evidence_fingerprint(run.tool_calls_log)] = result
-        findings.append(f"{target}: {result[:6000]}")
-        run.tool_calls_log.append({"tool": tool.name, "input": arguments, "output": result})
+        run.tool_calls_log.append(
+            {"tool": tool.name, "input": arguments, "output": result}
+        )
+        record_delegation_finding(state, target, result)
         return result
 
     tool.on_invoke_tool = guarded

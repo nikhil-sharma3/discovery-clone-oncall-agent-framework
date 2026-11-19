@@ -21,6 +21,8 @@ _NON_EVIDENCE_TOOLS = {
     "time_to_epoch",
     "update_investigation",
     "read_investigation_evidence",
+    "read_shared_findings",
+    "update_shared_findings",
     "resolve_runtime_scope",
 }
 

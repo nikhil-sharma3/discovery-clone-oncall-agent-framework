@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import json
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
+from src.agents.shared_findings import format_shared_findings, upsert_shared_findings
 from src.agents.tools.tool_def import ToolDef
 from src.llm.evidence_compaction import evidence_slice
 from src.llm.run_context import current_request_context
@@ -20,6 +21,16 @@ CAPABILITY_PREFIXES = {
     "atlassian": ("rovo_", "search_atlassian", "search_jira", "search_confluence"),
     "launchdarkly": ("ld_",),
 }
+_NON_EVIDENCE_TOOL_NAMES = {
+    "get_current_time",
+    "epoch_to_time",
+    "time_to_epoch",
+    "resolve_runtime_scope",
+    "update_investigation",
+    "read_investigation_evidence",
+    "read_shared_findings",
+    "update_shared_findings",
+}
 
 
 class EvidenceCheck(BaseModel):
@@ -30,7 +41,16 @@ class EvidenceCheck(BaseModel):
     finding: str = Field(default="", max_length=700)
     next_check: str = Field(default="", max_length=400)
     missing_capability: (
-        Literal["github_actions", "github_repository", "harness", "eks", "coralogix", "atlassian", "launchdarkly"] | None
+        Literal[
+            "github_actions",
+            "github_repository",
+            "harness",
+            "eks",
+            "coralogix",
+            "atlassian",
+            "launchdarkly",
+        ]
+        | None
     ) = Field(
         default=None,
         description=(
@@ -41,7 +61,11 @@ class EvidenceCheck(BaseModel):
 
 
 class InvestigationInput(BaseModel):
-    question_type: str = Field(default="", max_length=120, description="Optional task description; never a behavior gate.")
+    question_type: str = Field(
+        default="",
+        max_length=120,
+        description="Optional task description; never a behavior gate.",
+    )
     checks: list[EvidenceCheck] = Field(min_length=1, max_length=6)
 
 
@@ -51,14 +75,71 @@ class EvidenceReadInput(BaseModel):
     offset: int = Field(default=0, ge=0)
 
 
+class SharedFindingInput(BaseModel):
+    id: str = Field(
+        min_length=1,
+        max_length=80,
+        description="Stable ID reused when updating this finding",
+    )
+    status: Literal["supported", "inference", "conflict", "open", "unreviewed"]
+    finding: str = Field(
+        min_length=1,
+        max_length=300,
+        description="One concise conclusion or unresolved point",
+    )
+    reasoning_chain: list[Annotated[str, Field(max_length=180)]] = Field(
+        default_factory=list,
+        max_length=4,
+        description="Short evidence-to-conclusion links",
+    )
+    evidence_tools: list[Annotated[str, Field(max_length=80)]] = Field(
+        default_factory=list,
+        max_length=6,
+        description="Successful tool names supporting this item",
+    )
+    sources: list[Annotated[str, Field(max_length=180)]] = Field(
+        default_factory=list,
+        max_length=6,
+        description="Short URLs, commit refs, or other source identifiers",
+    )
+
+
+class UpdateSharedFindingsInput(BaseModel):
+    findings: list[SharedFindingInput] = Field(min_length=1, max_length=6)
+
+
+class ReadSharedFindingsInput(BaseModel):
+    pass
+
+
 def successful_calls(calls: list[dict]) -> list[dict]:
-    return [call for call in calls if not call.get("internal") and not call.get("dedup") and not failed_call(call)]
+    return [
+        call
+        for call in calls
+        if not call.get("internal") and not call.get("dedup") and not failed_call(call)
+    ]
+
+
+def successful_evidence_tool_names(calls: list[dict]) -> set[str]:
+    return {
+        name
+        for call in successful_calls(calls)
+        if (name := str(call.get("tool", "")))
+        and name not in _NON_EVIDENCE_TOOL_NAMES
+        and not name.startswith("delegate_to_")
+    }
 
 
 def failed_call(call: dict) -> bool:
     output = str(call.get("output", "")).lstrip().lower()
     return output.startswith(
-        ("error", "tool error", "mcp tool reported an error", "tool execution failed", "authentication required")
+        (
+            "error",
+            "tool error",
+            "mcp tool reported an error",
+            "tool execution failed",
+            "authentication required",
+        )
     )
 
 
@@ -67,29 +148,24 @@ def investigation_summary(state: dict) -> str:
 
 
 def completion_gap(ctx) -> dict | None:
-    """Check explicit unresolved work; semantic verification judges evidence relevance."""
+    """Summarize explicit unresolved work for CORE's evidence reconciliation."""
     state = ctx.request_state
-    if state.get("_research_budget_exhausted"):
-        return {
-            "is_correct": False,
-            "status": "blocked",
-            "blocker": "Research budget reached; the remaining checks are unresolved.",
-            "issues": ["Only partial findings are established."],
-            "next_investigations": [],
-            "summary": "Preserve supported findings without further research.",
-        }
     ledger = state.get("_investigations", {}).get(ctx.agent_role, {})
     checks = ledger.get("checks", [])
     unresolved = [item for item in checks if item["status"] != "checked"]
     if unresolved:
-        clarification = [item for item in unresolved if item["status"] == "needs_clarification"]
+        clarification = [
+            item for item in unresolved if item["status"] == "needs_clarification"
+        ]
         blocked = [item for item in unresolved if item["status"] == "blocked"]
         if len(clarification) + len(blocked) == len(unresolved):
             status = "needs_clarification" if clarification else "blocked"
             return {
                 "is_correct": False,
                 "status": status,
-                "blocker": "; ".join(item["finding"] or item["question"] for item in unresolved),
+                "blocker": "; ".join(
+                    item["finding"] or item["question"] for item in unresolved
+                ),
                 "issues": [item["question"] for item in unresolved],
                 "next_investigations": [],
                 "summary": "The original question has unresolved material checks.",
@@ -99,9 +175,11 @@ def completion_gap(ctx) -> dict | None:
             "status": "continue",
             "blocker": "",
             "issues": [item["question"] for item in unresolved],
-            "next_investigations": [item["next_check"] or item["question"] for item in unresolved if item["status"] == "open"][
-                :2
-            ],
+            "next_investigations": [
+                item["next_check"] or item["question"]
+                for item in unresolved
+                if item["status"] == "open"
+            ][:2],
             "summary": "Resolve only these material checks; reuse the existing evidence.",
         }
     return None
@@ -110,16 +188,21 @@ def completion_gap(ctx) -> dict | None:
 def create_investigation_tools() -> list[ToolDef]:
     def update(question_type, checks):
         run = current_request_context.get()
-        names = {call.get("tool") for call in successful_calls(run.tool_calls_log)}
+        names = successful_evidence_tool_names(run.tool_calls_log)
         available = set(run.request_state.get("_available_tool_names", []))
         failed = {call.get("tool") for call in run.tool_calls_log if failed_call(call)}
         ids = [item["id"] for item in checks]
         if len(ids) != len(set(ids)):
             return "Error: check IDs must be unique."
         for item in checks:
-            if item["status"] == "checked" and (not item["evidence_tools"] or not set(item["evidence_tools"]) <= names):
+            if item["status"] == "checked" and (
+                not item["evidence_tools"] or not set(item["evidence_tools"]) <= names
+            ):
                 return f"Error: checked item {item['id']} must cite successful tools already used in this investigation."
-            if item["status"] in {"blocked", "needs_clarification"} and not item["finding"]:
+            if (
+                item["status"] in {"blocked", "needs_clarification"}
+                and not item["finding"]
+            ):
                 return (
                     "Error: explain the specific access/source "
                     "blocker or the clarification needed. An "
@@ -127,7 +210,11 @@ def create_investigation_tools() -> list[ToolDef]:
                 )
             capability = item.get("missing_capability")
             if capability and item["status"] == "blocked":
-                matches = sorted(name for name in available if name.startswith(CAPABILITY_PREFIXES[capability]))
+                matches = sorted(
+                    name
+                    for name in available
+                    if name.startswith(CAPABILITY_PREFIXES[capability])
+                )
                 if matches:
                     return (
                         f"Error: {capability} is available through {matches}. "
@@ -136,7 +223,10 @@ def create_investigation_tools() -> list[ToolDef]:
                 continue
             if item["status"] == "blocked" and (
                 not item["evidence_tools"]
-                or not any(name in failed or name not in available for name in item["evidence_tools"])
+                or not any(
+                    name in failed or name not in available
+                    for name in item["evidence_tools"]
+                )
             ):
                 return (
                     "Error: a source blocker must identify a "
@@ -144,14 +234,46 @@ def create_investigation_tools() -> list[ToolDef]:
                     "available catalog. An unattempted available "
                     "tool is not blocked."
                 )
-        role = run.active_agents[-1] if run.active_agents else run.request_state.get("agent_role", "core")
+        role = (
+            run.active_agents[-1]
+            if run.active_agents
+            else run.request_state.get("agent_role", "core")
+        )
         ledger = run.request_state.setdefault("_investigations", {})
         previous = {item["id"]: item for item in ledger.get(role, {}).get("checks", [])}
         previous.update({item["id"]: item for item in checks})
         if len(previous) > 8:
             return "Error: keep at most eight material checks; update existing IDs rather than expanding the investigation."
-        ledger[role] = {"question_type": question_type, "checks": list(previous.values())}
+        ledger[role] = {
+            "question_type": question_type,
+            "checks": list(previous.values()),
+        }
         return json.dumps(ledger[role], ensure_ascii=False)
+
+    def update_shared(findings):
+        run = current_request_context.get()
+        successful = successful_evidence_tool_names(run.tool_calls_log)
+        validated = [SharedFindingInput.model_validate(finding) for finding in findings]
+        identifiers = [finding.id for finding in validated]
+        if len(identifiers) != len(set(identifiers)):
+            return "Error: finding IDs must be unique within one update."
+        for finding in validated:
+            missing = sorted(set(finding.evidence_tools) - successful)
+            if missing:
+                return f"Error: finding {finding.id} cites tools without successful results in this request: {missing}."
+        updated_by = (
+            run.active_agents[-1]
+            if run.active_agents
+            else run.request_state.get("agent_role", "core")
+        )
+        return upsert_shared_findings(
+            run.request_state,
+            [finding.model_dump() for finding in validated],
+            updated_by=updated_by,
+        )
+
+    def read_shared():
+        return format_shared_findings(current_request_context.get().request_state)
 
     roles = [
         "core",
@@ -192,9 +314,36 @@ def create_investigation_tools() -> list[ToolDef]:
                 "is not absence."
             ),
             func=lambda evidence_id, pattern="", offset=0: evidence_slice(
-                current_request_context.get().request_state, evidence_id, pattern, offset
+                current_request_context.get().request_state,
+                evidence_id,
+                pattern,
+                offset,
             ),
             args_schema=EvidenceReadInput,
+            agent_roles=roles,
+        ),
+        ToolDef(
+            name="read_shared_findings",
+            description=(
+                "Read the request-wide findings pad shared by CORE, service agents, "
+                "and Knowledge. It stores concise conclusions, evidence links, sources, "
+                "and unresolved points. No new research call."
+            ),
+            func=read_shared,
+            args_schema=ReadSharedFindingsInput,
+            agent_roles=roles,
+        ),
+        ToolDef(
+            name="update_shared_findings",
+            description=(
+                "Add or update concise request-wide findings for every agent to reuse. "
+                "Include short evidence-to-conclusion links and successful source/tool names; "
+                "use stable IDs to revise a finding as evidence changes. Do not write private "
+                "chain-of-thought; write the checkable evidence links. Keep unresolved items "
+                "as open and mark contradictions explicitly."
+            ),
+            func=update_shared,
+            args_schema=UpdateSharedFindingsInput,
             agent_roles=roles,
         ),
     ]
