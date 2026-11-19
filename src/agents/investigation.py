@@ -185,7 +185,7 @@ def completion_gap(ctx) -> dict | None:
     return None
 
 
-def create_investigation_tools() -> list[ToolDef]:
+def create_investigation_tools() -> list[ToolDef]:  # noqa: C901
     def update(question_type, checks):
         run = current_request_context.get()
         names = successful_evidence_tool_names(run.tool_calls_log)

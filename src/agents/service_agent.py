@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import json
 import logging
-import re
 from functools import partial
 
 from agents.exceptions import MaxTurnsExceeded, ModelBehaviorError
@@ -12,6 +10,7 @@ from src.agents.agent_context import AgentContext
 from src.agents.collaboration import partial_agent_failure, shared_evidence
 from src.agents.investigation import investigation_summary
 from src.agents.prompts import strip_tool_limits
+from src.agents.response_formatter import parse_response_envelope
 from src.agents.shared_findings import format_shared_findings
 from src.config import Config
 from src.llm.agent_runtime import run_agent
@@ -118,16 +117,11 @@ class ServiceAgent:
 
     @classmethod
     def _parse_collation(cls, text: str, request_state: dict) -> str:
-        match = re.search(r"\{.*\}", text, re.DOTALL)
-        if match:
-            try:
-                data = json.loads(match.group())
-            except json.JSONDecodeError:
-                data = None
-            if isinstance(data, dict):
-                request_state["_needs_clarification"] = (
-                    data.get("needs_clarification") is True
-                )
+        data = parse_response_envelope(text)
+        if data:
+            request_state["_needs_clarification"] = (
+                data.get("needs_clarification") is True
+            )
         return cls._parse_draft(text)
 
     def plan_tasks(
@@ -217,17 +211,9 @@ class ServiceAgent:
 
     @staticmethod
     def _parse_draft(text: str) -> str:
-        match = re.search(r"\{.*\}", text, re.DOTALL)
-        if match:
-            try:
-                data = json.loads(match.group())
-            except json.JSONDecodeError:
-                data = None
-            if isinstance(data, dict):
-                draft = data.get("draft")
-                if isinstance(draft, str) and draft.strip():
-                    cleaned = strip_tool_limits(draft.strip())
-                    return cleaned
+        data = parse_response_envelope(text)
+        if data and data["draft"].strip():
+            return strip_tool_limits(data["draft"].strip())
         cleaned = strip_tool_limits(text.strip())
         return cleaned
 

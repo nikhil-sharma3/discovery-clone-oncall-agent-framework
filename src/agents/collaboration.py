@@ -159,9 +159,9 @@ async def partial_agent_failure(ctx: Any, error: Exception, *, agent: Any) -> st
     return fallback
 
 
-def guarded_delegation(
+def guarded_delegation(  # noqa: C901
     tool: Any, *, target: str, maximum: int, initial_assignment: bool = False
-) -> Any:  # noqa: C901
+) -> Any:
     """Guard SDK agent-as-tool calls, including nested and parallel delegation."""
     invoke = tool.on_invoke_tool
     original_enabled = getattr(tool, "is_enabled", True)
