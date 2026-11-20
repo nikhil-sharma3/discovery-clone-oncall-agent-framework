@@ -32,7 +32,9 @@ logger = logging.getLogger(__name__)
 def create_app(config: Config) -> AgentFlask:
     app = AgentFlask(__name__)
     if config.database_enabled and not config.postgres:
-        raise ValueError("DATABASE_ENABLED=true requires POSTGRES_HOST and related credentials")
+        raise ValueError(
+            "DATABASE_ENABLED=true requires POSTGRES_HOST and related credentials"
+        )
 
     launchdarkly_service = LaunchDarklyService(
         sdk_key=config.launchdarkly_sdk_key,
@@ -108,6 +110,9 @@ def create_app(config: Config) -> AgentFlask:
     setup_middleware(app)
 
     register_routes(app)
+    services.async_jobs = app.extensions.get("core_query_jobs")
 
-    logger.info("✅ API initialized with %d endpoints", len(app.url_map._rules_by_endpoint))
+    logger.info(
+        "✅ API initialized with %d endpoints", len(app.url_map._rules_by_endpoint)
+    )
     return app

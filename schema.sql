@@ -73,3 +73,25 @@ CREATE TABLE IF NOT EXISTS query_feedback (
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_feedback_query_id ON query_feedback(query_id);
+
+-- Durable async Playground and learning-refinement work. Payloads expire with
+-- completed job records so pod replacement does not lose active investigations.
+CREATE TABLE IF NOT EXISTS async_job_records (
+    job_id UUID PRIMARY KEY,
+    job_type VARCHAR(64) NOT NULL,
+    fingerprint VARCHAR(64) NOT NULL,
+    status VARCHAR(16) NOT NULL,
+    payload JSONB NOT NULL,
+    events JSONB NOT NULL DEFAULT '[]'::jsonb,
+    sequence INTEGER NOT NULL DEFAULT 0,
+    result JSONB,
+    error TEXT,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    lease_owner VARCHAR(36),
+    lease_expires_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    finished_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_async_jobs_claim ON async_job_records(status, lease_expires_at, created_at);
+CREATE INDEX IF NOT EXISTS idx_async_jobs_expiry ON async_job_records(finished_at);

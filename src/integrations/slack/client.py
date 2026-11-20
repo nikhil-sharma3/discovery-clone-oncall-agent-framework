@@ -1,8 +1,12 @@
 import atexit
+import hashlib
+import json
 import logging
 import ssl
 import threading
+import uuid
 from collections import OrderedDict
+from types import SimpleNamespace
 
 from slack_sdk import WebClient
 from slack_sdk.socket_mode import SocketModeClient
@@ -19,7 +23,7 @@ from src.integrations.slack.formatting import SlackFormattingMixin
 from src.integrations.slack.messages import SlackMessagesMixin
 from src.integrations.slack.thread_context import SlackThreadContextMixin
 from src.integrations.slack.users import SlackUsersMixin
-from src.llm.async_runner import submit_async
+from src.llm.async_runner import run_async, submit_async
 from src.services.service_container import ServiceContainer
 from src.settings import setting
 
@@ -57,6 +61,9 @@ class SlackClient(
         self._user_display_cache: dict[str, str] = {}
         self._pending_clarifications: dict[str, dict] = {}
         self._seen_messages: OrderedDict[tuple[str, str], float] = OrderedDict()
+        self._job_manager = getattr(services, "async_jobs", None)
+        if self._job_manager is not None:
+            self._job_manager.register_handler("slack_event", self._run_slack_job)
 
         self._socket_mode: SocketModeClient | None = None
         self._run_token: object | None = None
@@ -105,18 +112,71 @@ class SlackClient(
             logger.error("[slack] Socket Mode connection was not established")
         socket_mode.close()
 
-    def _on_socket_request(self, client: BaseSocketModeClient, req: SocketModeRequest) -> None:
+    def _on_socket_request(
+        self, client: BaseSocketModeClient, req: SocketModeRequest
+    ) -> None:
+        if self._job_manager is not None:
+            payload = {
+                "type": req.type,
+                "envelope_id": req.envelope_id,
+                "payload": req.payload or {},
+            }
+            serialized = json.dumps(payload, sort_keys=True, default=str)
+            event_payload = payload["payload"]
+            source_id = event_payload.get("event_id")
+            if not source_id:
+                actions = event_payload.get("actions") or []
+                if actions and isinstance(actions[0], dict):
+                    source_id = actions[0].get("action_ts")
+            source_id = (
+                source_id
+                or req.envelope_id
+                or hashlib.sha256(serialized.encode()).hexdigest()
+            )
+            job_id = str(
+                uuid.uuid5(uuid.NAMESPACE_URL, f"slack:{req.type}:{source_id}")
+            )
+            fingerprint = hashlib.sha256(serialized.encode()).hexdigest()
+            try:
+                self._job_manager.start(
+                    lambda _job_id, _publish: self._run_slack_job(
+                        payload, _job_id, _publish
+                    ),
+                    job_id,
+                    fingerprint,
+                    job_type="slack_event",
+                    payload=payload,
+                )
+            except Exception:
+                logger.exception(
+                    "[slack] failed to persist envelope=%s; leaving it unacknowledged",
+                    req.envelope_id,
+                )
+                return
         try:
-            client.send_socket_mode_response(SocketModeResponse(envelope_id=req.envelope_id))
+            client.send_socket_mode_response(
+                SocketModeResponse(envelope_id=req.envelope_id)
+            )
         except Exception:
             logger.exception("[slack] failed to ack envelope=%s", req.envelope_id)
 
+        if self._job_manager is not None:
+            return
         coro = self._handle(req)
         try:
             submit_async(coro)
         except Exception:
             coro.close()
             logger.exception("[slack] failed to schedule envelope=%s", req.envelope_id)
+
+    def _run_slack_job(self, payload: dict, _job_id: str, _publish) -> dict:
+        request = SimpleNamespace(
+            type=payload["type"],
+            envelope_id=payload.get("envelope_id", ""),
+            payload=payload.get("payload") or {},
+        )
+        run_async(self._handle(request))
+        return {"status": "handled"}
 
     async def _handle(self, req: SocketModeRequest) -> None:
         try:

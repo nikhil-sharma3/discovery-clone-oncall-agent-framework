@@ -40,6 +40,12 @@ podman compose up --build
 
 Open [http://localhost:8080/playground](http://localhost:8080/playground). Health is at [http://localhost:8080/healthz](http://localhost:8080/healthz); API and tool catalog are available at `/query` and `/tools`. Stop with `podman compose down`.
 
+### Pod replacement and async work
+
+Playground investigations, learning discussions, and Slack event payloads are stored as jobs in the configured PostgreSQL database. Slack events are acknowledged after their payload is stored. Job inputs, uploaded files, progress events, and results are shared across replicas, so a replacement pod can process queued work and the browser can keep polling the same job ID. A worker lease is renewed during long runs; if a pod disappears, another worker can reclaim its request after the lease expires and rerun it from the stored input. Completed job records, including retained input attachments, are removed after `PLAYGROUND_JOB_TTL_SECONDS` (24 hours by default). Cleanup runs periodically, every `PLAYGROUND_JOB_CLEANUP_INTERVAL_SECONDS` (5 minutes by default); queued work that has not started within the TTL is marked expired, while running jobs are kept until they finish or exhaust their recovery attempts.
+
+This recovery requires `DATABASE_ENABLED: true` and a shared, persistent PostgreSQL database. With persistence disabled, async jobs remain process-local and cannot survive a pod restart. `/healthz` is a liveness endpoint; use `/readyz` as the Kubernetes readiness probe so a pod is removed from service when its shared database is unreachable. Deployments should allow a replacement pod to become ready before terminating the old pod.
+
 ### Local playground with persistent learning storage
 
 Use the playground Compose override to run an isolated pgvector database in a named Podman volume. This keeps local learning and approval data off PP Aurora:

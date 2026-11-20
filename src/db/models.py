@@ -50,7 +50,9 @@ class QueryAuditLogRecord(Base):
     )
     question = Column(String, nullable=False)
     response = Column(String)
-    metadata_json = Column(JSONB)  # includes llm_requests, tool_calls, verifications, cache tokens
+    metadata_json = Column(
+        JSONB
+    )  # includes llm_requests, tool_calls, verifications, cache tokens
     total_latency_ms = Column(Float)
     email = Column(String(256))
 
@@ -65,7 +67,9 @@ class SchemaFileChecksum(Base):
     file_type = Column(String(50), nullable=False)  # 'ddl', 'playbook', 'description'
     file_path = Column(String, nullable=False)  # Full path to file
     checksum = Column(String(64), nullable=False)  # SHA256 hex
-    last_loaded = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    last_loaded = Column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+    )
 
     __table_args__ = (
         Index("idx_schema_file_checksums_db", "database_key"),
@@ -116,3 +120,29 @@ class QueryFeedback(Base):
         nullable=False,
         server_default="CURRENT_TIMESTAMP",
     )
+
+
+class AsyncJobRecord(Base):
+    """Durable state for Playground and learning refinement jobs."""
+
+    __tablename__ = "async_job_records"
+
+    job_id = Column(UUID(as_uuid=True), primary_key=True)
+    job_type = Column(String(64), nullable=False)
+    fingerprint = Column(String(64), nullable=False)
+    status = Column(String(16), nullable=False, index=True)
+    payload = Column(JSONB, nullable=False)
+    events = Column(JSONB, nullable=False, default=list)
+    sequence = Column(Integer, nullable=False, default=0)
+    result = Column(JSONB)
+    error = Column(String)
+    attempts = Column(Integer, nullable=False, default=0)
+    lease_owner = Column(String(36))
+    lease_expires_at = Column(DateTime(timezone=True), index=True)
+    created_at = Column(
+        DateTime(timezone=True), nullable=False, server_default="CURRENT_TIMESTAMP"
+    )
+    updated_at = Column(
+        DateTime(timezone=True), nullable=False, server_default="CURRENT_TIMESTAMP"
+    )
+    finished_at = Column(DateTime(timezone=True))

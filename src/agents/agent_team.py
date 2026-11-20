@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import atexit
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from src.agents.agent_context import AgentRole
@@ -121,33 +122,46 @@ class AgentTeam:
         self._ld_tools = create_launchdarkly_tools(
             ReadOnlyLaunchDarklyClient(config.launchdarkly_service_token)
         )
-        rovo_mcp = RovoMcpClient(config.rovo_mcp) if config.rovo_mcp else None
         nonprod_coralogix_config = config.coralogix_nonprod_mcp or config.coralogix_mcp
+        client_factories = {}
+        if config.rovo_mcp:
+            client_factories["rovo"] = lambda: RovoMcpClient(config.rovo_mcp)
+        if nonprod_coralogix_config:
+            client_factories["coralogix_nonprod"] = lambda: CoralogixMcpClient(
+                nonprod_coralogix_config
+            )
+        if config.coralogix_prod_mcp:
+            client_factories["coralogix_prod"] = lambda: CoralogixMcpClient(
+                config.coralogix_prod_mcp
+            )
+        remote_configs = {
+            "github": config.github_mcp,
+            "sourcebot": config.sourcebot_mcp,
+            "harness": config.harness_mcp,
+            "eks": config.eks_mcp,
+            "slack": config.slack_mcp,
+        }
+        client_factories.update(
+            {
+                name: (
+                    lambda client_config=client_config: ReadOnlyMcpClient(client_config)
+                )
+                for name, client_config in remote_configs.items()
+                if client_config
+            }
+        )
+        with ThreadPoolExecutor(max_workers=max(1, len(client_factories))) as executor:
+            client_futures = {
+                name: executor.submit(factory)
+                for name, factory in client_factories.items()
+            }
+            clients = {name: future.result() for name, future in client_futures.items()}
+        rovo_mcp = clients.get("rovo")
         coralogix_clients = {
-            "nonprod": (
-                CoralogixMcpClient(nonprod_coralogix_config)
-                if nonprod_coralogix_config
-                else None
-            ),
-            "prod": (
-                CoralogixMcpClient(config.coralogix_prod_mcp)
-                if config.coralogix_prod_mcp
-                else None
-            ),
+            "nonprod": clients.get("coralogix_nonprod"),
+            "prod": clients.get("coralogix_prod"),
         }
-        remote_mcp_clients = {
-            "github": ReadOnlyMcpClient(config.github_mcp)
-            if config.github_mcp
-            else None,
-            "sourcebot": ReadOnlyMcpClient(config.sourcebot_mcp)
-            if config.sourcebot_mcp
-            else None,
-            "harness": ReadOnlyMcpClient(config.harness_mcp)
-            if config.harness_mcp
-            else None,
-            "eks": ReadOnlyMcpClient(config.eks_mcp) if config.eks_mcp else None,
-            "slack": ReadOnlyMcpClient(config.slack_mcp) if config.slack_mcp else None,
-        }
+        remote_mcp_clients = {name: clients.get(name) for name in remote_configs}
         self._mcp_tool_defs = [
             *(
                 tool

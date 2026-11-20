@@ -1,11 +1,21 @@
-"""Bounded, process-local investigations for short HTTP polling requests."""
+"""Durable async work shared across application pods."""
 
+import json
+import logging
 import threading
 import time
 import uuid
 from collections import deque
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from typing import Callable
+
+from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy.exc import IntegrityError
+
+from src.db.models import AsyncJobRecord
+
+logger = logging.getLogger(__name__)
 
 
 class JobCapacityError(Exception):
@@ -28,45 +38,420 @@ class QueryJob:
 
 
 class QueryJobs:
-    def __init__(self, ttl_seconds: int = 1800, max_active: int = 4, max_completed: int = 20, clock=time.monotonic):
+    """Persist async job inputs, progress and results; reclaim work after pod loss.
+
+    PostgreSQL-backed jobs are claimed with leases. A replacement pod can reclaim
+    work after the prior pod's lease expires. When persistence is disabled, retain
+    the legacy in-process behavior for local configurations that opt out of DB.
+    """
+
+    def __init__(
+        self,
+        ttl_seconds: int = 1800,
+        max_active: int = 4,
+        clock=time.monotonic,
+        session_factory=None,
+        lease_seconds: int = 90,
+        max_attempts: int = 3,
+        cleanup_interval_seconds: int = 300,
+    ):
         self._ttl = ttl_seconds
         self._max_active = max_active
-        self._max_completed = max_completed
         self._clock = clock
+        self._session_factory = session_factory
+        self._lease_seconds = max(30, lease_seconds)
+        self._max_attempts = max(1, max_attempts)
+        self._cleanup_interval_seconds = max(30, cleanup_interval_seconds)
+        self._last_cleanup_at = 0.0
+        self._handlers: dict[str, Callable] = {}
         self._jobs: dict[str, QueryJob] = {}
         self._lock = threading.Lock()
+        self._wake = threading.Event()
+        self._worker_started = False
 
-    def _prune(self):
+    def register_handler(self, job_type: str, handler: Callable) -> None:
+        self._handlers[job_type] = handler
+        if self._session_factory is not None and not self._worker_started:
+            self._worker_started = True
+            for index in range(self._max_active):
+                threading.Thread(
+                    target=self._worker_loop,
+                    name=f"async-jobs-{index + 1}",
+                    daemon=True,
+                ).start()
+        self._wake.set()
+
+    def start(
+        self,
+        work: Callable[[str, Callable[[dict], None]], dict] | None = None,
+        job_id=None,
+        fingerprint="",
+        *,
+        job_type: str | None = None,
+        payload: dict | None = None,
+    ) -> str:
+        job_id = str(job_id or uuid.uuid4())
+        if self._session_factory is not None and job_type and payload is not None:
+            self._persist_start(job_id, job_type, fingerprint, payload)
+            self._wake.set()
+            return job_id
+        if work is None:
+            raise ValueError(
+                "A work handler is required when job persistence is disabled"
+            )
+        self._start_local(work, job_id, fingerprint)
+        return job_id
+
+    def _persist_start(self, job_id, job_type, fingerprint, payload):
+        session = self._session_factory()
+        try:
+            with session.begin():
+                session.execute(select(func.pg_advisory_xact_lock(33954002)))
+                existing = session.get(AsyncJobRecord, uuid.UUID(job_id))
+                if existing:
+                    if (
+                        existing.fingerprint != fingerprint
+                        or existing.job_type != job_type
+                    ):
+                        raise JobConflictError(
+                            "This request ID belongs to a different job."
+                        )
+                    return
+                now = datetime.now(timezone.utc)
+                active = (
+                    session.scalar(
+                        select(func.count())
+                        .select_from(AsyncJobRecord)
+                        .where(
+                            or_(
+                                AsyncJobRecord.status == "queued",
+                                (AsyncJobRecord.status == "running")
+                                & (AsyncJobRecord.lease_expires_at > now),
+                            )
+                        )
+                    )
+                    or 0
+                )
+                if active >= self._max_active:
+                    raise JobCapacityError(
+                        "All investigation slots are busy. Wait for one to finish."
+                    )
+                session.add(
+                    AsyncJobRecord(
+                        job_id=uuid.UUID(job_id),
+                        job_type=job_type,
+                        fingerprint=fingerprint,
+                        status="queued",
+                        payload=payload,
+                        events=[],
+                        sequence=0,
+                        attempts=0,
+                        updated_at=now,
+                    )
+                )
+        except IntegrityError:
+            session.rollback()
+            existing = session.get(AsyncJobRecord, uuid.UUID(job_id))
+            if (
+                not existing
+                or existing.fingerprint != fingerprint
+                or existing.job_type != job_type
+            ):
+                raise JobConflictError("This request ID belongs to a different job.")
+        finally:
+            session.close()
+
+    def _start_local(self, work, job_id, fingerprint):
+        with self._lock:
+            self._prune_local()
+            if job_id in self._jobs:
+                if self._jobs[job_id].fingerprint != fingerprint:
+                    raise JobConflictError(
+                        "This request ID belongs to a different investigation."
+                    )
+                return
+            if (
+                sum(job.status == "running" for job in self._jobs.values())
+                >= self._max_active
+            ):
+                raise JobCapacityError(
+                    "All investigation slots are busy. Wait for one to finish."
+                )
+            self._jobs[job_id] = QueryJob(fingerprint=fingerprint)
+        try:
+            threading.Thread(
+                target=self._run_local,
+                args=(job_id, work),
+                name=f"query-{job_id[:8]}",
+                daemon=True,
+            ).start()
+        except Exception:
+            with self._lock:
+                self._jobs.pop(job_id, None)
+            raise
+
+    def _prune_local(self):
         completed = sorted(
-            ((job.finished_at, key) for key, job in self._jobs.items() if job.finished_at is not None),
+            (
+                (job.finished_at, key)
+                for key, job in self._jobs.items()
+                if job.finished_at is not None
+            ),
             key=lambda item: item[0],
         )
         for index, (finished, key) in enumerate(completed):
-            if self._clock() - finished >= self._ttl or index < len(completed) - self._max_completed:
+            if (
+                self._clock() - finished >= self._ttl
+                or index < len(completed) - self._max_completed
+            ):
                 del self._jobs[key]
 
-    def start(self, work: Callable[[str, Callable[[dict], None]], dict], job_id=None, fingerprint="") -> str:
-        with self._lock:
-            self._prune()
-            job_id = job_id or str(uuid.uuid4())
-            if job_id in self._jobs:
-                if self._jobs[job_id].fingerprint != fingerprint:
-                    raise JobConflictError("This request ID belongs to a different investigation.")
-                return job_id
-            if sum(job.status == "running" for job in self._jobs.values()) >= self._max_active:
-                raise JobCapacityError("All investigation slots are busy. Wait for a running investigation to finish.")
-            self._jobs[job_id] = QueryJob(fingerprint=fingerprint)
-        try:
-            threading.Thread(target=self._run, args=(job_id, work), name=f"query-{job_id[:8]}", daemon=True).start()
-        except Exception:
-            with self._lock:
-                del self._jobs[job_id]
-            raise
-        return job_id
+    def _worker_loop(self):
+        retry_delay = 1
+        while True:
+            try:
+                claimed = self._claim_one()
+                if claimed:
+                    retry_delay = 1
+                    self._run_durable(*claimed)
+                    continue
+            except Exception:
+                logger.exception("[async_jobs] worker iteration failed")
+                self._wake.wait(timeout=retry_delay)
+                self._wake.clear()
+                retry_delay = min(retry_delay * 2, 30)
+                continue
+            retry_delay = 1
+            self._wake.wait(timeout=1)
+            self._wake.clear()
 
-    def _run(self, job_id, work):
+    def _claim_one(self):
+        if not self._handlers:
+            return None
+        now = datetime.now(timezone.utc)
+        owner = str(uuid.uuid4())
+        session = self._session_factory()
+        try:
+            with session.begin():
+                session.execute(select(func.pg_advisory_xact_lock(33954002)))
+                monotonic_now = self._clock()
+                if (
+                    monotonic_now - self._last_cleanup_at
+                    >= self._cleanup_interval_seconds
+                ):
+                    expired_before = now - timedelta(seconds=self._ttl)
+                    # Abandoned queued work is no longer active after the TTL.
+                    # Give it a terminal timestamp so normal retention applies.
+                    session.execute(
+                        update(AsyncJobRecord)
+                        .where(
+                            AsyncJobRecord.status == "queued",
+                            AsyncJobRecord.created_at < expired_before,
+                        )
+                        .values(
+                            status="error",
+                            error="Queued investigation expired before a worker could start it.",
+                            finished_at=now,
+                            updated_at=now,
+                        )
+                    )
+                    session.execute(
+                        delete(AsyncJobRecord).where(
+                            AsyncJobRecord.finished_at.is_not(None),
+                            AsyncJobRecord.finished_at < expired_before,
+                        )
+                    )
+                    self._last_cleanup_at = monotonic_now
+                session.execute(
+                    update(AsyncJobRecord)
+                    .where(
+                        AsyncJobRecord.job_type.in_(tuple(self._handlers)),
+                        AsyncJobRecord.status == "running",
+                        AsyncJobRecord.lease_expires_at <= now,
+                        AsyncJobRecord.attempts >= self._max_attempts,
+                    )
+                    .values(
+                        status="error",
+                        error=(
+                            "Investigation stopped after repeated pod interruptions. "
+                            "Submit it again to retry."
+                        ),
+                        lease_owner=None,
+                        lease_expires_at=None,
+                        finished_at=now,
+                        updated_at=now,
+                    )
+                )
+                active = (
+                    session.scalar(
+                        select(func.count())
+                        .select_from(AsyncJobRecord)
+                        .where(
+                            AsyncJobRecord.status == "running",
+                            AsyncJobRecord.lease_expires_at > now,
+                        )
+                    )
+                    or 0
+                )
+                if active >= self._max_active:
+                    return None
+                row = session.execute(
+                    select(AsyncJobRecord)
+                    .where(
+                        AsyncJobRecord.job_type.in_(tuple(self._handlers)),
+                        or_(
+                            AsyncJobRecord.status == "queued",
+                            (AsyncJobRecord.status == "running")
+                            & (AsyncJobRecord.lease_expires_at <= now),
+                        ),
+                    )
+                    .order_by(AsyncJobRecord.created_at)
+                    .with_for_update(skip_locked=True)
+                    .limit(1)
+                ).scalar_one_or_none()
+                if row is None:
+                    return None
+                row.status = "running"
+                row.attempts += 1
+                row.lease_owner = owner
+                row.lease_expires_at = now + timedelta(seconds=self._lease_seconds)
+                row.updated_at = now
+                claimed = (
+                    str(row.job_id),
+                    row.job_type,
+                    row.payload,
+                    owner,
+                    row.attempts,
+                )
+            return claimed
+        finally:
+            session.close()
+
+    def _run_durable(self, job_id, job_type, payload, owner, attempt):
+        handler = self._handlers[job_type]
+        heartbeat_stop = threading.Event()
+
+        def heartbeat():
+            interval = max(5, self._lease_seconds // 3)
+            while not heartbeat_stop.wait(interval):
+                session = self._session_factory()
+                try:
+                    session.query(AsyncJobRecord).filter_by(
+                        job_id=uuid.UUID(job_id), status="running", lease_owner=owner
+                    ).update(
+                        {
+                            AsyncJobRecord.lease_expires_at: datetime.now(timezone.utc)
+                            + timedelta(seconds=self._lease_seconds),
+                            AsyncJobRecord.updated_at: datetime.now(timezone.utc),
+                        },
+                        synchronize_session=False,
+                    )
+                    session.commit()
+                except Exception:
+                    session.rollback()
+                    logger.exception(
+                        "[async_jobs] failed to renew lease job_id=%s", job_id
+                    )
+                finally:
+                    session.close()
+
+        heartbeat_thread = threading.Thread(
+            target=heartbeat, name=f"job-lease-{job_id[:8]}", daemon=True
+        )
+        heartbeat_thread.start()
+
         def publish(event):
-            # Progress only: final results are stored once, outside the event ring.
+            if event.get("type") != "progress":
+                return
+            session = self._session_factory()
+            try:
+                with session.begin():
+                    row = session.execute(
+                        select(AsyncJobRecord)
+                        .where(
+                            AsyncJobRecord.job_id == uuid.UUID(job_id),
+                            AsyncJobRecord.status == "running",
+                            AsyncJobRecord.lease_owner == owner,
+                        )
+                        .with_for_update()
+                    ).scalar_one_or_none()
+                    if row is None:
+                        return
+                    events = list(row.events or [])
+                    row.sequence += 1
+                    events.append(
+                        {
+                            "sequence": row.sequence,
+                            "type": "progress",
+                            "stage": str(event.get("stage", ""))[:100],
+                            "message": str(event.get("message", ""))[:2000],
+                        }
+                    )
+                    row.events = events[-256:]
+                    row.lease_expires_at = datetime.now(timezone.utc) + timedelta(
+                        seconds=self._lease_seconds
+                    )
+                    row.updated_at = datetime.now(timezone.utc)
+            except Exception:
+                logger.warning(
+                    "[async_jobs] failed to persist progress job_id=%s",
+                    job_id,
+                    exc_info=True,
+                )
+            finally:
+                session.close()
+
+        try:
+            result = handler(payload, job_id, publish)
+            if result is not None:
+                result = json.loads(json.dumps(result, ensure_ascii=False, default=str))
+            self._finish(job_id, owner, status="complete", result=result)
+        except Exception:
+            logger.exception(
+                "[async_jobs] job failed job_id=%s type=%s attempt=%s",
+                job_id,
+                job_type,
+                attempt,
+            )
+            self._finish(
+                job_id,
+                owner,
+                status="error",
+                error="Investigation failed. Check the service logs for this query ID.",
+            )
+        finally:
+            heartbeat_stop.set()
+
+    def _finish(self, job_id, owner, *, status, result=None, error=None):
+        now = datetime.now(timezone.utc)
+        session = self._session_factory()
+        try:
+            session.query(AsyncJobRecord).filter_by(
+                job_id=uuid.UUID(job_id), status="running", lease_owner=owner
+            ).update(
+                {
+                    AsyncJobRecord.status: status,
+                    AsyncJobRecord.result: result,
+                    AsyncJobRecord.error: error,
+                    AsyncJobRecord.lease_owner: None,
+                    AsyncJobRecord.lease_expires_at: None,
+                    AsyncJobRecord.updated_at: now,
+                    AsyncJobRecord.finished_at: now
+                    if status in {"complete", "error"}
+                    else None,
+                },
+                synchronize_session=False,
+            )
+            session.commit()
+        except Exception:
+            session.rollback()
+            logger.exception("[async_jobs] failed to save job result job_id=%s", job_id)
+        finally:
+            session.close()
+        self._wake.set()
+
+    def _run_local(self, job_id, work):
+        def publish(event):
             if event.get("type") != "progress":
                 return
             with self._lock:
@@ -87,18 +472,41 @@ class QueryJobs:
                 self._jobs[job_id].result = result
                 self._jobs[job_id].status = "complete"
         except Exception:
-            # The caller logs the failure; keep exception details out of the API.
             with self._lock:
-                self._jobs[job_id].error = "Investigation failed. Check the service logs for this query ID."
+                self._jobs[
+                    job_id
+                ].error = (
+                    "Investigation failed. Check the service logs for this query ID."
+                )
                 self._jobs[job_id].status = "error"
         finally:
             with self._lock:
                 self._jobs[job_id].finished_at = self._clock()
-                self._prune()
+                self._prune_local()
 
     def snapshot(self, job_id: str, after: int = 0) -> dict | None:
+        if self._session_factory is not None:
+            session = self._session_factory()
+            try:
+                row = session.get(AsyncJobRecord, uuid.UUID(job_id))
+                if row is None:
+                    return None
+                return {
+                    "query_id": job_id,
+                    "status": row.status,
+                    "events": [
+                        event
+                        for event in (row.events or [])
+                        if event["sequence"] > after
+                    ],
+                    "next_cursor": row.sequence,
+                    "result": row.result,
+                    "error": row.error,
+                }
+            finally:
+                session.close()
         with self._lock:
-            self._prune()
+            self._prune_local()
             job = self._jobs.get(job_id)
             if job is None:
                 return None

@@ -1,5 +1,6 @@
 # pyright: reportUnusedFunction=false
 
+import base64
 import hashlib
 import json
 import logging
@@ -12,6 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from flask import Response, jsonify, render_template, request, stream_with_context
+from sqlalchemy import text
 
 from src.agents.thread_context import (
     build_thread_query,
@@ -165,10 +167,58 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
 
     services = app.services
     jobs = QueryJobs(
-        ttl_seconds=max(1, int(setting("PLAYGROUND_JOB_TTL_SECONDS", "1800"))),
+        ttl_seconds=max(1, int(setting("PLAYGROUND_JOB_TTL_SECONDS", "86400"))),
         max_active=max(1, int(setting("PLAYGROUND_MAX_ACTIVE_JOBS", "4"))),
+        session_factory=getattr(services, "session_factory", None),
+        cleanup_interval_seconds=max(
+            30, int(setting("PLAYGROUND_JOB_CLEANUP_INTERVAL_SECONDS", "300"))
+        ),
     )
     app.extensions["core_query_jobs"] = jobs
+
+    def run_query_job(payload, query_id, publish):
+        uploads = [
+            {
+                "filename": item["filename"],
+                "mime_type": item["mime_type"],
+                "data": base64.b64decode(item["data"]),
+            }
+            for item in payload.get("uploads", [])
+        ]
+        try:
+            result = services.agent.process_query(
+                payload["question"],
+                progress_callback=publish,
+                user_statements=payload["user_statements"],
+                user_attachments=uploads,
+                prior_findings=payload["prior_findings"],
+            ).to_dict()
+        except Exception:
+            logger.exception("[query_job] failed query_id=%s", query_id)
+            raise
+        token_usage = result.get("token_usage") or _EMPTY_TOKEN_USAGE
+        try:
+            _record_query(
+                app, query_id, payload["question"], result, payload.get("email")
+            )
+        except Exception:
+            logger.exception("[audit_log] failed to record query_id=%s", query_id)
+        try:
+            _record_rate_limit(app, token_usage)
+        except Exception:
+            logger.exception(
+                "[rate_limit] failed to record tokens query_id=%s", query_id
+            )
+        return {
+            **result,
+            "query_id": query_id,
+            "question": payload["question"],
+            "thread_context": payload["thread_context"],
+            "attachment_names": [item["filename"] for item in uploads],
+            "token_usage": token_usage,
+        }
+
+    jobs.register_handler("playground_query", run_query_job)
 
     @app.post("/query/jobs")
     def start_query_job():
@@ -229,37 +279,6 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
         prior_findings = thread_shared_findings(body.get("thread_history", []))
         email = request.headers.get("X-User-Email", "").strip() or None
 
-        def investigate(query_id, publish):
-            try:
-                result = services.agent.process_query(
-                    question,
-                    progress_callback=publish,
-                    user_statements=user_statements,
-                    user_attachments=uploads,
-                    prior_findings=prior_findings,
-                ).to_dict()
-            except Exception:
-                logger.exception("[query_job] failed query_id=%s", query_id)
-                raise
-            token_usage = result.get("token_usage") or _EMPTY_TOKEN_USAGE
-            try:
-                _record_query(app, query_id, question, result, email)
-            except Exception:
-                logger.exception("[audit_log] failed to record query_id=%s", query_id)
-            try:
-                _record_rate_limit(app, token_usage)
-            except Exception:
-                logger.exception(
-                    "[rate_limit] failed to record tokens query_id=%s", query_id
-                )
-            return {
-                **result,
-                "query_id": query_id,
-                "question": question,
-                "thread_context": thread_context,
-                "token_usage": token_usage,
-            }
-
         try:
             request_id = request.headers.get("Idempotency-Key")
             if request_id:
@@ -279,8 +298,29 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
         fingerprint = hashlib.sha256(
             json.dumps(fingerprint_payload, sort_keys=True).encode()
         ).hexdigest()
+        job_payload = {
+            "question": question,
+            "thread_context": thread_context,
+            "user_statements": user_statements,
+            "prior_findings": prior_findings,
+            "email": email,
+            "uploads": [
+                {
+                    "filename": item["filename"],
+                    "mime_type": item["mime_type"],
+                    "data": base64.b64encode(item["data"]).decode("ascii"),
+                }
+                for item in uploads
+            ],
+        }
         try:
-            query_id = jobs.start(investigate, request_id, fingerprint)
+            query_id = jobs.start(
+                lambda job_id, publish: run_query_job(job_payload, job_id, publish),
+                request_id,
+                fingerprint,
+                job_type="playground_query",
+                payload=job_payload,
+            )
         except JobCapacityError as error:
             return jsonify({"error": str(error)}), 429, {"Retry-After": "5"}
         except JobConflictError as error:
@@ -304,7 +344,7 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
         if data is None:
             return jsonify(
                 {
-                    "error": "Investigation unavailable: it expired, the pod restarted, or this is another replica."
+                    "error": "Investigation is no longer available. It may have expired; start a new query if needed."
                 }
             ), 404
         response = Response(
@@ -332,6 +372,25 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
                         getattr(services, "config", None), "database_enabled", False
                     )
                 ),
+            }
+        )
+
+    @app.get("/readyz")
+    def ready():
+        session_factory = getattr(services, "session_factory", None)
+        if session_factory is not None:
+            try:
+                with session_factory() as session:
+                    session.execute(text("SELECT 1"))
+            except Exception:
+                logger.warning(
+                    "[readiness] shared PostgreSQL is unavailable", exc_info=True
+                )
+                return jsonify({"status": "not_ready", "database_enabled": True}), 503
+        return jsonify(
+            {
+                "status": "ready",
+                "database_enabled": session_factory is not None,
             }
         )
 

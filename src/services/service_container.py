@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from src.agents.db_registry import DBRegistry
 from src.agents.orchestrator_agent import OrchestratorAgent
@@ -35,3 +35,4 @@ class ServiceContainer:
     rate_limiter: TokenRateLimiter | DisabledRateLimiter
     llm: OpenAIClients
     session_factory: sessionmaker | None
+    async_jobs: Any = None

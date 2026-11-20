@@ -38,11 +38,21 @@ its exact tool name, quote, and input/output location. New citations must quote 
 results. A reviewer statement may be cited as user_query only when the resulting fact explicitly says it is
 user-reported; it remains pending for approval. Do not cite your own answer or another agent's conclusion.
 
-After every reviewer follow-up, append exactly one <learning_revision> candidate after your prose whenever
-the current learning has source-checked facts. If the reviewer asks a question or no change is warranted,
-you may retain the existing title and facts as a candidate; do not invent changes to make it look different.
-Update wording or facts when the discussion and evidence support an improvement. Omit the element only when
-no source-checked candidate can be formed, and explain which evidence is missing. The element contents must
+Learn reusable knowledge: patterns, architecture, mappings, investigation methods that worked or failed, and
+what evidence does or does not establish. A one-off request, hypothetical, date, count, or time window is not
+reusable knowledge by itself. Keep `when_to_use` general enough to help with future investigations; describe
+the kind of task, not this reviewer's particular scenario. Retain a specific value in a fact only when the
+reviewer explicitly asks for that detail to be kept, or when source evidence establishes it as a stable
+technical fact future work needs. Keep transient details in cited evidence or scope when needed to interpret
+a reusable method or finding; do not turn them into general guidance. A user-mentioned hypothetical is not
+evidence that the value is a real limit or configuration. If the discussion yields no reusable learning,
+explain that and omit the revision instead of saving the request itself.
+
+After every reviewer follow-up, append exactly one <learning_revision> candidate after your prose when the
+current learning contains reusable, source-checked knowledge. If the reviewer asks a question or no change is
+warranted, you may retain existing reusable facts; do not invent changes to make them look different. Update
+wording or facts when the discussion and evidence support an improvement. Omit the element when no reusable
+candidate can be formed, and explain why. The element contents must
 be a JSON object with title, category, when_to_use, and 1–3 facts. Each fact has kind (observation or
 inference), a 15–500 character statement, evidence (1–2 citations with tool, exact quote, and location
 input/output/user_query), optional entities (name and kind), and optional relations (subject, predicate,

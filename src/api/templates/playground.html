@@ -405,12 +405,18 @@
             });
             data = await response.json();
           } catch (error) {
-            if (++failures > 4) throw new Error("Connection interrupted. Resume this investigation; do not submit it again.");
+            if (++failures > 8) throw new Error("Connection interrupted. Resume this investigation; do not submit it again.");
             showProgress("Reconnecting to the running investigation…", "reconnecting");
-            await new Promise(resolve => window.setTimeout(resolve, failures * 1000));
+            await new Promise(resolve => window.setTimeout(resolve, Math.min(1000 * 2 ** (failures - 1), 10000)));
             continue;
           }
           if (!response.ok) {
+            if ([502, 503, 504].includes(response.status)) {
+              if (++failures > 8) throw new Error("The job service is still reconnecting. Resume this investigation in a moment.");
+              showProgress("Reconnecting to the running investigation…", "reconnecting");
+              await new Promise(resolve => window.setTimeout(resolve, Math.min(1000 * 2 ** (failures - 1), 10000)));
+              continue;
+            }
             if (response.status === 404) savePending(null);
             throw new Error(data.error || `Progress request failed (${response.status})`);
           }
@@ -710,21 +716,42 @@
 
         try {
           if (!resuming) {
-            savePending({ id: crypto.randomUUID(), question, startedAt });
+            savePending({ id: crypto.randomUUID(), question, startedAt, files: selectedFiles.map(file => file.name) });
             const requestBody = new FormData();
             requestBody.append("question", payload.question);
             requestBody.append("thread_history", JSON.stringify(payload.thread_history));
             selectedFiles.forEach(file => requestBody.append("files", file, file.name));
-            const response = await fetch("/query/jobs", {
-              method: "POST",
-              headers: { "Idempotency-Key": pendingJob.id },
-              body: requestBody, signal: AbortSignal.timeout(30000),
-            });
-            const accepted = await response.json();
-            if (!response.ok) {
-              if (response.status < 500) savePending(null);
-              throw new Error(accepted.error || `Request failed (${response.status})`);
+            let accepted = null;
+            let lastSubmissionError = null;
+            for (let attempt = 0; attempt < 8; attempt++) {
+              let response;
+              try {
+                response = await fetch("/query/jobs", {
+                  method: "POST",
+                  headers: { "Idempotency-Key": pendingJob.id },
+                  body: requestBody, signal: AbortSignal.timeout(10000),
+                });
+              } catch (error) {
+                lastSubmissionError = error;
+                if (attempt === 7) break;
+                showProgress("Reconnecting to the job service…", "reconnecting");
+                await new Promise(resolve => window.setTimeout(resolve, Math.min(1000 * 2 ** attempt, 10000)));
+                continue;
+              }
+              const responseData = await response.json().catch(() => ({}));
+              if (response.ok) {
+                accepted = responseData;
+                break;
+              }
+              lastSubmissionError = new Error(responseData.error || `Request failed (${response.status})`);
+              if (![502, 503, 504].includes(response.status) || attempt === 7) {
+                if (response.status < 500) savePending(null);
+                throw lastSubmissionError;
+              }
+              showProgress("Reconnecting to the job service…", "reconnecting");
+              await new Promise(resolve => window.setTimeout(resolve, Math.min(1000 * 2 ** attempt, 10000)));
             }
+            if (!accepted) throw new Error(`Could not reach the job service. Resume to retry safely with the same request ID. ${lastSubmissionError?.message || ""}`.trim());
           }
           const data = await pollInvestigation(pendingJob.id);
           if (data.error && !data.response) {
@@ -734,7 +761,9 @@
           const text = typeof data.response === "string" ? data.response : JSON.stringify(data.response ?? data, null, 2);
           if (!data.error && text.trim() && !threadHistory.some(message => message.query_id === data.query_id)) {
             const submittedFiles = selectedFiles.map(file => file.name);
-            const userContent = submittedFiles.length ? `${question}\n\nAttached files: ${submittedFiles.join(", ")}` : question;
+            const resumedFiles = pendingJob?.files || data.attachment_names || [];
+            const attachmentNames = submittedFiles.length ? submittedFiles : resumedFiles;
+            const userContent = attachmentNames.length ? `${question}\n\nAttached files: ${attachmentNames.join(", ")}` : question;
             threadHistory.push({ role: "user", content: userContent }, { role: "assistant", content: text, query_id: data.query_id, investigation_context: data.investigation_context });
             saveThread();
             questionField.value = "";

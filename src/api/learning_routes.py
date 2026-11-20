@@ -117,6 +117,54 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
         )
         return
 
+    def run_learning_refinement(payload, job_id, publish):
+        learning_id = payload["learning_id"]
+        try:
+            learning = memory_db.get_learning_for_refinement(learning_id)
+            if learning is None or learning["status"] != "pending":
+                return {
+                    "error": "This pending learning is no longer available for discussion."
+                }
+            result = app.services.agent.refine_learning(
+                learning,
+                payload["messages"],
+                payload["message"],
+                progress_callback=publish,
+            )
+            try:
+                app.services.rate_limiter.record_tokens(result.get("input_tokens", 0))
+            except Exception:
+                logger.exception(
+                    "[learnings] failed to record refinement token usage for %s",
+                    learning_id,
+                )
+            revision = memory_db.save_learning_refinement_turn(
+                learning_id,
+                expected_revision=payload["revision"],
+                user_message=payload["message"],
+                assistant_message=result["reply"],
+                proposal=result.get("proposal"),
+            )
+            updated = memory_db.get_learning_for_refinement(learning_id)
+            return {"revision": revision, **updated["refinement"]}
+        except (LearningRevisionConflict, LookupError, ValueError) as error:
+            return {"error": f"{error} (request ID: {job_id})"}
+        except Exception:
+            logger.exception(
+                "[learnings] CORE refinement failed learning_id=%s request_id=%s",
+                learning_id,
+                job_id,
+            )
+            return {
+                "error": (
+                    "CORE could not complete the discussion. Your pending learning is unchanged. "
+                    f"Reference ID: {job_id}."
+                )
+            }
+
+    if jobs is not None:
+        jobs.register_handler("learning_refinement", run_learning_refinement)
+
     @app.get("/learnings/graph/data")
     def learning_graph_data():
         try:
@@ -256,49 +304,22 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
                 ).encode()
             ).hexdigest()
 
-            def refine(_job_id, _publish):
-                try:
-                    result = app.services.agent.refine_learning(
-                        learning,
-                        learning["refinement"]["messages"],
-                        message.strip(),
-                        progress_callback=_publish,
-                    )
-                    try:
-                        app.services.rate_limiter.record_tokens(
-                            result.get("input_tokens", 0)
-                        )
-                    except Exception:
-                        logger.exception(
-                            "[learnings] failed to record refinement token usage for %s",
-                            learning_id,
-                        )
-                    revision = memory_db.save_learning_refinement_turn(
-                        learning_id,
-                        expected_revision=expected_revision,
-                        user_message=message.strip(),
-                        assistant_message=result["reply"],
-                        proposal=result.get("proposal"),
-                    )
-                    updated = memory_db.get_learning_for_refinement(learning_id)
-                    return {"revision": revision, **updated["refinement"]}
-                except (LearningRevisionConflict, LookupError, ValueError) as error:
-                    return {"error": f"{error} (request ID: {_job_id})"}
-                except Exception:
-                    logger.exception(
-                        "[learnings] CORE refinement failed learning_id=%s request_id=%s",
-                        learning_id,
-                        _job_id,
-                    )
-                    return {
-                        "error": (
-                            "CORE could not complete the discussion. Your pending learning is unchanged. "
-                            f"Reference ID: {_job_id}."
-                        )
-                    }
-
             try:
-                query_id = jobs.start(refine, request_id, fingerprint)
+                job_payload = {
+                    "learning_id": learning_id,
+                    "revision": expected_revision,
+                    "message": message.strip(),
+                    "messages": learning["refinement"]["messages"],
+                }
+                query_id = jobs.start(
+                    lambda job_id, publish: run_learning_refinement(
+                        job_payload, job_id, publish
+                    ),
+                    request_id,
+                    fingerprint,
+                    job_type="learning_refinement",
+                    payload=job_payload,
+                )
             except JobCapacityError as error:
                 return jsonify({"error": str(error)}), 429, {"Retry-After": "5"}
             except JobConflictError as error:
