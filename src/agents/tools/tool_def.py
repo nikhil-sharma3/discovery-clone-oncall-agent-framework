@@ -18,9 +18,9 @@ logger = logging.getLogger(__name__)
 # Cap by characters, not words. A word count (str.split()) is blind to
 # minified JSON — a large blob with no whitespace counts as a few "words"
 # while being tens of thousands of tokens, sailing past the guard. Character
-# length tracks true payload size regardless of whitespace. ~100k chars ≈
-# 20k words of prose ≈ ~30k tokens.
-MAX_RESPONSE_CHARS = 100000
+# length tracks true payload size regardless of whitespace. Large results are
+# paged before being sent to an LLM when investigation evidence tools are available.
+MAX_RESPONSE_CHARS = 500_000
 
 
 @dataclass

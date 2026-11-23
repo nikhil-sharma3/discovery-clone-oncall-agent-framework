@@ -61,6 +61,10 @@ Set `POSTGRES_PASSWORD` in `.env` before starting. The override bind-mounts the 
 
 Put credentials only in `.env` locally or inject them from Vault in deployment. Keep URLs, feature switches, model settings, environments, and database host/port in `configs/default.yaml`. `.env.example` lists supported secret names; only configure integrations the service should use.
 
+The investigation research-call budget uses `INVESTIGATION_MAX_INPUT_TOKENS`, which defaults to 1,200,000 cumulative input tokens. When reached, agents stop making research calls and collate the evidence already gathered.
+
+Read-only tool responses are capped at 500,000 characters. Responses over 100,000 characters are cached. Structured records are ranked against the investigation, delegated task, and tool filters, then sent in batches of about 20,000 characters without splitting records where possible. Oversized records or unstructured text are split into smaller pieces. Agents can retrieve more by evidence ID and batch index; each batch reports its position and whether more results remain.
+
 | Secret | Purpose |
 |---|---|
 | `BIFROST_LLM_API_KEY` | Required: model requests through Bifrost. |

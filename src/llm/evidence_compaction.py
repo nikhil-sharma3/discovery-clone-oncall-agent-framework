@@ -3,8 +3,265 @@
 from __future__ import annotations
 
 import json
+import math
+import re
 
 from agents.run_config import ModelInputData
+
+_COMPACTION_THRESHOLD_CHARS = 24_000
+_COMPACTED_OUTPUT_CHARS = 1_600
+_MAX_INLINE_TOOL_RESULT_CHARS = 100_000
+_EVIDENCE_BATCH_CHARS = 20_000
+_RECENT_OUTPUT_COUNT = 8
+_BATCH_MARKER = "[Large result batch; "
+_OLDER_RESULT_MARKER = "[Older result excerpt; "
+_TOKEN_PATTERN = re.compile(r"[a-z0-9]+(?:[._/-][a-z0-9]+)*")
+_STOP_WORDS = {
+    "about",
+    "after",
+    "also",
+    "already",
+    "before",
+    "between",
+    "check",
+    "continue",
+    "does",
+    "each",
+    "established",
+    "from",
+    "have",
+    "into",
+    "investigation",
+    "make",
+    "only",
+    "original",
+    "other",
+    "prior",
+    "should",
+    "that",
+    "their",
+    "there",
+    "these",
+    "this",
+    "those",
+    "through",
+    "using",
+    "what",
+    "when",
+    "where",
+    "which",
+    "with",
+}
+
+
+def _tokens(value: str) -> set[str]:
+    tokens = set()
+    for token in _TOKEN_PATTERN.findall(value.casefold()):
+        parts = re.split(r"[./_-]+", token)
+        tokens.add(token)
+        tokens.update(part for part in parts if len(part) >= 3)
+    return {token for token in tokens if len(token) >= 3 and token not in _STOP_WORDS}
+
+
+def _task_text(run, tool_input: str = "") -> str:
+    state = run.request_state
+    return " ".join(
+        (
+            str(state.get("query") or ""),
+            str(getattr(run, "collaboration_task", "") or ""),
+            json.dumps(state.get("_runtime_scope") or {}, ensure_ascii=False),
+            tool_input,
+        )
+    )
+
+
+def _extract_records(output: str) -> tuple[str, list]:
+    """Extract JSON documents or useful text lines without splitting records."""
+    decoder = json.JSONDecoder()
+    documents = []
+    context = []
+    cursor = 0
+    while cursor < len(output):
+        next_object = output.find("{", cursor)
+        next_array = output.find("[", cursor)
+        starts = [index for index in (next_object, next_array) if index >= 0]
+        if not starts:
+            tail = output[cursor:].strip()
+            if tail:
+                context.append(tail)
+            break
+        start = min(starts)
+        prefix = output[cursor:start].strip()
+        if prefix:
+            context.append(prefix)
+        try:
+            value, end = decoder.raw_decode(output, start)
+        except json.JSONDecodeError:
+            cursor = start + 1
+            continue
+        documents.append(value)
+        cursor = end
+
+    records = []
+    for document in documents:
+        if isinstance(document, list):
+            records.extend(document)
+        elif isinstance(document, dict):
+            collection_key = next(
+                (
+                    key
+                    for key in ("items", "resources", "results", "pods", "deployments")
+                    if isinstance(document.get(key), list)
+                ),
+                None,
+            )
+            if collection_key is None:
+                records.append(document)
+            else:
+                records.extend(document[collection_key])
+                metadata = {
+                    key: value
+                    for key, value in document.items()
+                    if key != collection_key
+                }
+                if metadata:
+                    context.append(json.dumps(metadata, ensure_ascii=False))
+        else:
+            records.append(document)
+
+    if records:
+        return "\n".join(context), records
+    lines = [line.rstrip() for line in output.splitlines() if line.strip()]
+    return "", lines
+
+
+def _record_batches(output: str, task_text: str) -> dict:
+    try:
+        context, records = _extract_records(output)
+    except (RecursionError, ValueError):
+        context, records = "", []
+    if not records:
+        records = [output]
+    query_terms = _tokens(task_text)
+    rendered = [
+        json.dumps(record, ensure_ascii=False, default=str, separators=(",", ":"))
+        if not isinstance(record, str)
+        else record
+        for record in records
+    ]
+    record_terms = [_tokens(text) for text in rendered]
+    document_frequency = {
+        term: sum(term in terms for terms in record_terms) for term in query_terms
+    }
+    ranked = []
+    for index, (record, text, terms) in enumerate(
+        zip(records, rendered, record_terms, strict=True)
+    ):
+        score = sum(
+            math.log1p((len(records) + 1) / (document_frequency[term] + 1))
+            for term in query_terms
+            if term in terms
+        )
+        ranked.append((index, record, text, score))
+    ranked.sort(key=lambda item: (-item[3], item[0]))
+
+    batches = []
+    current_records = []
+    current_size = 0
+
+    def flush():
+        nonlocal current_records, current_size
+        if current_records:
+            batches.append({"records": current_records})
+            current_records = []
+            current_size = 0
+
+    for index, record, text, _score in ranked:
+        item = {"source_index": index, "record": record}
+        item_size = len(text) + 64
+        if item_size > _EVIDENCE_BATCH_CHARS:
+            flush()
+            fragments = [
+                text[start : start + _EVIDENCE_BATCH_CHARS - 256]
+                for start in range(0, len(text), _EVIDENCE_BATCH_CHARS - 256)
+            ]
+            for part, fragment in enumerate(fragments):
+                batches.append(
+                    {
+                        "record_fragment": {
+                            "source_index": index,
+                            "part": part,
+                            "parts": len(fragments),
+                            "content": fragment,
+                        }
+                    }
+                )
+            continue
+        if current_records and current_size + item_size > _EVIDENCE_BATCH_CHARS:
+            flush()
+        current_records.append(item)
+        current_size += item_size
+    flush()
+    return {
+        "context": context[:1_000],
+        "context_truncated": len(context) > 1_000,
+        "records_total": len(records),
+        "batches": batches,
+    }
+
+
+def _render_batch(evidence_id: str, batch_data: dict, batch: int) -> str:
+    batches = batch_data["batches"]
+    if batch < 0 or batch >= len(batches):
+        return json.dumps(
+            {
+                "error": "batch is outside the available range",
+                "evidence_id": evidence_id,
+                "total_batches": len(batches),
+            }
+        )
+    return json.dumps(
+        {
+            "evidence_id": evidence_id,
+            "batch": batch,
+            "total_batches": len(batches),
+            "records_total": batch_data["records_total"],
+            "next_batch": batch + 1 if batch + 1 < len(batches) else None,
+            "context": batch_data["context"] if batch == 0 else "",
+            "context_truncated": batch_data["context_truncated"]
+            if batch == 0
+            else False,
+            **batches[batch],
+        },
+        ensure_ascii=False,
+    )
+
+
+def _large_result_batch(evidence_id: str, batch_data: dict) -> str:
+    page = _render_batch(evidence_id, batch_data, 0)
+    total = len(batch_data["batches"])
+    return (
+        f"{_BATCH_MARKER}showing the most relevant complete records first "
+        f"(batch 1 of {total}; {batch_data['records_total']} records total). "
+        f"This is not the full result. Use read_investigation_evidence with "
+        f"batch=1 for the next group (batch indexes start at 0); inspect all batches before making an "
+        f"absence or completeness claim.]\n{page}"
+    )
+
+
+def _evidence_page(evidence_id: str, output: str, offset: int = 0) -> str:
+    start = max(0, min(offset, len(output)))
+    end = min(len(output), start + _EVIDENCE_BATCH_CHARS)
+    return json.dumps(
+        {
+            "evidence_id": evidence_id,
+            "offset": start,
+            "next_offset": end if end < len(output) else None,
+            "total_characters": len(output),
+            "content": output[start:end],
+        },
+        ensure_ascii=False,
+    )
 
 
 def compact_model_input(data):
@@ -17,56 +274,123 @@ def compact_model_input(data):
     outputs = [
         (index, item)
         for index, item in enumerate(items)
-        if isinstance(item, dict) and item.get("type") == "function_call_output" and isinstance(item.get("output"), str)
+        if isinstance(item, dict)
+        and item.get("type") == "function_call_output"
+        and isinstance(item.get("output"), str)
     ]
-    if sum(len(item["output"]) for _, item in outputs) <= 24_000:
-        return data.model_data
     # Only agents with the cache reader can receive compacted result references.
-    if not any(getattr(tool, "name", "") == "read_investigation_evidence" for tool in data.agent.tools):
+    if not any(
+        getattr(tool, "name", "") == "read_investigation_evidence"
+        for tool in data.agent.tools
+    ):
         return data.model_data
     compacted = list(items)
     saved = 0
+    changed = False
     cache = run.request_state.setdefault("_evidence_outputs", {})
-    for index, item in outputs[:-8]:
+    evidence_batches = run.request_state.setdefault("_evidence_batches", {})
+    batched_calls = run.request_state.setdefault("_evidence_batched_calls", set())
+    call_inputs = {
+        item.get("call_id"): str(item.get("arguments") or "")
+        for item in items
+        if isinstance(item, dict)
+        and item.get("type") == "function_call"
+        and item.get("call_id")
+    }
+
+    # Page large outputs immediately, including the newest result, so a large
+    # tool response is never passed to the model as one oversized input.
+    for index, item in outputs:
         output = item["output"]
-        if len(output) <= 1600:
+        if output.startswith(_BATCH_MARKER):
             continue
         key = item.get("call_id")
         if not key:
             continue
-        cache[key] = output
+        if len(output) <= _MAX_INLINE_TOOL_RESULT_CHARS:
+            continue
+        cached = cache.get(key)
+        if cached is None:
+            cache[key] = output
+            cached = output
+        batch_data = evidence_batches.get(key)
+        if batch_data is None:
+            batch_data = _record_batches(
+                cached, _task_text(run, call_inputs.get(key, ""))
+            )
+            evidence_batches[key] = batch_data
+        replacement = _large_result_batch(key, batch_data)
+        compacted[index] = {**item, "output": replacement}
+        changed = True
+        if key not in batched_calls:
+            batched_calls.add(key)
+            run.request_state.setdefault("trace", []).append(
+                {
+                    "event": "evidence_batched",
+                    "evidence_id": key,
+                    "total_characters": len(cached),
+                    "batch_count": len(batch_data["batches"]),
+                    "record_count": batch_data["records_total"],
+                }
+            )
+
+    if sum(len(item["output"]) for _, item in outputs) <= _COMPACTION_THRESHOLD_CHARS:
+        return (
+            ModelInputData(input=compacted, instructions=data.model_data.instructions)
+            if changed
+            else data.model_data
+        )
+
+    for index, item in outputs[:-_RECENT_OUTPUT_COUNT]:
+        output = item["output"]
+        if (
+            len(output) <= _COMPACTED_OUTPUT_CHARS
+            or output.startswith(_BATCH_MARKER)
+            or output.startswith(_OLDER_RESULT_MARKER)
+        ):
+            continue
+        key = item.get("call_id")
+        if not key:
+            continue
+        original = cache.setdefault(key, output)
         excerpt = (
             f"[Older result excerpt; full evidence_id={key}. Retrieve exact content with "
             "read_investigation_evidence; omitted content is not absence.]\n"
-            + output[:900]
+            + original[:900]
             + "\n[… omitted …]\n"
-            + output[-350:]
+            + original[-350:]
         )
         compacted[index] = {**item, "output": excerpt}
-        saved += len(output) - len(excerpt)
+        saved += len(original) - len(excerpt)
+        changed = True
     if saved:
-        run.request_state.setdefault("trace", []).append({"event": "evidence_compacted", "characters_saved": saved})
+        run.request_state.setdefault("trace", []).append(
+            {"event": "evidence_compacted", "characters_saved": saved}
+        )
+    if not changed:
+        return data.model_data
     return ModelInputData(input=compacted, instructions=data.model_data.instructions)
 
 
-def evidence_slice(state: dict, evidence_id: str, pattern: str = "", offset: int = 0) -> str:
+def evidence_slice(
+    state: dict,
+    evidence_id: str,
+    pattern: str = "",
+    offset: int = 0,
+    batch: int | None = None,
+) -> str:
     output = state.get("_evidence_outputs", {}).get(evidence_id)
     if output is None:
         return "Error: unknown evidence_id; use an ID from an older-result excerpt."
+    if batch is not None:
+        batch_data = state.get("_evidence_batches", {}).get(evidence_id)
+        if batch_data is None:
+            return "Error: this evidence does not have record batches; use pattern or character offset."
+        return _render_batch(evidence_id, batch_data, batch)
     start = max(0, offset)
     if pattern:
         found = output.casefold().find(pattern.casefold(), start)
         if found < 0:
             return "No literal match in this cached result; this does not establish absence outside it."
         start = max(0, found - 400)
-    end = min(len(output), start + 6000)
-    return json.dumps(
-        {
-            "evidence_id": evidence_id,
-            "offset": start,
-            "next_offset": end if end < len(output) else None,
-            "total_characters": len(output),
-            "content": output[start:end],
-        },
-        ensure_ascii=False,
-    )
+    return _evidence_page(evidence_id, output, start)

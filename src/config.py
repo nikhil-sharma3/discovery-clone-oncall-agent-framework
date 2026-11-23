@@ -213,7 +213,7 @@ class Config:
     sql_max_calls: int = 0
     url_fetch_max_calls: int = 0
     agent_max_turns: int = 24
-    investigation_max_input_tokens: int = 600_000
+    investigation_max_input_tokens: int = 1_200_000
     collaboration_max_rounds: int = 3
     core_max_tasks: int = 4
     core_max_parallel_agents: int = 3
@@ -413,8 +413,8 @@ class Config:
                 setting="AGENT_MAX_TURNS",
             ),
             investigation_max_input_tokens=_bounded_int(
-                get("INVESTIGATION_MAX_INPUT_TOKENS", "600000"),
-                default=600_000,
+                get("INVESTIGATION_MAX_INPUT_TOKENS", "1200000"),
+                default=1_200_000,
                 minimum=0,
                 maximum=10_000_000,
                 setting="INVESTIGATION_MAX_INPUT_TOKENS",

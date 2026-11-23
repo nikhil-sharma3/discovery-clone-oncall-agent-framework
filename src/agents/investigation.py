@@ -73,6 +73,11 @@ class EvidenceReadInput(BaseModel):
     evidence_id: str
     pattern: str = Field(default="", max_length=200)
     offset: int = Field(default=0, ge=0)
+    batch: int | None = Field(
+        default=None,
+        ge=0,
+        description="Zero-based relevance-ranked batch index for a large result.",
+    )
 
 
 class SharedFindingInput(BaseModel):
@@ -308,16 +313,19 @@ def create_investigation_tools() -> list[ToolDef]:  # noqa: C901
             name="read_investigation_evidence",
             description=(
                 "Read exact cached evidence from an "
-                "older-result excerpt by evidence_id, literal "
-                "pattern or character offset. No external "
-                "call or new investigation. Omitted content "
-                "is not absence."
+                "older-result excerpt or a large-result batch by "
+                "evidence_id, literal pattern, character offset or zero-based batch. "
+                "Large structured results are relevance-ranked and kept record-complete "
+                "where possible; oversized entries are marked as fragments. Use next_batch "
+                "to fetch more. Read every batch needed to establish completeness or absence. "
+                "No external call or new investigation."
             ),
-            func=lambda evidence_id, pattern="", offset=0: evidence_slice(
+            func=lambda evidence_id, pattern="", offset=0, batch=None: evidence_slice(
                 current_request_context.get().request_state,
                 evidence_id,
                 pattern,
                 offset,
+                batch,
             ),
             args_schema=EvidenceReadInput,
             agent_roles=roles,
