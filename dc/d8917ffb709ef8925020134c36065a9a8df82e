@@ -1,0 +1,76 @@
+tests/test_pcomp_context.py
+  s_d64d842862b242::t_a81048b2d3987c 54-60,62
+  s_d64d842862b242::t_0d81bc67eec3ab 61
+src/agents/context/deployment.md
+  s_d64d842862b242::t_7f361c3fa31ef8 58-79
+  s_d64d842862b242::t_210742fed0d9e8 80-94
+src/services/persistence_maintenance.py
+  s_d64d842862b242::t_ed3a54809ccebc 23,114-115,121,127,129
+  s_d64d842862b242::t_a86f6f2d20ee95 116
+  s_d64d842862b242::t_1ca94e0b5b813f 8,10-17,28-31,49-74,78-101,117-120
+README.md
+  s_d64d842862b242::t_41b4c7c7570c7f 47
+  s_d64d842862b242::t_8f2f1f4c86d798 45,48-49
+  s_d64d842862b242::t_320870ffae644f 46
+src/agents/context/coralogix.md
+  s_d64d842862b242::t_7ef0e3bfdc1c68 29-41
+configs/default.yaml
+  s_d64d842862b242::t_1ca94e0b5b813f 16-17,19-20
+  s_d64d842862b242::t_8f2f1f4c86d798 6
+  s_d64d842862b242::t_41b4c7c7570c7f 7
+src/api/templates/playground.html
+  s_d64d842862b242::t_fc2f1d522c2bef 274,735,742,790,822-823,867-886,892-898,900-932,934-935
+  s_d64d842862b242::t_eb2e0efed0b190 85,210-213,260,268-270,275-276,287,293-294,305,307,315-318,322-323
+  s_d64d842862b242::t_07c3f22a1a21e6 194,223
+  s_d64d842862b242::t_3f6782f405b80d 899
+  s_d64d842862b242::t_b20160e13b688f 271-273,279
+  s_d64d842862b242::t_08e59ddbdfafe0 324-325
+tests/test_playground_conversations.py
+  s_d64d842862b242::t_80245ea99cb844 1-72
+tests/test_persistence_limits.py
+  s_d64d842862b242::t_ed3a54809ccebc 18,106,113
+  s_d64d842862b242::t_8f2f1f4c86d798 93-94,102-104
+  s_d64d842862b242::t_86c2db4aaa37e1 112
+src/api/query_routes.py
+  s_d64d842862b242::t_14734ff1e7d867 273,326-332,442-476
+  s_d64d842862b242::t_c8a4c943a6eb4c 409-412,417-420
+  s_d64d842862b242::t_56747945f5b9f1 25,180-186,208-211,213-234,253-254,335,350,413-416,421-441,477-478
+  s_d64d842862b242::t_565621a1ff26da 171
+  s_d64d842862b242::t_beca3e33bbd640 212,349,351
+  s_d64d842862b242::t_b8fb09afda2fac 173
+schema.sql
+  s_d64d842862b242::t_23d1fcf33411ec 98-107
+src/db/models.py
+  s_d64d842862b242::t_23d1fcf33411ec 149-164
+src/api/query_jobs.py
+  s_d64d842862b242::t_7b36a7aee6342a 17,69,268
+  s_d64d842862b242::t_43db557fc6a272 53,62
+  s_d64d842862b242::t_a4c17ea35351bc 335
+src/agents/tools/remote_mcp_tools.py
+  s_d64d842862b242::t_4036cd52e6b22a 232-240
+src/api/playground_conversations.py
+  s_d64d842862b242::t_8b94ecef6e57c1 1-109
+src/llm/evidence_compaction.py
+  s_d64d842862b242::t_ed54d9da5d9b56 138,267
+  s_d64d842862b242::t_b11875c87f3d0b 78
+src/integrations/slack/client.py
+  s_d64d842862b242::t_a4c17ea35351bc 115
+src/agents/task_plan.py
+  s_d64d842862b242::t_08488d8c270e7e 7,131-142
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "dcd8917ffb709ef8925020134c36065a9a8df82e",
+  "prompts": {},
+  "sessions": {
+    "s_d64d842862b242": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1e91c-299b-7211-8163-1c56254bbfb0",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
