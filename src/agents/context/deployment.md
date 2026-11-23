@@ -55,6 +55,43 @@ an image digest alone does not establish a source commit. Binder/plugin artifact
 may have separate revisions from the PComp container; inspect their deployment
 configuration only when requested or relevant.
 
+For an unqualified request for current production SGP PComp revisions, the scope
+is all five fleets across both SGP clusters, not one representative cluster or
+fleet. Read `read_pcomp_context` topic `fleets_deployment` before querying EKS and
+revalidate its placement with live Deployments. The known matrix is:
+
+| Fleet | Cluster | Base Deployment |
+|---|---|---|
+| Default | hs-eks-prod-api-apse1 | page-compositor-gql |
+| Start / fleet 3 | hs-eks-prod-api-apse1 | page-compositor-gql-fleet-3 |
+| Watch / fleet 1 | hs-eks-prod2-api-apse1 | page-compositor-gql-fleet-watch |
+| Ads / fleet 2 | hs-eks-prod2-api-apse1 | page-compositor-gql-fleet-ads |
+| CVD / fleet 4 | hs-eks-prod2-api-apse1 | page-compositor-gql-fleet-4 |
+
+For each base, account for the base/default, `-cell-0` and `-cell-x` Deployment
+variants (15 expected rows: six in prod3/prod and nine in prod2). Query both
+clusters in `hs-core`; do not stop after finding one image or one fleet. Reconcile
+the live Deployment results against all 15 expected entries and explicitly mark
+any absent or unresolved variant. For each present Deployment, report the live
+revision using one ready pod per active ReplicaSet; during a rollout include one
+pod from each active old/new ReplicaSet. Do not describe a single sampled image as
+the revision for all SGP fleets or cells.
+
+For a deployed-revision question, do not enumerate every replica pod. First list
+matching Deployments with a compact projection of name, selector, desired/ready/
+updated replica counts, rollout conditions, and container image. Then identify
+the active ReplicaSets for those Deployments. Verify the running image and imageID
+with one representative ready pod per active ReplicaSet (normally one pod per
+Deployment when rollout is complete). During a rollout, sample one pod from each
+old and new active ReplicaSet so mixed revisions remain visible. Fetch additional
+pods only when the sample disagrees with the ReplicaSet template, readiness is
+uneven, or the question asks about per-pod behavior. Use owner references or
+selectors to associate pods with ReplicaSets; do not infer that association from
+pod-name prefixes alone. Project only the fields needed for that check and cap
+the result to the relevant workloads. If the tool cannot select a representative
+pod server-side, request a compact list of pod name, owner reference, readiness,
+image and imageID, then choose the sample from that list before any deeper read.
+
 If live EKS reads are unavailable, state that and use Harness history as a fallback.
 Search newest-first per target, including successful deployment stages inside
 failed/expired executions and rollbacks; skipped stages do not deploy anything.

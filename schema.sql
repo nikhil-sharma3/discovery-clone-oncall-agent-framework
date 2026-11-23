@@ -95,3 +95,13 @@ CREATE TABLE IF NOT EXISTS async_job_records (
 );
 CREATE INDEX IF NOT EXISTS idx_async_jobs_claim ON async_job_records(status, lease_expires_at, created_at);
 CREATE INDEX IF NOT EXISTS idx_async_jobs_expiry ON async_job_records(finished_at);
+
+-- Shareable Playground conversations expire after the configured retention window.
+CREATE TABLE IF NOT EXISTS playground_conversations (
+    conversation_id UUID PRIMARY KEY,
+    messages JSONB NOT NULL DEFAULT '[]'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    expires_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_playground_conversations_expiry ON playground_conversations(expires_at);

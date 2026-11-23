@@ -51,6 +51,15 @@ class PcompContextTests(unittest.TestCase):
                 tools = AgentTeam._build_direct_tools(role, None, None, None, None, [])
             self.assertIn("read_pcomp_context", {tool.name for tool in tools})
 
+    def test_deployment_prompt_requires_full_sgp_fleet_and_cell_coverage(self):
+        prompt = SERVICE_AGENT_PROMPTS["deployment"]
+        self.assertIn("15 expected rows", prompt)
+        self.assertIn("page-compositor-gql-fleet-watch", prompt)
+        self.assertIn("page-compositor-gql-fleet-ads", prompt)
+        self.assertIn("-cell-0", prompt)
+        self.assertIn("-cell-x", prompt)
+        self.assertIn("single sampled image", prompt)
+
     def test_cached_context_is_delivered_to_a_new_agent(self):
         tool = SimpleNamespace(name="read_pcomp_context")
         state, log = {}, []

@@ -146,3 +146,19 @@ class AsyncJobRecord(Base):
         DateTime(timezone=True), nullable=False, server_default="CURRENT_TIMESTAMP"
     )
     finished_at = Column(DateTime(timezone=True))
+
+
+class PlaygroundConversationRecord(Base):
+    """Shareable Playground transcript snapshots, keyed by an unguessable UUID."""
+
+    __tablename__ = "playground_conversations"
+
+    conversation_id = Column(UUID(as_uuid=True), primary_key=True)
+    messages = Column(JSONB, nullable=False, default=list)
+    created_at = Column(
+        DateTime(timezone=True), nullable=False, server_default="CURRENT_TIMESTAMP"
+    )
+    updated_at = Column(
+        DateTime(timezone=True), nullable=False, server_default="CURRENT_TIMESTAMP"
+    )
+    expires_at = Column(DateTime(timezone=True), nullable=False, index=True)

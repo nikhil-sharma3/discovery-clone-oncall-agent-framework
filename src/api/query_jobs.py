@@ -14,6 +14,7 @@ from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from src.db.models import AsyncJobRecord
+from src.services.persistence_maintenance import PersistenceMaintenance
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +66,7 @@ class QueryJobs:
         self._max_attempts = max(1, max_attempts)
         self._cleanup_interval_seconds = max(30, cleanup_interval_seconds)
         self._last_cleanup_at = 0.0
+        self._persistence_maintenance = PersistenceMaintenance()
         self._handlers: dict[str, Callable] = {}
         self._jobs: dict[str, QueryJob] = {}
         self._lock = threading.Lock()
@@ -263,6 +265,7 @@ class QueryJobs:
                             AsyncJobRecord.finished_at < expired_before,
                         )
                     )
+                    self._persistence_maintenance.run_if_due(session)
                     self._last_cleanup_at = monotonic_now
                 session.execute(
                     update(AsyncJobRecord)

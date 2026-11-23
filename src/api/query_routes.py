@@ -22,6 +22,7 @@ from src.agents.thread_context import (
     validated_note,
 )
 from src.api.query_jobs import JobCapacityError, JobConflictError, QueryJobs
+from src.api.playground_conversations import PlaygroundConversations
 from src.api.types import AgentFlask
 from src.settings import setting
 
@@ -167,7 +168,7 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
 
     services = app.services
     jobs = QueryJobs(
-        ttl_seconds=max(1, int(setting("PLAYGROUND_JOB_TTL_SECONDS", "86400"))),
+        ttl_seconds=max(1, int(setting("PLAYGROUND_JOB_TTL_SECONDS", "1800"))),
         max_active=max(1, int(setting("PLAYGROUND_MAX_ACTIVE_JOBS", "4"))),
         max_completed=max(0, int(setting("PLAYGROUND_MAX_COMPLETED_JOBS", "100"))),
         session_factory=getattr(services, "session_factory", None),
@@ -176,6 +177,13 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
         ),
     )
     app.extensions["core_query_jobs"] = jobs
+    conversations = PlaygroundConversations(
+        session_factory=getattr(services, "session_factory", None),
+        ttl_seconds=max(
+            60, int(setting("PLAYGROUND_CONVERSATION_TTL_SECONDS", "2592000"))
+        ),
+    )
+    app.extensions["core_playground_conversations"] = conversations
 
     def run_query_job(payload, query_id, publish):
         uploads = [
@@ -197,6 +205,33 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
         except Exception:
             logger.exception("[query_job] failed query_id=%s", query_id)
             raise
+        conversation_id = payload.get("conversation_id")
+        conversation_saved = False
+        if conversation_id and isinstance(result.get("response"), str):
+            messages = list(payload.get("thread_history") or [])
+            user_content = payload.get("user_question", payload["question"])
+            attachment_names = [item["filename"] for item in uploads]
+            if attachment_names:
+                user_content += "\n\nAttached files: " + ", ".join(attachment_names)
+            messages.extend(
+                [
+                    {"role": "user", "content": user_content},
+                    {
+                        "role": "assistant",
+                        "content": result["response"],
+                        "query_id": query_id,
+                        "investigation_context": result.get("investigation_context"),
+                    },
+                ]
+            )
+            try:
+                conversations.save(conversation_id, messages)
+                conversation_saved = True
+            except Exception:
+                logger.exception(
+                    "[playground_conversation] failed to save conversation_id=%s",
+                    conversation_id,
+                )
         token_usage = result.get("token_usage") or _EMPTY_TOKEN_USAGE
         try:
             _record_query(
@@ -215,6 +250,8 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
             "query_id": query_id,
             "question": payload["question"],
             "thread_context": payload["thread_context"],
+            "conversation_id": conversation_id,
+            "conversation_saved": conversation_saved,
             "attachment_names": [item["filename"] for item in uploads],
             "token_usage": token_usage,
         }
@@ -233,6 +270,7 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
             try:
                 body = {
                     "question": request.form.get("question", ""),
+                    "conversation_id": request.form.get("conversation_id"),
                     "thread_history": json.loads(
                         request.form.get("thread_history", "[]")
                     ),
@@ -279,15 +317,22 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
         user_statements = learning_user_statements(body)
         prior_findings = thread_shared_findings(body.get("thread_history", []))
         email = request.headers.get("X-User-Email", "").strip() or None
-
         try:
             request_id = request.headers.get("Idempotency-Key")
             if request_id:
                 request_id = str(uuid.UUID(request_id))
         except ValueError:
             return jsonify({"error": "Idempotency-Key must be a UUID"}), 400
+        try:
+            default_conversation_id = request_id or str(uuid.uuid4())
+            conversation_id = str(
+                uuid.UUID(body.get("conversation_id") or default_conversation_id)
+            )
+        except (TypeError, ValueError):
+            return jsonify({"error": "conversation_id must be a UUID"}), 400
         fingerprint_payload = {
             "body": body,
+            "conversation_id": conversation_id,
             "files": [
                 {
                     "filename": item["filename"],
@@ -301,6 +346,9 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
         ).hexdigest()
         job_payload = {
             "question": question,
+            "user_question": body["question"].strip(),
+            "conversation_id": conversation_id,
+            "thread_history": body.get("thread_history", []),
             "thread_context": thread_context,
             "user_statements": user_statements,
             "prior_findings": prior_findings,
@@ -358,7 +406,76 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
     @app.get("/")
     @app.get("/playground")
     def playground():
-        return render_template("playground.html")
+        try:
+            conversations.cleanup_expired()
+        except Exception:
+            logger.exception("[playground_conversation] expired conversation cleanup failed")
+        return render_template("playground.html", conversation_id=None)
+
+    @app.get("/playground/<uuid:conversation_id>")
+    def playground_conversation(conversation_id):
+        try:
+            conversations.cleanup_expired()
+        except Exception:
+            logger.exception("[playground_conversation] expired conversation cleanup failed")
+        return render_template(
+            "playground.html", conversation_id=str(conversation_id)
+        )
+
+    @app.get("/playground/api/conversations/<uuid:conversation_id>")
+    def get_playground_conversation(conversation_id):
+        try:
+            messages = conversations.load(str(conversation_id))
+        except Exception:
+            logger.exception(
+                "[playground_conversation] failed to load conversation_id=%s",
+                conversation_id,
+            )
+            return jsonify({"error": "Could not load this conversation."}), 500
+        if messages is None:
+            return jsonify(
+                {"error": "This conversation link is invalid or has expired."}
+            ), 404
+        response = jsonify(
+            {"conversation_id": str(conversation_id), "messages": messages}
+        )
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.put("/playground/api/conversations/<uuid:conversation_id>")
+    def save_playground_conversation(conversation_id):
+        body = request.get_json(silent=True) or {}
+        messages = body.get("messages")
+        if not isinstance(messages, list):
+            return jsonify({"error": "messages must be a list"}), 400
+        try:
+            prepare_thread_question(
+                {"question": "Save this conversation", "thread_history": messages}
+            )
+        except ValueError as error:
+            return jsonify({"error": str(error)}), 400
+        normalized = []
+        for message in messages:
+            item = {"role": message["role"], "content": message["content"].strip()}
+            if message["role"] == "assistant":
+                if message.get("query_id"):
+                    item["query_id"] = str(message["query_id"])
+                if message.get("investigation_context") is not None:
+                    item["investigation_context"] = validated_note(
+                        message["investigation_context"]
+                    )
+            normalized.append(item)
+        try:
+            conversations.save(str(conversation_id), normalized)
+        except Exception:
+            logger.exception(
+                "[playground_conversation] failed to save conversation_id=%s",
+                conversation_id,
+            )
+            return jsonify({"error": "Could not save this conversation."}), 500
+        response = jsonify({"conversation_id": str(conversation_id), "saved": True})
+        response.headers["Cache-Control"] = "no-store"
+        return response
 
     @app.get("/health")
     @app.get("/healthz")

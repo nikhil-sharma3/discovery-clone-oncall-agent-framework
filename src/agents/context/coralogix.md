@@ -26,6 +26,19 @@ metadata or EKS evidence. PComp main and GQL sidecar share pods but have differe
 container selectors; standalone GQL has a separate workload. Inspect only relevant
 fleets/cells. Consult Deployment for a focused live workload/owner mapping when needed.
 
+Tool/query failures: use `discover_tools` to find the exact advertised Coralogix
+tool names; do not guess variants or repeatedly search for near-synonyms. If a
+label-discovery call fails, treat that as a discovery failure, not proof that the
+metric or label is absent. Check the returned error once, then use a relevant
+dashboard variable query, known-good query pattern or a narrowly scoped PromQL
+probe. Do not repeat several metadata calls for the same labels after the provider
+has failed unless the error identifies a fixable argument. Validate the metric and
+labels with a short, low-cardinality query before expanding the time range or
+grouping. For range queries, calculate the expected evaluations per series first
+and keep them below the 5,000-point limit; increase step or split time windows
+when needed. Preserve successful query outputs and proceed with them when a later
+query fails; report the failed check separately from evidence that did succeed.
+
 Use metric/label/field discovery to resolve unknown values before expensive queries.
 Replace Grafana variables with confirmed values and an appropriate rate window;
 Grafana label_values/query_result helpers are not PromQL. Preserve histogram le and

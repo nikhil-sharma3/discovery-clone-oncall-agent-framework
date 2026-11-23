@@ -82,6 +82,7 @@
 
       .result-panel { display: flex; min-height: 510px; flex-direction: column; overflow: hidden; }
       .result-head { display: flex; min-height: 67px; align-items: center; justify-content: space-between; gap: 14px; padding: 15px 20px; border-bottom: 1px solid #edf0ed; }
+      .result-actions { display: flex; align-items: center; gap: 8px; }
       .result-title { display: flex; align-items: center; gap: 10px; }
       .result-title h2 { margin: 0; font-size: 15px; }
       .status { display: inline-flex; align-items: center; gap: 6px; padding: 5px 9px; border-radius: 999px; background: #f0f3f0; color: #68746e; font-size: 11px; font-weight: 700; }
@@ -190,7 +191,7 @@
               <ul class="attachment-list" id="attachment-list" aria-live="polite"></ul>
             </div>
             <p class="hint" id="thread-hint" aria-live="polite">New thread · no prior messages</p>
-            <p class="hint">Previous messages accompany each reply. Start a new thread for a separate issue. No Slack messages are sent.</p>
+            <p class="hint">Previous messages accompany each reply. Use Share link to reopen this conversation elsewhere. Start a new thread for a separate issue.</p>
             <div class="examples" aria-label="Example questions">
               <button type="button" class="example" data-question="If I am not getting proxy state for the Start API in Kepler, what could be happening?">Kepler proxy state</button>
               <button type="button" class="example" data-question="What could cause page-compositor-gql requests to return errors?">PComp errors</button>
@@ -206,7 +207,10 @@
         <section class="panel result-panel" aria-labelledby="result-heading">
           <div class="result-head">
             <div class="result-title"><h2 id="result-heading">Conversation</h2><span class="status" id="status" data-state="idle">Waiting for query</span></div>
-            <button class="copy" type="button" id="copy-button" hidden>Copy answer</button>
+            <div class="result-actions">
+              <button class="copy" type="button" id="share-button" hidden>Share link</button>
+              <button class="copy" type="button" id="copy-button" hidden>Copy answer</button>
+            </div>
           </div>
           <div class="result-body">
             <section class="activity" id="activity" aria-live="polite" aria-label="Investigation progress" hidden>
@@ -216,7 +220,7 @@
             <div class="placeholder" id="placeholder">
               <div class="placeholder-icon" aria-hidden="true">✳</div>
               <h3>Your investigation starts here</h3>
-              <p>Ask a question, then reply here when the agent needs clarification. The conversation stays in this tab.</p>
+              <p>Ask a question, then reply here when the agent needs clarification. Share a link to reopen the conversation in another browser.</p>
             </div>
             <div class="answer" id="answer" data-visible="false" aria-live="polite"></div>
             <div class="meta" id="meta" data-visible="false"></div>
@@ -253,6 +257,7 @@
       const detailsContent = document.getElementById("details-content");
       const copyDetailsButton = document.getElementById("copy-details-button");
       const copyButton = document.getElementById("copy-button");
+      const shareButton = document.getElementById("share-button");
       const activity = document.getElementById("activity");
       const activityCurrent = document.getElementById("activity-current");
       const activitySpinner = document.getElementById("activity-spinner");
@@ -260,26 +265,33 @@
       const activityEvents = document.getElementById("activity-events");
       const newThreadButton = document.getElementById("new-thread-button");
       const threadHint = document.getElementById("thread-hint");
-      const storageKey = "core-oncall-playground-thread-v1";
+      const conversationIdStorageKey = "core-oncall-playground-conversation-id-v1";
+      const routedConversationId = {{ conversation_id | tojson }};
+      const playgroundRoot = {{ (request.script_root ~ '/playground') | tojson }};
+      let savedConversationId = null;
+      try { savedConversationId = sessionStorage.getItem(conversationIdStorageKey); } catch (_error) { /* Use a new in-memory thread. */ }
+      let conversationId = routedConversationId || savedConversationId || crypto.randomUUID();
+      try { sessionStorage.setItem(conversationIdStorageKey, conversationId); } catch (_error) { /* Conversation remains in memory. */ }
+      const storageKey = () => `core-oncall-playground-thread-v2:${conversationId}`;
+      const pendingKey = () => `core-oncall-playground-pending-v2:${conversationId}`;
       let threadHistory = [];
       try {
-        const saved = JSON.parse(sessionStorage.getItem(storageKey) || "[]");
+        const saved = JSON.parse(sessionStorage.getItem(storageKey()) || (!routedConversationId ? sessionStorage.getItem("core-oncall-playground-thread-v1") : null) || "[]");
         if (Array.isArray(saved) && saved.every(message =>
           ["user", "assistant"].includes(message?.role) && typeof message.content === "string")) {
           threadHistory = saved.map(({ role, content, query_id, investigation_context }) => ({ role, content, query_id, investigation_context }));
         }
       } catch (_error) { /* Browser storage may be unavailable; keep this tab in memory. */ }
-      const pendingKey = "core-oncall-playground-pending-v1";
       let pendingJob = null;
       try {
-        const saved = JSON.parse(sessionStorage.getItem(pendingKey) || "null");
+        const saved = JSON.parse(sessionStorage.getItem(pendingKey()) || "null");
         if (saved && /^[0-9a-f-]{36}$/i.test(saved.id) && typeof saved.question === "string") pendingJob = saved;
       } catch (_error) { /* Polling still works without browser storage. */ }
       function savePending(value) {
         pendingJob = value;
         try {
-          if (value) sessionStorage.setItem(pendingKey, JSON.stringify(value));
-          else sessionStorage.removeItem(pendingKey);
+          if (value) sessionStorage.setItem(pendingKey(), JSON.stringify(value));
+          else sessionStorage.removeItem(pendingKey());
         } catch (_error) { /* The active tab retains its job ID. */ }
       }
       let lastAnswer = "";
@@ -290,8 +302,9 @@
       function updateThreadHint() {
         const characters = threadHistory.reduce((total, message) => total + message.content.length, 0);
         threadHint.textContent = threadHistory.length
-          ? `${threadHistory.length} messages · ~${Math.ceil(characters / 4).toLocaleString()} context tokens · history is included with your next reply`
+          ? `Conversation ${conversationId.slice(0, 8)} · ${threadHistory.length} messages · ~${Math.ceil(characters / 4).toLocaleString()} context tokens`
           : "New thread · no prior messages";
+        shareButton.hidden = threadHistory.length === 0;
         submitButton.querySelector("span").textContent = pendingJob ? "Resume investigation" : threadHistory.length ? "Send follow-up" : "Run query";
         questionField.placeholder = threadHistory.length
           ? "Reply, for example: production SGP, or add another detail…"
@@ -299,8 +312,15 @@
       }
 
       function saveThread() {
-        try { sessionStorage.setItem(storageKey, JSON.stringify(threadHistory)); } catch (_error) { /* In-memory conversation still works. */ }
+        try {
+          sessionStorage.setItem(storageKey(), JSON.stringify(threadHistory));
+          sessionStorage.setItem(conversationIdStorageKey, conversationId);
+        } catch (_error) { /* In-memory conversation still works. */ }
         updateThreadHint();
+      }
+
+      function setConversationUrl() {
+        window.history.replaceState({}, "", `${playgroundRoot}/${conversationId}`);
       }
 
       function renderThread(pendingQuestion = "", pendingFiles = []) {
@@ -712,13 +732,14 @@
         metaBox.dataset.visible = "false";
         details.dataset.visible = "false";
 
-        const payload = { question, thread_history: threadHistory.map(({ role, content, investigation_context }) => ({ role, content, investigation_context })) };
+        const payload = { question, conversation_id: conversationId, thread_history: threadHistory.map(({ role, content, investigation_context }) => ({ role, content, investigation_context })) };
 
         try {
           if (!resuming) {
             savePending({ id: crypto.randomUUID(), question, startedAt, files: selectedFiles.map(file => file.name) });
             const requestBody = new FormData();
             requestBody.append("question", payload.question);
+            requestBody.append("conversation_id", payload.conversation_id);
             requestBody.append("thread_history", JSON.stringify(payload.thread_history));
             selectedFiles.forEach(file => requestBody.append("files", file, file.name));
             let accepted = null;
@@ -766,6 +787,7 @@
             const userContent = attachmentNames.length ? `${question}\n\nAttached files: ${attachmentNames.join(", ")}` : question;
             threadHistory.push({ role: "user", content: userContent }, { role: "assistant", content: text, query_id: data.query_id, investigation_context: data.investigation_context });
             saveThread();
+            setConversationUrl();
             questionField.value = "";
             selectedFiles = [];
             renderAttachments();
@@ -797,6 +819,8 @@
       newThreadButton.addEventListener("click", () => {
         if (submitButton.disabled) return;
         savePending(null);
+        conversationId = crypto.randomUUID();
+        window.history.replaceState({}, "", playgroundRoot);
         questionField.disabled = false;
         threadHistory = [];
         saveThread();
@@ -814,8 +838,6 @@
         setStatus("New thread", "idle");
         questionField.focus();
       });
-
-      if (pendingJob) window.setTimeout(() => runQuery(), 0);
 
       form.addEventListener("submit", (event) => {
         event.preventDefault();
@@ -842,18 +864,75 @@
         window.setTimeout(() => { copyButton.textContent = "Copy answer"; }, 1200);
       });
 
+      shareButton.addEventListener("click", async () => {
+        shareButton.disabled = true;
+        try {
+          const saved = await fetch(`${playgroundRoot}/api/conversations/${conversationId}`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ messages: threadHistory }),
+          });
+          if (!saved.ok) throw new Error((await saved.json().catch(() => ({}))).error || "Could not save this conversation.");
+          setConversationUrl();
+          await navigator.clipboard.writeText(new URL(`${playgroundRoot}/${conversationId}`, window.location.origin).href);
+          shareButton.textContent = "Link copied";
+          window.setTimeout(() => { shareButton.textContent = "Share link"; }, 1500);
+        } catch (error) {
+          setStatus(error.message || "Could not copy the conversation link", "error");
+        } finally {
+          shareButton.disabled = false;
+        }
+      });
+
       copyDetailsButton.addEventListener("click", async () => {
         await navigator.clipboard.writeText(lastRunDetails);
         copyDetailsButton.textContent = "Copied";
         window.setTimeout(() => { copyDetailsButton.textContent = "Copy run details"; }, 1200);
       });
-      renderThread();
-      updateThreadHint();
-      if (threadHistory.length) {
-        lastAnswer = [...threadHistory].reverse().find(message => message.role === "assistant")?.content || "";
-        copyButton.hidden = !lastAnswer;
-        setStatus("Thread restored", "ready");
+      async function loadSharedConversation() {
+        if (!routedConversationId) {
+          renderThread();
+          updateThreadHint();
+          if (threadHistory.length) {
+            lastAnswer = [...threadHistory].reverse().find(message => message.role === "assistant")?.content || "";
+            copyButton.hidden = !lastAnswer;
+            setConversationUrl();
+            setStatus("Thread restored", "ready");
+          }
+          if (pendingJob) window.setTimeout(() => runQuery(), 0);
+          return;
+        }
+        submitButton.disabled = true;
+        newThreadButton.disabled = true;
+        setStatus("Loading conversation", "loading");
+        try {
+          const response = await fetch(`${playgroundRoot}/api/conversations/${routedConversationId}`, { cache: "no-store" });
+          const data = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(data.error || "Could not load this conversation.");
+          conversationId = data.conversation_id;
+          threadHistory = data.messages;
+          saveThread();
+          setConversationUrl();
+          renderThread();
+          lastAnswer = [...threadHistory].reverse().find(message => message.role === "assistant")?.content || "";
+          copyButton.hidden = !lastAnswer;
+          setStatus("Conversation loaded", "ready");
+        } catch (error) {
+          renderThread();
+          const notice = document.createElement("div");
+          notice.className = "thread-error";
+          notice.textContent = error.message || "Could not load this conversation.";
+          answerBox.prepend(notice);
+          answerBox.dataset.visible = "true";
+          setStatus("Could not load conversation", "error");
+        } finally {
+          submitButton.disabled = false;
+          newThreadButton.disabled = false;
+          updateThreadHint();
+        }
       }
+
+      loadSharedConversation();
     </script>
   </body>
 </html>

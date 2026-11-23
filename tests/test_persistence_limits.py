@@ -15,6 +15,7 @@ from src.services.memory.learning_limits import (
 )
 from src.services.memory.learning_repository import LearningRepository
 from src.services.persistence_maintenance import (
+    CLEANUP_INTERVAL_SECONDS,
     PersistenceMaintenance,
     retention_statements,
 )
@@ -89,8 +90,8 @@ class PersistenceRetentionTests(unittest.TestCase):
         with settings_env({"DB_AUDIT_RETENTION_DAYS": "14", "LEARNING_REVIEW_RETENTION_DAYS": "90"}, clear=True):
             plans = retention_statements(datetime(2026, 11, 13, tzinfo=timezone.utc))
         sql = [str(plan.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})) for plan in plans]
-        self.assertEqual(len(sql), 3)
-        for statement in sql:
+        self.assertEqual(len(sql), 8)
+        for statement in sql[:7]:
             self.assertIn("LIMIT 500", statement)
             self.assertIn("SKIP LOCKED", statement)
         self.assertIn("2026-10-30", sql[0])
@@ -98,14 +99,18 @@ class PersistenceRetentionTests(unittest.TestCase):
         self.assertIn("'pending', 'rejected'", sql[2])
         self.assertNotIn("'approved'", sql[2])
         self.assertIn("memory_type = 'knowledge'", sql[2])
+        self.assertIn("playground_conversations", sql[4])
+        self.assertIn("token_rate_limit_records", sql[6])
+        self.assertIn("row_number", sql[7])
 
-    def test_cleanup_runs_at_most_hourly_and_failures_are_reported(self):
+    def test_cleanup_runs_at_interval_and_failures_are_reported(self):
         maintenance, session = PersistenceMaintenance(), Mock()
         session.begin_nested.return_value = nullcontext(session)
         with patch("src.services.persistence_maintenance.time.monotonic", return_value=100):
             maintenance.run_if_due(session)
             maintenance.run_if_due(session)
-        self.assertEqual(session.execute.call_count, 3)
+        self.assertEqual(session.execute.call_count, 8)
+        self.assertEqual(maintenance._next_run, 100 + CLEANUP_INTERVAL_SECONDS)
         maintenance._next_run = 0
         session.begin_nested.side_effect = RuntimeError("fixture")
         with self.assertLogs("src.services.persistence_maintenance", level="WARNING") as logs:
