@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Any, cast
 
 from agents.tool_context import ToolContext
@@ -128,6 +128,18 @@ async def _run_task(ctx: AgentContext, task: AgentTask, *, agents: dict, maximum
         + "\nIf a prerequisite did not establish required identifiers or scope, do not guess or scan broadly; "
         "report the specific remaining gap or needed clarification."
     )
+    if task.agent == "core":
+        # CORE is already the coordinator. Wrapping it as delegate_to_core makes
+        # the coordinator call itself through the agent-as-tool failure boundary,
+        # which can turn a recoverable model/tool error into an invalid task result.
+        # Run the focused task directly with the same request state and evidence.
+        core_ctx = replace(
+            ctx,
+            query=f"{ctx.query}\n\nCORE focused task:\n{question}",
+            draft=None,
+        )
+        return str(agents[task.agent].run(core_ctx))
+
     tool = guarded_delegation(
         agents[task.agent].as_tool(tool_name="delegate_to_" + task.agent, tool_description="Execute a planned focused task"),
         target=task.agent,
