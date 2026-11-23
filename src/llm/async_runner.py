@@ -72,7 +72,9 @@ class _AsyncRunner:
                 raise RuntimeError("AsyncRunner background loop failed to start")
 
     @staticmethod
-    def _run_loop_forever(loop: asyncio.AbstractEventLoop, ready: threading.Event) -> None:
+    def _run_loop_forever(
+        loop: asyncio.AbstractEventLoop, ready: threading.Event
+    ) -> None:
         asyncio.set_event_loop(loop)
         ready.set()
         try:
@@ -94,10 +96,14 @@ class _AsyncRunner:
             caller_loop = asyncio.get_running_loop()
         except RuntimeError:
             caller_loop = None
-        if caller_loop is self._loop:
+        # Loop objects can be visible from code running in another thread (for
+        # example, startup work submitted through a ThreadPoolExecutor). Only
+        # blocking from the thread that actually runs this loop deadlocks it.
+        if caller_loop is self._loop and self._thread is threading.current_thread():
             coro.close()
             raise RuntimeError(
-                "Cannot synchronously wait on the agent event loop; await the coroutine directly"
+                "Cannot synchronously wait on the agent event loop; "
+                "await the coroutine directly"
             )
         future = self.submit(coro)
         try:
