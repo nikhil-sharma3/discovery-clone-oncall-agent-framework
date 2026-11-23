@@ -8,6 +8,7 @@ from agents.run_config import ModelInputData
 from src.agents.agent_context import AgentContext
 from src.agents.investigation import (
     completion_gap,
+    completed_investigation_findings,
     create_investigation_tools,
 )
 from src.agents.orchestrator_agent import OrchestratorAgent
@@ -28,6 +29,37 @@ from src.llm.run_context import AgentRunContext, current_request_context
 
 
 class CompletionTests(unittest.TestCase):
+    def test_completed_findings_are_extracted_ahead_of_open_checks(self):
+        state = {
+            "_investigations": {
+                "core": {"checks": [{"id": "trend", "status": "open", "finding": ""}]},
+                "coralogix": {
+                    "checks": [
+                        {
+                            "id": "memory-trend",
+                            "status": "checked",
+                            "finding": "Memory rose across most SGP cells by Nov 19–22.",
+                        }
+                    ]
+                },
+                "pcomp": {
+                    "checks": [
+                        {
+                            "id": "image-revisions",
+                            "status": "checked",
+                            "finding": "Base workloads used 605e578; cells moved to 9cec2fb.",
+                        }
+                    ]
+                },
+            }
+        }
+
+        summary = completed_investigation_findings(state)
+
+        self.assertIn("Memory rose across most SGP cells", summary)
+        self.assertIn("Base workloads used 605e578", summary)
+        self.assertNotIn("[core/trend]", summary)
+
     def test_query_wording_does_not_control_initial_schemas(self):
         names = [
             "repository_search",
@@ -635,5 +667,27 @@ class BudgetTests(unittest.TestCase):
             ):
                 check_investigation_budget(["repository_search"])
             self.assertTrue(run.request_state["_research_budget_exhausted"])
+        finally:
+            current_request_context.reset(token)
+
+    def test_delegates_still_obey_budget_during_core_collation(self):
+        run = AgentRunContext(
+            request_state={
+                "_investigation_max_input_tokens": 400000,
+                "_research_budget_exhausted": True,
+                "_core_collating": True,
+            },
+            active_agents=("pcomp",),
+        )
+        token = current_request_context.set(run)
+        try:
+            with patch(
+                "src.llm.investigation_budget.get_token_tracker",
+                return_value=SimpleNamespace(
+                    get_totals=lambda: {"total_input_tokens": 400001}
+                ),
+            ):
+                with self.assertRaises(InvestigationBudgetExceeded):
+                    check_investigation_budget(["repository_search"])
         finally:
             current_request_context.reset(token)

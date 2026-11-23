@@ -169,6 +169,7 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
     jobs = QueryJobs(
         ttl_seconds=max(1, int(setting("PLAYGROUND_JOB_TTL_SECONDS", "86400"))),
         max_active=max(1, int(setting("PLAYGROUND_MAX_ACTIVE_JOBS", "4"))),
+        max_completed=max(0, int(setting("PLAYGROUND_MAX_COMPLETED_JOBS", "100"))),
         session_factory=getattr(services, "session_factory", None),
         cleanup_interval_seconds=max(
             30, int(setting("PLAYGROUND_JOB_CLEANUP_INTERVAL_SECONDS", "300"))

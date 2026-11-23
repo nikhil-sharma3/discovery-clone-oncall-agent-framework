@@ -457,7 +457,26 @@ class CollaborationDecisionTests(unittest.TestCase):
         core = ServiceAgent.__new__(ServiceAgent)
         core.config = SimpleNamespace(agent_max_turns=6)
         core._agent = SimpleNamespace(tools=["repository_search", "eks_list_clusters"])
-        ctx = AgentContext(query="question", agent_role="pcomp")
+        ctx = AgentContext(
+            query="question",
+            agent_role="pcomp",
+            request_state={
+                "_investigations": {
+                    "coralogix": {
+                        "checks": [
+                            {
+                                "id": "memory-trend",
+                                "status": "checked",
+                                "finding": "Memory rose in most SGP cells before the rollout.",
+                            }
+                        ]
+                    },
+                    "core": {
+                        "checks": [{"id": "trend", "status": "open", "finding": ""}]
+                    },
+                }
+            },
+        )
         with patch(
             "src.agents.service_agent.run_agent", return_value='{"draft":"collated"}'
         ) as run:
@@ -466,6 +485,14 @@ class CollaborationDecisionTests(unittest.TestCase):
             run.call_args.args[0].tools, ["repository_search", "eks_list_clusters"]
         )
         self.assertEqual(run.call_args.kwargs["max_turns"], 6)
+        collation_prompt = run.call_args.args[1]
+        self.assertLess(
+            collation_prompt.index("Completed findings from this investigation"),
+            collation_prompt.index("Evidence gathered so far"),
+        )
+        self.assertIn(
+            "Memory rose in most SGP cells before the rollout.", collation_prompt
+        )
 
     def test_collaboration_config_accepts_current_setting(self):
         for values, expected in [

@@ -49,6 +49,7 @@ class QueryJobs:
         self,
         ttl_seconds: int = 1800,
         max_active: int = 4,
+        max_completed: int = 100,
         clock=time.monotonic,
         session_factory=None,
         lease_seconds: int = 90,
@@ -57,6 +58,7 @@ class QueryJobs:
     ):
         self._ttl = ttl_seconds
         self._max_active = max_active
+        self._max_completed = max(0, max_completed)
         self._clock = clock
         self._session_factory = session_factory
         self._lease_seconds = max(30, lease_seconds)
@@ -327,7 +329,7 @@ class QueryJobs:
         finally:
             session.close()
 
-    def _run_durable(self, job_id, job_type, payload, owner, attempt):
+    def _run_durable(self, job_id, job_type, payload, owner, attempt):  # noqa: C901
         handler = self._handlers[job_type]
         heartbeat_stop = threading.Event()
 

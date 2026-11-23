@@ -152,6 +152,32 @@ def investigation_summary(state: dict) -> str:
     return json.dumps(state.get("_investigations", {}), ensure_ascii=False)
 
 
+def completed_investigation_findings(state: dict, *, max_chars: int = 12_000) -> str:
+    """Put completed agent findings ahead of the raw checklist during collation."""
+    investigations = state.get("_investigations", {})
+    if not isinstance(investigations, dict):
+        return "No completed agent findings are recorded."
+    lines = [
+        "Completed findings from this investigation (preserve these answers in the final response; "
+        "an unresolved check does not erase a completed finding):"
+    ]
+    for role, ledger in investigations.items():
+        if not isinstance(ledger, dict):
+            continue
+        for check in ledger.get("checks", []):
+            if not isinstance(check, dict) or check.get("status") != "checked":
+                continue
+            finding = str(check.get("finding") or "").strip()
+            if finding:
+                lines.append(f"- [{role}/{check.get('id', 'check')}] {finding}")
+    if len(lines) == 1:
+        return "No completed agent findings are recorded."
+    summary = "\n".join(lines)
+    if len(summary) > max_chars:
+        summary = summary[: max_chars - 32].rstrip() + "\n[additional findings omitted]"
+    return summary
+
+
 def completion_gap(ctx) -> dict | None:
     """Summarize explicit unresolved work for CORE's evidence reconciliation."""
     state = ctx.request_state

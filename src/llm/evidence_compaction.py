@@ -75,7 +75,7 @@ def _task_text(run, tool_input: str = "") -> str:
     )
 
 
-def _extract_records(output: str) -> tuple[str, list]:
+def _extract_records(output: str) -> tuple[str, list]:  # noqa: C901
     """Extract JSON documents or useful text lines without splitting records."""
     decoder = json.JSONDecoder()
     documents = []
@@ -135,7 +135,7 @@ def _extract_records(output: str) -> tuple[str, list]:
     return "", lines
 
 
-def _record_batches(output: str, task_text: str) -> dict:
+def _record_batches(output: str, task_text: str) -> dict:  # noqa: C901
     try:
         context, records = _extract_records(output)
     except (RecursionError, ValueError):
@@ -264,7 +264,7 @@ def _evidence_page(evidence_id: str, output: str, offset: int = 0) -> str:
     )
 
 
-def compact_model_input(data):
+def compact_model_input(data):  # noqa: C901
     run = data.context
     if hasattr(run, "context"):
         run = run.context

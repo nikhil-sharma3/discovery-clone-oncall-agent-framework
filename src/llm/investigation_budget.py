@@ -16,7 +16,10 @@ def check_investigation_budget(tools: list) -> None:
     if run is None or tracker is None or not tools:
         return
     state = run.request_state
-    if state.get("_core_collating"):
+    # CORE's own synthesis may use tools after the research cap, as requested.
+    # Delegated agents share request_state, so they must still obey the cap while
+    # CORE is collating; otherwise a follow-up delegation becomes unbounded.
+    if state.get("_core_collating") and not run.active_agents:
         return
     maximum = state.get("_investigation_max_input_tokens", 0)
     if maximum and tracker.get_totals().get("total_input_tokens", 0) >= maximum:

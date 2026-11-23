@@ -8,7 +8,10 @@ from agents.exceptions import MaxTurnsExceeded, ModelBehaviorError
 from agents import FunctionTool
 from src.agents.agent_context import AgentContext
 from src.agents.collaboration import partial_agent_failure, shared_evidence
-from src.agents.investigation import investigation_summary
+from src.agents.investigation import (
+    completed_investigation_findings,
+    investigation_summary,
+)
 from src.agents.prompts import strip_tool_limits
 from src.agents.response_formatter import parse_response_envelope
 from src.agents.shared_findings import format_shared_findings
@@ -66,13 +69,20 @@ class ServiceAgent:
     def collate(self, ctx: AgentContext, draft: str) -> str:
         """CORE reconciles team evidence, closes material gaps, and writes the answer."""
         message = (
-            f"Original user question:\n{ctx.query}\n\nTeam findings:\n{draft}\n\n"
+            f"Original user question:\n{ctx.query}\n\n"
+            + completed_investigation_findings(ctx.request_state)
+            + f"\n\nTeam findings:\n{draft}\n\n"
             + self._format_tool_log(ctx.tool_calls_log)
             + "\n"
             + format_shared_findings(ctx.request_state)
             + "\nEvidence checklist:\n"
             + investigation_summary(ctx.request_state)
-            + "\nCORE owns the final synthesis. Connect the findings across services and "
+            + "\nCORE owns the final synthesis. Answer the user's requested question directly. "
+            "Use the completed findings above as the authoritative current investigation results: "
+            "carry their measured trend, revision, and timing conclusions into the response. "
+            "Do not reuse an earlier partial summary when later completed findings answer it. "
+            "Keep unresolved facts clearly separate from facts already established. Connect "
+            "the findings across services and "
             "check whether they answer the user's question at the requested scope. Reuse "
             "successful evidence. If a material gap could change the answer, use the "
             "registered tools or consult the relevant teammate to resolve it; do not report "

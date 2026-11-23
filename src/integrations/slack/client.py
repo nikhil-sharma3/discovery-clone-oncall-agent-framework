@@ -112,7 +112,7 @@ class SlackClient(
             logger.error("[slack] Socket Mode connection was not established")
         socket_mode.close()
 
-    def _on_socket_request(
+    def _on_socket_request(  # noqa: C901
         self, client: BaseSocketModeClient, req: SocketModeRequest
     ) -> None:
         if self._job_manager is not None:
