@@ -37,16 +37,24 @@ src/api/query_routes.py
   s_d64d842862b242::t_56747945f5b9f1 25,180-186,208-211,213-234,253-254,335,350,413-416,421-441,477-478
   s_d64d842862b242::t_565621a1ff26da 171
   s_d64d842862b242::t_beca3e33bbd640 212,349,351
+  s_d64d842862b242::t_b8fb09afda2fac 173
 schema.sql
   s_d64d842862b242::t_23d1fcf33411ec 98-107
 src/db/models.py
   s_d64d842862b242::t_23d1fcf33411ec 149-164
 src/api/query_jobs.py
   s_d64d842862b242::t_7b36a7aee6342a 17,69,268
+  s_d64d842862b242::t_43db557fc6a272 53,62
+  s_d64d842862b242::t_a4c17ea35351bc 335
 src/agents/tools/remote_mcp_tools.py
   s_d64d842862b242::t_4036cd52e6b22a 232-240
 src/api/playground_conversations.py
   s_d64d842862b242::t_8b94ecef6e57c1 1-109
+src/llm/evidence_compaction.py
+  s_d64d842862b242::t_ed54d9da5d9b56 138,267
+  s_d64d842862b242::t_b11875c87f3d0b 78
+src/integrations/slack/client.py
+  s_d64d842862b242::t_a4c17ea35351bc 115
 ---
 {
   "schema_version": "authorship/3.0.0",
