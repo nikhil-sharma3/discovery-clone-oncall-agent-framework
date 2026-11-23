@@ -18,7 +18,7 @@ from src.agents.service_agent import ServiceAgent
 from src.agents.verification_agent import VerificationAgent
 from src.agents.verification_runtime import parse_verdict
 from src.config import Config
-from src.llm.agent_runtime import run_agent
+from src.llm.agent_runtime import run_agent_in_event_loop
 from src.llm.run_context import AgentRunContext
 from tests.config_support import settings_env
 
@@ -310,8 +310,8 @@ class DelegationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("original question", forwarded)
 
 
-class CollaborationDecisionTests(unittest.TestCase):
-    def test_root_role_is_registered_during_sdk_run_and_released_on_error(self):
+class CollaborationDecisionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_root_role_is_registered_during_sdk_run_and_released_on_error(self):
         state = {}
 
         async def execute(*args, **kwargs):
@@ -319,11 +319,15 @@ class CollaborationDecisionTests(unittest.TestCase):
             self.assertEqual(kwargs["context"].active_agents, ("auth_services",))
             raise MaxTurnsExceeded("limit")
 
-        with patch(
-            "src.llm.agent_runtime.Runner.run", new=AsyncMock(side_effect=execute)
+        with (
+            patch(
+                "src.llm.agent_runtime.Runner.run", new=AsyncMock(side_effect=execute)
+            ),
+            self.assertRaises(MaxTurnsExceeded),
         ):
-            with self.assertRaises(MaxTurnsExceeded):
-                run_agent(Agent(name="auth_services"), "question", request_state=state)
+            await run_agent_in_event_loop(
+                Agent(name="auth_services"), "question", request_state=state
+            )
         self.assertFalse(state["_active_agent_roles"])
 
     def test_evidence_packet_is_bounded_and_keeps_multiple_providers(self):

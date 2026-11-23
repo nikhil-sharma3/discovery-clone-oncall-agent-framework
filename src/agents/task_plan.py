@@ -138,7 +138,7 @@ async def _run_task(ctx: AgentContext, task: AgentTask, *, agents: dict, maximum
             query=f"{ctx.query}\n\nCORE focused task:\n{question}",
             draft=None,
         )
-        return str(agents[task.agent].run(core_ctx))
+        return str(await agents[task.agent].run_in_event_loop(core_ctx))
 
     tool = guarded_delegation(
         agents[task.agent].as_tool(tool_name="delegate_to_" + task.agent, tool_description="Execute a planned focused task"),

@@ -18,6 +18,28 @@ def run_agent(
     progress_callback: ProgressCallback | None = None,
     max_turns: int = 8,
 ) -> str:
+    return run_async(
+        run_agent_in_event_loop(
+            agent,
+            input,
+            request_state=request_state,
+            tool_calls_log=tool_calls_log,
+            progress_callback=progress_callback,
+            max_turns=max_turns,
+        )
+    )
+
+
+async def run_agent_in_event_loop(
+    agent: Agent,
+    input: str | list,
+    *,
+    request_state: dict,
+    tool_calls_log: list[dict] | None = None,
+    progress_callback: ProgressCallback | None = None,
+    max_turns: int = 8,
+) -> str:
+    """Run directly on the caller's async loop without synchronously re-entering it."""
     from src.llm.agent_audit_hooks import LLMUsageAuditHooks
 
     context = AgentRunContext(
@@ -32,15 +54,13 @@ def run_agent(
     token = current_request_context.set(context)
     try:
         try:
-            result = run_async(
-                Runner.run(
-                    agent,
-                    input,
-                    context=context,
-                    max_turns=max_turns,
-                    hooks=LLMUsageAuditHooks(),
-                    run_config={"call_model_input_filter": compact_model_input},
-                )
+            result = await Runner.run(
+                agent,
+                input,
+                context=context,
+                max_turns=max_turns,
+                hooks=LLMUsageAuditHooks(),
+                run_config={"call_model_input_filter": compact_model_input},
             )
         except Exception as error:
             LLMUsageAuditHooks.record_error(context, error)

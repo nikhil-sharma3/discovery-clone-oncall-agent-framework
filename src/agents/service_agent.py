@@ -16,7 +16,8 @@ from src.agents.prompts import strip_tool_limits
 from src.agents.response_formatter import parse_response_envelope
 from src.agents.shared_findings import format_shared_findings
 from src.config import Config
-from src.llm.agent_runtime import run_agent
+from src.llm.agent_runtime import run_agent, run_agent_in_event_loop
+from src.llm.async_runner import run_async
 from src.llm.agents_provider import build_agent
 from src.llm.evidence_compaction import compact_model_input
 
@@ -228,8 +229,12 @@ class ServiceAgent:
         return cleaned
 
     def run(self, ctx: AgentContext) -> str:
+        return run_async(self.run_in_event_loop(ctx))
+
+    async def run_in_event_loop(self, ctx: AgentContext) -> str:
+        """Run this agent without blocking the async loop that owns the request."""
         try:
-            output = run_agent(
+            output = await run_agent_in_event_loop(
                 self._agent,
                 self.build_user_message(ctx),
                 request_state=ctx.request_state,
@@ -244,7 +249,7 @@ class ServiceAgent:
                 error,
             )
             try:
-                output = run_agent(
+                output = await run_agent_in_event_loop(
                     self._agent.clone(tools=[]),
                     self.build_user_message(ctx)
                     + "\nInvestigation turn budget reached. Make no further tool calls. "

@@ -1,6 +1,6 @@
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from agents.exceptions import MaxTurnsExceeded
 
@@ -14,7 +14,7 @@ from src.integrations.read_only_mcp_client import _validate_scope
 from src.llm.tool_call_runtime import _dedup_result
 
 
-class InvestigationRegressions(unittest.TestCase):
+class InvestigationRegressions(unittest.IsolatedAsyncioTestCase):
 
     def test_github_exclusions_cannot_supply_repository_scope(self):
         allowed = {"um-token-validator", "seceng-gateway-enrich-service"}
@@ -91,7 +91,7 @@ class InvestigationRegressions(unittest.TestCase):
         self.assertIn("ENRICH SERVICE SETTINGS", format_evidence(calls))
         self.assertFalse(parse_verdict("invalid json")["is_correct"])
 
-    def test_turn_exhaustion_synthesizes_instead_of_discarding_evidence(self):
+    async def test_turn_exhaustion_synthesizes_instead_of_discarding_evidence(self):
         service = ServiceAgent.__new__(ServiceAgent)
         service._agent_key = "auth_services"
         service.config = SimpleNamespace(agent_max_turns=24)
@@ -101,9 +101,11 @@ class InvestigationRegressions(unittest.TestCase):
             {"tool": "sourcebot_read_file", "input": {"repo": "seceng-gateway-enrich-service"}, "output": "ENRICH SETTINGS"}
         )
         with patch(
-            "src.agents.service_agent.run_agent", side_effect=[MaxTurnsExceeded("limit"), '{"draft":"Supported findings"}']
+            "src.agents.service_agent.run_agent_in_event_loop",
+            new_callable=AsyncMock,
+            side_effect=[MaxTurnsExceeded("limit"), '{"draft":"Supported findings"}'],
         ) as run:
-            self.assertEqual(service.run(ctx), "Supported findings")
+            self.assertEqual(await service.run_in_event_loop(ctx), "Supported findings")
             self.assertEqual(run.call_args.args[0].tools, [])
             self.assertIn("ENRICH SETTINGS", run.call_args.args[1])
 
@@ -144,14 +146,18 @@ class InvestigationRegressions(unittest.TestCase):
             self.assertEqual(verifier.verify(ctx, "Execution abc: PP succeeded"), "Execution abc: PP succeeded")
             self.assertEqual(critic.call_args.args[-1], 0)
 
-    def test_core_followup_keeps_registered_tools_available(self):
+    async def test_core_followup_keeps_registered_tools_available(self):
         service = ServiceAgent.__new__(ServiceAgent)
         service._agent_key = "auth_services"
         service.config = SimpleNamespace(agent_max_turns=24)
         service._agent = SimpleNamespace(tools=["repository_read_files", "eks_list_clusters"])
         ctx = AgentContext(query="config", agent_role="auth_services", draft="Existing findings")
-        with patch("src.agents.service_agent.run_agent", return_value='{"draft":"Corrected findings"}') as run:
-            self.assertEqual(service.run(ctx), "Corrected findings")
+        with patch(
+            "src.agents.service_agent.run_agent_in_event_loop",
+            new_callable=AsyncMock,
+            return_value='{"draft":"Corrected findings"}',
+        ) as run:
+            self.assertEqual(await service.run_in_event_loop(ctx), "Corrected findings")
             self.assertIs(run.call_args.args[0], service._agent)
             self.assertEqual(run.call_args.args[0].tools, ["repository_read_files", "eks_list_clusters"])
             self.assertEqual(run.call_args.kwargs["max_turns"], 24)

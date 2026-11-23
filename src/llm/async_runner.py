@@ -90,6 +90,15 @@ class _AsyncRunner:
 
     def run(self, coro: Coroutine[Any, Any, T]) -> T:
         """Submit ``coro`` to the shared loop; block until result is ready."""
+        try:
+            caller_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            caller_loop = None
+        if caller_loop is self._loop:
+            coro.close()
+            raise RuntimeError(
+                "Cannot synchronously wait on the agent event loop; await the coroutine directly"
+            )
         future = self.submit(coro)
         try:
             return future.result()
