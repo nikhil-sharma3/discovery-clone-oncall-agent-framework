@@ -1,66 +1,151 @@
 """Request-scoped discovery/activation without sending the full schema catalogue."""
 
 import json
+import re
 
 from pydantic import BaseModel, Field
 
 from src.agents.research_policy import knowledge_source_enabled
-from src.agents.tool_selection import is_discovered_mcp_tool, mcp_provider_for_tool, select_mcp_tool_names
+from src.agents.tool_selection import (
+    is_discovered_mcp_tool,
+    mcp_provider_for_tool,
+    select_mcp_tool_names,
+)
 from src.agents.tools.tool_def import ToolDef
 from src.llm.run_context import current_request_context
 
 
 class DiscoverToolsInput(BaseModel):
-    search: str = Field(default="", description="Optional substring of tool name, provider or description; empty lists all.")
-    offset: int = Field(default=0, ge=0, description="Next page offset returned by this tool.")
-    activate: list[str] = Field(default_factory=list, description="Exact tool names to enable for subsequent model turns.")
+    search: str = Field(
+        default="",
+        description=(
+            "Optional capability keywords; searches tool names, providers and descriptions. "
+            "A focused search loads matching schemas automatically. Empty lists all."
+        ),
+    )
+    offset: int = Field(
+        default=0, ge=0, description="Next page offset returned by this tool."
+    )
+    activate: list[str] = Field(
+        default_factory=list,
+        description="Optional exact tool names to enable for subsequent model turns.",
+    )
 
 
 def create_tool_catalog(tools: list[ToolDef], scope: str) -> ToolDef:
     catalog = {tool.name: tool for tool in tools if is_discovered_mcp_tool(tool.name)}
+    page_size = 6
+    stop_words = {
+        "a",
+        "an",
+        "and",
+        "are",
+        "by",
+        "for",
+        "from",
+        "in",
+        "is",
+        "it",
+        "of",
+        "on",
+        "or",
+        "the",
+        "to",
+        "use",
+        "with",
+    }
+
+    def terms(value: str) -> set[str]:
+        return {
+            word
+            for word in re.findall(r"[a-z0-9]+", value.casefold())
+            if len(word) > 1 and word not in stop_words
+        }
 
     def discover(search: str, offset: int, activate: list[str]) -> str:
         state = current_request_context.get().request_state
         permitted = {
-            name: tool for name, tool in catalog.items()
+            name: tool
+            for name, tool in catalog.items()
             if knowledge_source_enabled(name, state)
             and name not in state.get("_mcp_blocked_tools", set())
-            and mcp_provider_for_tool(name) not in state.get("_mcp_blocked_providers", set())
+            and mcp_provider_for_tool(name)
+            not in state.get("_mcp_blocked_providers", set())
         }
         invalid = sorted(set(activate) - permitted.keys())
         if invalid:
             return f"Error: tools unavailable or disallowed: {invalid}. Search the catalogue for permitted names."
-        selected = state.setdefault("_mcp_tool_selection", {}).setdefault(
-            scope, select_mcp_tool_names("", list(catalog)),
+        selection = state.setdefault("_mcp_tool_selection", {})
+        selected = selection.setdefault(
+            scope,
+            select_mcp_tool_names("", list(catalog)),
+        )
+        needle = search.casefold().strip()
+        query_terms = terms(needle)
+
+        def relevance(name: str, tool: ToolDef) -> int:
+            provider = mcp_provider_for_tool(name)
+            searchable_name = f"{name} {provider}".casefold()
+            searchable_all = f"{searchable_name} {tool.description}".casefold()
+            score = 12 if needle and needle in searchable_name else 0
+            score += 5 * sum(term in searchable_name for term in query_terms)
+            score += 2 * sum(term in searchable_all for term in query_terms)
+            return score
+
+        matches = [
+            {
+                "name": name,
+                "provider": mcp_provider_for_tool(name),
+                "description": tool.description[:180],
+            }
+            for name, tool in permitted.items()
+            if not needle or relevance(name, tool) > 0
+        ]
+        matches.sort(
+            key=lambda item: (
+                -relevance(item["name"], permitted[item["name"]]),
+                item["name"],
+            )
+        )
+        end = offset + page_size
+        page = matches[offset:end]
+
+        # A focused search is also the activation request. Load only this small
+        # page of matching schemas for the next model turn, so agents can search
+        # and call a tool without a second exact-name activation step.
+        auto_activate = (
+            [item["name"] for item in page] if needle and not activate else []
         )
         selected.update(activate)
+        selected.update(auto_activate)
         # Discovery is request-wide: a collaborating agent may need a schema
         # first discovered by CORE or another teammate. Each agent still has
         # its own bound tool set and access checks in to_function_tool.
         state.setdefault("_mcp_activated_tools", set()).update(activate)
-        needle = search.casefold().strip()
-        matches = [
-            {"name": name, "provider": mcp_provider_for_tool(name), "description": tool.description[:180]}
-            for name, tool in sorted(permitted.items())
-            if not needle or needle in f"{name} {mcp_provider_for_tool(name)} {tool.description}".casefold()
-        ]
-        end = offset + 30
-        return json.dumps({
-            "activated": sorted(activate),
-            "tools": matches[offset:end],
-            "total": len(matches),
-            "next_offset": end if end < len(matches) else None,
-            "note": "Activated tool schemas are available on the next turn. Discovery is not investigation evidence.",
-        })
+        state["_mcp_activated_tools"].update(auto_activate)
+        return json.dumps(
+            {
+                "activated": sorted(set(activate) | set(auto_activate)),
+                "tools": page,
+                "total": len(matches),
+                "next_offset": end if end < len(matches) else None,
+                "note": (
+                    "Schemas for focused-search results are loaded automatically on the next model turn; "
+                    "explicitly activated tools are also loaded. Discovery is not investigation evidence."
+                ),
+            }
+        )
 
     return ToolDef(
         name="discover_tools",
         description=(
             "Search the complete permitted read-only tool catalogue by name/provider/description. "
-            "Use an empty search and pagination to browse all tools. Activate exact names to load their schemas "
-            "on the next turn for this agent and collaborating agents that have the tool bound; "
+            "Use focused keywords for the capability you need; the matching page of schemas is loaded "
+            "automatically for the next turn, so a separate activation call is unnecessary. "
+            "Use an empty search and pagination to browse all tools. You may still pass exact names in activate "
+            "when needed. Selected schemas are shared with collaborating agents that have the tool bound; "
             "names are not restricted by the wording of the investigation. "
-            "If a needed tool is not currently bound, discover and activate it before claiming it is unavailable."
+            "If a needed tool is not currently bound, search for it before claiming it is unavailable."
         ),
         args_schema=DiscoverToolsInput,
         func=discover,

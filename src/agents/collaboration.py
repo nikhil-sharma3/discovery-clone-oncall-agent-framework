@@ -11,8 +11,13 @@ from typing import Any
 from agents.exceptions import MaxTurnsExceeded, ModelBehaviorError
 
 from agents import Runner
+from src.agents.evidence_requirements import (
+    missing_evidence_providers,
+    required_evidence_providers,
+)
 from src.agents.shared_findings import format_shared_findings, record_delegation_finding
 from src.llm.investigation_budget import InvestigationBudgetExceeded
+from src.llm.progress import report_progress
 from src.llm.run_context import AgentRunContext, current_request_context
 
 
@@ -138,6 +143,28 @@ async def partial_agent_failure(ctx: Any, error: Exception, *, agent: Any) -> st
         f"Partial findings — {reason}.\n{format_shared_findings(run.request_state)}\n"
         f"Evidence excerpts (not a completed conclusion):\n{evidence}"
     )
+    if isinstance(error, ModelBehaviorError):
+        # Recover once with the original tool surface. A malformed model turn
+        # should not immediately force the agent into a no-tools summary path.
+        try:
+            retry = await Runner.run(
+                agent.clone(),
+                f"Original user question: {run.request_state.get('query', '')}\n"
+                f"Focused task: {run.collaboration_task}\n"
+                f"{fallback}\nThe previous model response could not be processed. Continue from the "
+                "existing evidence, use focused discover_tools searches when more source data is needed, "
+                "and return concise findings with evidence and remaining gaps. Do not repeat unchanged reads.",
+                context=run,
+                max_turns=4,
+                hooks=LLMUsageAuditHooks(),
+            )
+            if retry.final_output:
+                return (
+                    f"Recovered after an invalid model response:\n{retry.final_output}"
+                )
+        except Exception as retry_error:
+            LLMUsageAuditHooks.record_error(run, retry_error)
+
     if limited:
         try:
             result = await Runner.run(
@@ -260,8 +287,45 @@ def guarded_delegation(  # noqa: C901
         )
         nested_ctx = replace(ctx, context=nested)
         token = current_request_context.set(nested)
+        evidence_start = len(run.tool_calls_log)
         try:
             result = str(await invoke(nested_ctx, json.dumps(enriched)))
+            required = required_evidence_providers(question, target)
+            missing = missing_evidence_providers(
+                run.tool_calls_log[evidence_start:], required, question
+            )
+            if missing:
+                state.setdefault("trace", []).append(
+                    {
+                        "event": "collaboration_evidence_retry",
+                        "target": target,
+                        "missing_providers": sorted(missing),
+                    }
+                )
+                retry_input = dict(enriched)
+                retry_input["input"] += (
+                    "\n\nRequired source evidence still missing: make a successful, scoped read-only query "
+                    + f"using {', '.join(sorted(missing))} before concluding. Search discover_tools "
+                    "with focused capability keywords if its schema is not loaded; matching schemas "
+                    "load automatically on the next turn. Reuse existing reads and report a concrete "
+                    "tool error if the source cannot answer."
+                )
+                report_progress(
+                    run.progress_callback,
+                    "agent_task",
+                    f"{target.replace('_', ' ').title()} is retrieving the missing source evidence",
+                )
+                retry_start = len(run.tool_calls_log)
+                result = str(await invoke(nested_ctx, json.dumps(retry_input)))
+                missing = missing_evidence_providers(
+                    run.tool_calls_log[retry_start:], required, question
+                )
+                if missing:
+                    result += (
+                        "\nRequired source evidence was not obtained from: "
+                        + ", ".join(sorted(missing))
+                        + ". Treat the related finding as unresolved."
+                    )
         except MaxTurnsExceeded:
             result = "Partial findings — agent turn limit reached.\n" + shared_evidence(
                 run.tool_calls_log

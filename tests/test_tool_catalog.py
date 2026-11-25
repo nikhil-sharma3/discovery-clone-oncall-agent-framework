@@ -40,7 +40,7 @@ class ActivationModel(Model):
         if turn == 1:
             output = [ResponseFunctionToolCall(
                 type="function_call", call_id="activate", name="discover_tools",
-                arguments=json.dumps({"search": "harness", "offset": 0, "activate": ["harness_get"]}),
+                arguments=json.dumps({"search": "harness", "offset": 0}),
             )]
         elif turn == 2:
             output = [ResponseFunctionToolCall(type="function_call", call_id="read", name="harness_get", arguments="{}")]

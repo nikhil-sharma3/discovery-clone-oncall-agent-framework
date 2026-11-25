@@ -117,7 +117,7 @@ def to_function_tool(  # noqa: C901
 
 
 def bind_tools(tools: list[ToolDef], *, quotas: QuotaMap | None = None, scope: str | None = None) -> list[FunctionTool]:
-    """Bind a small initial surface and an explicit activation path for every deferred tool."""
+    """Bind a small initial surface and a search-to-load path for deferred tools."""
     from src.llm.tool_catalog import create_tool_catalog
 
     bound = [to_function_tool(tool, quotas=quotas, tool_selection_scope=scope) for tool in tools]

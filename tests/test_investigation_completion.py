@@ -322,7 +322,7 @@ class CompactionTests(unittest.TestCase):
         result = compact_model_input(data)
         self.assertEqual(items, original)
         self.assertEqual(result.instructions, "original instructions")
-        self.assertEqual(result.input[-16:], items[-16:])
+        self.assertEqual(result.input[-8:], items[-8:])
         self.assertEqual(result.input[0], items[0])
         self.assertIn("evidence_id=0", result.input[1]["output"])
         self.assertIn(

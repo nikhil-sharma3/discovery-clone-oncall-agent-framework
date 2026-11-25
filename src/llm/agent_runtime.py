@@ -37,6 +37,7 @@ async def run_agent_in_event_loop(
     request_state: dict,
     tool_calls_log: list[dict] | None = None,
     progress_callback: ProgressCallback | None = None,
+    active_agents: tuple[str, ...] | None = None,
     max_turns: int = 8,
 ) -> str:
     """Run directly on the caller's async loop without synchronously re-entering it."""
@@ -46,7 +47,7 @@ async def run_agent_in_event_loop(
         request_state=request_state,
         tool_calls_log=tool_calls_log if tool_calls_log is not None else [],
         progress_callback=progress_callback,
-        active_agents=(agent.name,),
+        active_agents=active_agents or (agent.name,),
     )
     active = request_state.setdefault("_active_agent_roles", set())
     owns_registration = agent.name not in active

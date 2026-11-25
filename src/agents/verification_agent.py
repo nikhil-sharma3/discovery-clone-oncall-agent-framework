@@ -260,7 +260,7 @@ class VerificationAgent:
         tools = self._tool_catalog.get(agent_role, [])
         if not tools:
             if agent_role == "verification":
-                return "Use discover_tools to search and activate the shared MCP catalogue."
+                return "Use discover_tools with focused keywords to load matching shared MCP tools."
             return "None"
         lines = []
         blocked = blocked_mcp_tools or set()
@@ -280,7 +280,7 @@ class VerificationAgent:
         if agent_role == "verification":
             selected = "\n".join(lines) or "No MCP schemas are preselected."
             return (
-                "Shared catalogue: use discover_tools to search/activate any permitted tool. "
+                "Shared catalogue: use discover_tools with focused keywords to load permitted tools. "
                 "Schemas already selected across the investigation:\n" + selected
             )
         return "\n".join(lines)

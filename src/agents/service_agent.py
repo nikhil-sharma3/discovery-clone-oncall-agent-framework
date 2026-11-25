@@ -238,7 +238,12 @@ class ServiceAgent:
     def run(self, ctx: AgentContext) -> str:
         return run_async(self.run_in_event_loop(ctx))
 
-    async def run_in_event_loop(self, ctx: AgentContext) -> str:
+    async def run_in_event_loop(
+        self,
+        ctx: AgentContext,
+        *,
+        active_agents: tuple[str, ...] | None = None,
+    ) -> str:
         """Run this agent without blocking the async loop that owns the request."""
         try:
             output = await run_agent_in_event_loop(
@@ -247,6 +252,7 @@ class ServiceAgent:
                 request_state=ctx.request_state,
                 tool_calls_log=ctx.tool_calls_log,
                 progress_callback=ctx.progress_callback,
+                active_agents=active_agents,
                 max_turns=self.config.agent_max_turns,
             )
         except (MaxTurnsExceeded, ModelBehaviorError) as error:
@@ -265,6 +271,7 @@ class ServiceAgent:
                     request_state=ctx.request_state,
                     tool_calls_log=ctx.tool_calls_log,
                     progress_callback=ctx.progress_callback,
+                    active_agents=active_agents,
                     max_turns=1,
                 )
             except Exception:

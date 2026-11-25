@@ -5,141 +5,300 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 from agents import Agent
-
 from src.agents.agent_context import AgentContext
-from src.agents.core_coordinator import CoreCoordinator
 from src.agents.agent_routing_config import CORE_PLANNING_PROMPT
 from src.agents.collaboration import guarded_delegation
+from src.agents.core_coordinator import CoreCoordinator
 from src.agents.service_agent import ServiceAgent
-from src.agents.task_plan import AgentTask, TaskPlan, _execute_plan, parse_plan
+from src.agents.task_plan import (
+    AgentTask,
+    TaskPlan,
+    _execute_plan,
+    _preload_task_provider_tools,
+    parse_plan,
+)
 from src.config import Config
 
 
-def entry(name='t1', agent='auth_services', task='Inspect the relevant code', depends=None):
+def entry(
+    name="t1", agent="auth_services", task="Inspect the relevant code", depends=None
+):
     return dict(id=name, agent=agent, task=task, depends_on=depends or [])
 
 
 def fake_agent(invoke):
     def as_tool(**kwargs):
-        return SimpleNamespace(name=kwargs['tool_name'], on_invoke_tool=invoke)
-    return SimpleNamespace(as_tool=as_tool, _parse_draft=ServiceAgent._parse_draft)
+        return SimpleNamespace(name=kwargs["tool_name"], on_invoke_tool=invoke)
+
+    async def run_in_event_loop(ctx, *, active_agents=None):
+        run = SimpleNamespace(
+            request_state=ctx.request_state,
+            tool_calls_log=ctx.tool_calls_log,
+            active_agents=active_agents or (ctx.agent_role,),
+            progress_callback=ctx.progress_callback,
+        )
+        return await invoke(
+            SimpleNamespace(context=run),
+            json.dumps({"input": ctx.query, "evidence": run.tool_calls_log}),
+        )
+
+    return SimpleNamespace(
+        as_tool=as_tool,
+        run_in_event_loop=run_in_event_loop,
+        _parse_draft=ServiceAgent._parse_draft,
+    )
 
 
 class PlannerTests(unittest.TestCase):
     def router(self, response):
         router = CoreCoordinator.__new__(CoreCoordinator)
         router._config = Config(databases=[], api_port=8080)
-        router._team = SimpleNamespace(core_planning_tools=Mock(return_value=["github reader"]))
-        router._agents = {"core": SimpleNamespace(plan_tasks=Mock(return_value=json.dumps(response)))}
+        router._team = SimpleNamespace(
+            core_planning_tools=Mock(return_value=["github reader"])
+        )
+        router._agents = {
+            "core": SimpleNamespace(plan_tasks=Mock(return_value=json.dumps(response)))
+        }
         return router
 
-    def test_full_thread_and_architecture_reach_planner_even_with_explicit_service_keywords(self):
-        router = self.router({'tasks': [entry()]})
-        query = 'Earlier: the auth deployment is healthy in PP.\n## Current question\nWhy is enrichment missing?'
-        ctx = AgentContext(query=query, agent_role='core')
-        self.assertEqual(router.plan(query, ctx=ctx).tasks[0].agent, 'auth_services')
+    def test_full_thread_and_architecture_reach_planner_even_with_explicit_service_keywords(
+        self,
+    ):
+        router = self.router({"tasks": [entry()]})
+        query = "Earlier: the auth deployment is healthy in PP.\n## Current question\nWhy is enrichment missing?"
+        ctx = AgentContext(query=query, agent_role="core")
+        self.assertEqual(router.plan(query, ctx=ctx).tasks[0].agent, "auth_services")
         kwargs = router._agents["core"].plan_tasks.call_args.kwargs
         self.assertIs(router._agents["core"].plan_tasks.call_args.args[0], ctx)
-        self.assertIn('depends_on', kwargs['instructions'])
-        self.assertIn('launchdarkly', kwargs['instructions'])
-        self.assertEqual(kwargs['tools'], ["github reader"])
-        self.assertEqual(kwargs['maximum_tasks'], router._config.core_max_tasks)
+        self.assertIn("depends_on", kwargs["instructions"])
+        self.assertIn("launchdarkly", kwargs["instructions"])
+        self.assertEqual(kwargs["tools"], ["github reader"])
+        self.assertEqual(kwargs["maximum_tasks"], router._config.core_max_tasks)
 
     def test_core_planning_prompt_retains_scope_and_troubleshooting_guidance(self):
-        self.assertIn("both the team lead and the initial investigation planner", CORE_PLANNING_PROMPT)
+        self.assertIn(
+            "both the team lead and the initial investigation planner",
+            CORE_PLANNING_PROMPT,
+        )
         self.assertIn("bounded evidence pass", CORE_PLANNING_PROMPT)
         self.assertIn("Cross-service architecture context", CORE_PLANNING_PROMPT)
         self.assertIn("Every substantive query", CORE_PLANNING_PROMPT)
         self.assertIn("Resolve material environment ambiguity", CORE_PLANNING_PROMPT)
-        self.assertIn("plan the evidence checks needed to test plausible causes", CORE_PLANNING_PROMPT)
-        self.assertNotIn("Interpret user scope literally and narrowly", CORE_PLANNING_PROMPT)
+        self.assertIn(
+            "plan the evidence checks needed to test plausible causes",
+            CORE_PLANNING_PROMPT,
+        )
+        self.assertIn(
+            "historical telemetry and deployment/version chronology independent",
+            CORE_PLANNING_PROMPT,
+        )
+        self.assertNotIn(
+            "Interpret user scope literally and narrowly", CORE_PLANNING_PROMPT
+        )
         self.assertIn("preserve the original goal", CORE_PLANNING_PROMPT)
 
     def test_invalid_plan_falls_back_to_one_core_investigation_without_retry(self):
-        for response in (None, {'tasks': []}, {'tasks': [entry(agent='unknown')]},
-                         {'tasks': [entry(depends=['t2']), entry('t2', 'launchdarkly')]}):
+        for response in (
+            None,
+            {"tasks": []},
+            {"tasks": [entry(agent="unknown")]},
+            {"tasks": [entry(depends=["t2"]), entry("t2", "launchdarkly")]},
+        ):
             with self.subTest(response=response):
                 router = self.router(response)
-                ctx = AgentContext(query='question', agent_role='core')
-                self.assertEqual(router.plan('question', ctx=ctx).tasks[0].agent, 'core')
+                ctx = AgentContext(query="question", agent_role="core")
+                self.assertEqual(
+                    router.plan("question", ctx=ctx).tasks[0].agent, "core"
+                )
                 router._agents["core"].plan_tasks.assert_called_once()
 
     def test_duplicate_agents_ids_and_oversized_plans_are_rejected(self):
-        for tasks in ([entry(), entry('t2')], [entry(), entry(agent='deployment')],
-                      [entry(task=' ')]):
+        for tasks in (
+            [entry(), entry("t2")],
+            [entry(), entry(agent="deployment")],
+            [entry(task=" ")],
+        ):
             with self.assertRaises(ValueError):
-                parse_plan({'tasks': tasks}, maximum=4)
+                parse_plan({"tasks": tasks}, maximum=4)
         with self.assertRaises(ValueError):
-            parse_plan({'tasks': [entry(), entry('t2', 'deployment')]}, maximum=1)
+            parse_plan({"tasks": [entry(), entry("t2", "deployment")]}, maximum=1)
 
 
 class SchedulerTests(unittest.IsolatedAsyncioTestCase):
     def context(self):
-        return AgentContext(query='Original user query and thread context', agent_role='core',
-                            request_state={'query': 'Original user query and thread context'})
+        return AgentContext(
+            query="Original user query and thread context",
+            agent_role="core",
+            request_state={"query": "Original user query and thread context"},
+        )
 
-    async def test_independent_agents_overlap_and_dependency_waits_and_receives_findings(self):
-        auth_started, deployment_started, ld_started = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    async def test_task_preloads_relevant_registered_harness_tools(self):
+        agent = SimpleNamespace(
+            _agent=SimpleNamespace(
+                tools=[
+                    SimpleNamespace(name="harness_list_executions"),
+                    SimpleNamespace(name="harness_diagnose"),
+                    SimpleNamespace(name="harness_search_pipelines"),
+                    SimpleNamespace(name="repository_search"),
+                ]
+            )
+        )
+        state = {}
+        selected = _preload_task_provider_tools(
+            agent,
+            "deployment",
+            state,
+            {"harness"},
+            "Establish deployment/version chronology",
+        )
+        self.assertEqual(
+            selected,
+            {"harness_list_executions", "harness_diagnose", "harness_search_pipelines"},
+        )
+        self.assertEqual(state["_mcp_tool_selection"]["deployment"], selected)
+
+    async def test_chronology_task_gets_harness_instruction_and_preloaded_schema(self):
+        ctx = self.context()
+
+        class DeploymentAgent:
+            _agent = SimpleNamespace(
+                tools=[
+                    SimpleNamespace(name="harness_list_executions"),
+                    SimpleNamespace(name="harness_diagnose"),
+                ]
+            )
+
+            async def run_in_event_loop(self, task_ctx, *, active_agents=None):
+                self_check = task_ctx.query
+                self_outer = ctx.request_state["_mcp_tool_selection"]["deployment"]
+                self_outer = sorted(self_outer)
+                assert (
+                    "Use Harness for the requested deployment history/provenance"
+                    in self_check
+                )
+                assert "harness_list_executions" in self_outer
+                task_ctx.tool_calls_log.append(
+                    {
+                        "tool": "harness_diagnose",
+                        "input": {"execution_id": "exec-1"},
+                        "output": "deployment history",
+                    }
+                )
+                return "Harness history checked"
+
+        result = await _execute_plan(
+            ctx,
+            TaskPlan(
+                (
+                    AgentTask(
+                        "d", "deployment", "Establish deployment/version chronology"
+                    ),
+                )
+            ),
+            agents={"deployment": DeploymentAgent()},
+            config=SimpleNamespace(
+                core_max_parallel_agents=1, collaboration_max_rounds=0
+            ),
+        )
+        self.assertIn("Harness history checked", result)
+        self.assertFalse(
+            any(
+                item.get("event") == "planned_task_evidence_retry"
+                for item in ctx.request_state["trace"]
+            )
+        )
+
+    async def test_independent_agents_overlap_and_dependency_waits_and_receives_findings(
+        self,
+    ):
+        auth_started, deployment_started, ld_started = (
+            asyncio.Event(),
+            asyncio.Event(),
+            asyncio.Event(),
+        )
         finished, inputs = [], {}
 
         async def auth(ctx, args):
             auth_started.set()
             await asyncio.wait_for(deployment_started.wait(), 1)
-            ctx.context.tool_calls_log.append({'tool': 'repository_read_files', 'input': {}, 'output': 'flag key'})
-            finished.append('auth')
+            ctx.context.tool_calls_log.append(
+                {"tool": "repository_read_files", "input": {}, "output": "flag key"}
+            )
+            finished.append("auth")
             return '{"draft":"Use flag enrichment-config with platform context"}'
 
         async def deployment(ctx, args):
             deployment_started.set()
             await asyncio.wait_for(auth_started.wait(), 1)
             await asyncio.wait_for(ld_started.wait(), 1)
-            finished.append('deployment')
+            finished.append("deployment")
             return '{"draft":"PP image verified"}'
 
         async def ld(ctx, args):
-            self.assertIn('auth', finished)
+            self.assertIn("auth", finished)
             ld_started.set()
             inputs.update(json.loads(args))
             return '{"draft":"Flag targets the platform"}'
 
-        agents = {name: fake_agent(invoke) for name, invoke in
-                  [('auth_services', auth), ('deployment', deployment), ('launchdarkly', ld)]}
-        plan = TaskPlan((AgentTask('a', 'auth_services', 'Find config key'),
-                         AgentTask('d', 'deployment', 'Find PP deployment'),
-                         AgentTask('l', 'launchdarkly', 'Check targeting', ('a',))))
+        agents = {
+            name: fake_agent(invoke)
+            for name, invoke in [
+                ("auth_services", auth),
+                ("deployment", deployment),
+                ("launchdarkly", ld),
+            ]
+        }
+        plan = TaskPlan(
+            (
+                AgentTask("a", "auth_services", "Find config key"),
+                AgentTask("d", "deployment", "Find PP deployment"),
+                AgentTask("l", "launchdarkly", "Check targeting", ("a",)),
+            )
+        )
         ctx = self.context()
         result = await asyncio.wait_for(
-            _execute_plan(ctx, plan, agents=agents,
-                          config=SimpleNamespace(core_max_parallel_agents=2, collaboration_max_rounds=0)), 2,
+            _execute_plan(
+                ctx,
+                plan,
+                agents=agents,
+                config=SimpleNamespace(
+                    core_max_parallel_agents=2, collaboration_max_rounds=0
+                ),
+            ),
+            2,
         )
-        self.assertIn('Use flag enrichment-config', inputs['input'])
-        self.assertIn('repository_read_files', inputs['input'])
-        self.assertIn('PP image verified', result)
-        self.assertIn('Flag targets the platform', result)
-        self.assertEqual(ctx.request_state.get('collaboration_rounds_used', 0), 0)
-        self.assertFalse(ctx.request_state['_active_agent_roles'])
-        self.assertNotIn('_planned_agent_roles', ctx.request_state)
+        self.assertIn("Use flag enrichment-config", inputs["input"])
+        self.assertIn("repository_read_files", json.dumps(inputs["evidence"]))
+        self.assertIn("PP image verified", result)
+        self.assertIn("Flag targets the platform", result)
+        self.assertEqual(ctx.request_state.get("collaboration_rounds_used", 0), 0)
+        self.assertFalse(ctx.request_state["_active_agent_roles"])
+        self.assertNotIn("_planned_agent_roles", ctx.request_state)
 
-    async def test_scheduler_uses_real_sdk_agent_tool_with_shared_context(self):
+    async def test_scheduler_runs_agent_directly_with_shared_context(self):
         ctx = self.context()
         agent = ServiceAgent.__new__(ServiceAgent)
         agent.config = Config(databases=[], api_port=8080)
+        agent._agent_key = "auth_services"
         agent._agent = Agent(name="auth_services")
 
-        async def sdk_run(**kwargs):
+        async def sdk_run(_agent, _input, **kwargs):
             wrapped = kwargs["context"]
             run = wrapped.context if hasattr(wrapped, "context") else wrapped
             self.assertIs(run.request_state, ctx.request_state)
             self.assertIs(run.tool_calls_log, ctx.tool_calls_log)
-            self.assertEqual(run.active_agents, ("auth_services",))
-            self.assertIn("Original user query", kwargs["input"])
+            self.assertEqual(run.active_agents, ("core", "auth_services"))
+            self.assertIn("Original user query", _input)
             return SimpleNamespace(final_output='{"draft":"SDK findings"}')
 
         with patch("agents.Runner.run", new=AsyncMock(side_effect=sdk_run)) as runner:
             result = await _execute_plan(
-                ctx, TaskPlan((AgentTask("a", "auth_services", "Check the code"),)),
+                ctx,
+                TaskPlan((AgentTask("a", "auth_services", "Check the code"),)),
                 agents={"auth_services": agent},
-                config=SimpleNamespace(core_max_parallel_agents=2, collaboration_max_rounds=3),
+                config=SimpleNamespace(
+                    core_max_parallel_agents=2, collaboration_max_rounds=3
+                ),
             )
         runner.assert_awaited_once()
         self.assertIn("SDK findings", result)
@@ -154,12 +313,23 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
             peak = max(peak, running)
             await asyncio.sleep(0)
             running -= 1
-            return 'finding'
+            return "finding"
 
-        roles = ('auth_services', 'deployment', 'launchdarkly')
-        plan = TaskPlan(tuple(AgentTask(str(i), role, 'Focused question') for i, role in enumerate(roles)))
-        await _execute_plan(self.context(), plan, agents={role: fake_agent(invoke) for role in roles},
-                            config=SimpleNamespace(core_max_parallel_agents=1, collaboration_max_rounds=3))
+        roles = ("auth_services", "deployment", "launchdarkly")
+        plan = TaskPlan(
+            tuple(
+                AgentTask(str(i), role, "Focused question")
+                for i, role in enumerate(roles)
+            )
+        )
+        await _execute_plan(
+            self.context(),
+            plan,
+            agents={role: fake_agent(invoke) for role in roles},
+            config=SimpleNamespace(
+                core_max_parallel_agents=1, collaboration_max_rounds=3
+            ),
+        )
         self.assertEqual(peak, 1)
 
     async def test_peer_cannot_reenter_active_or_future_planned_agent(self):
@@ -167,49 +337,79 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
         ctx = self.context()
 
         async def auth(tool_ctx, args):
-            delegate = guarded_delegation(SimpleNamespace(name='delegate_to_launchdarkly', on_invoke_tool=future),
-                                          target='launchdarkly', maximum=3)
-            result = await delegate.on_invoke_tool(tool_ctx, '{"input":"Check config before my task finishes"}')
-            self.assertIn('scheduled task', result)
-            return 'code findings'
+            delegate = guarded_delegation(
+                SimpleNamespace(name="delegate_to_launchdarkly", on_invoke_tool=future),
+                target="launchdarkly",
+                maximum=3,
+            )
+            result = await delegate.on_invoke_tool(
+                tool_ctx, '{"input":"Check config before my task finishes"}'
+            )
+            self.assertIn("scheduled task", result)
+            return "code findings"
 
         async def ld(tool_ctx, args):
-            return 'targeting findings'
+            return "targeting findings"
 
-        plan = TaskPlan((AgentTask('a', 'auth_services', 'Find key'),
-                         AgentTask('l', 'launchdarkly', 'Check flag', ('a',))))
-        await _execute_plan(ctx, plan, agents={'auth_services': fake_agent(auth), 'launchdarkly': fake_agent(ld)},
-                            config=SimpleNamespace(core_max_parallel_agents=2, collaboration_max_rounds=3))
+        plan = TaskPlan(
+            (
+                AgentTask("a", "auth_services", "Find key"),
+                AgentTask("l", "launchdarkly", "Check flag", ("a",)),
+            )
+        )
+        await _execute_plan(
+            ctx,
+            plan,
+            agents={"auth_services": fake_agent(auth), "launchdarkly": fake_agent(ld)},
+            config=SimpleNamespace(
+                core_max_parallel_agents=2, collaboration_max_rounds=3
+            ),
+        )
         future.assert_not_called()
 
     async def test_exhausted_budget_skips_pending_model_runs(self):
         invoke = Mock()
         ctx = self.context()
-        ctx.request_state['_research_budget_exhausted'] = True
-        plan = TaskPlan((AgentTask('a', 'auth_services', 'Check code'),))
+        ctx.request_state["_research_budget_exhausted"] = True
+        plan = TaskPlan((AgentTask("a", "auth_services", "Check code"),))
         result = await _execute_plan(
-            ctx, plan, agents={'auth_services': fake_agent(invoke)},
-            config=SimpleNamespace(core_max_parallel_agents=2, collaboration_max_rounds=3),
+            ctx,
+            plan,
+            agents={"auth_services": fake_agent(invoke)},
+            config=SimpleNamespace(
+                core_max_parallel_agents=2, collaboration_max_rounds=3
+            ),
         )
-        self.assertIn('budget was reached', result)
+        self.assertIn("budget was reached", result)
         invoke.assert_not_called()
-        self.assertFalse(ctx.request_state['_active_agent_roles'])
+        self.assertFalse(ctx.request_state["_active_agent_roles"])
 
     async def test_one_failed_task_preserves_other_findings_and_releases_roles(self):
         async def failure(ctx, args):
-            raise RuntimeError('failed provider')
+            raise RuntimeError("failed provider")
 
         async def success(ctx, args):
             return '{"draft":"Verified deployment abc123"}'
 
         ctx = self.context()
-        plan = TaskPlan((AgentTask('a', 'auth_services', 'Check behavior'),
-                         AgentTask('d', 'deployment', 'Check image')))
-        result = await _execute_plan(
-            ctx, plan, agents={'auth_services': fake_agent(failure), 'deployment': fake_agent(success)},
-            config=SimpleNamespace(core_max_parallel_agents=2, collaboration_max_rounds=3),
+        plan = TaskPlan(
+            (
+                AgentTask("a", "auth_services", "Check behavior"),
+                AgentTask("d", "deployment", "Check image"),
+            )
         )
-        self.assertIn('Verified deployment abc123', result)
-        self.assertIn('auth_services task interrupted', result)
-        self.assertFalse(ctx.request_state['_active_agent_roles'])
-        self.assertNotIn('_planned_agent_roles', ctx.request_state)
+        result = await _execute_plan(
+            ctx,
+            plan,
+            agents={
+                "auth_services": fake_agent(failure),
+                "deployment": fake_agent(success),
+            },
+            config=SimpleNamespace(
+                core_max_parallel_agents=2, collaboration_max_rounds=3
+            ),
+        )
+        self.assertIn("Verified deployment abc123", result)
+        self.assertIn("auth_services task interrupted", result)
+        self.assertFalse(ctx.request_state["_active_agent_roles"])
+        self.assertNotIn("_planned_agent_roles", ctx.request_state)
