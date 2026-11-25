@@ -25,7 +25,6 @@ def telemetry_client(environment):
 
 
 class CoralogixAgentTests(unittest.TestCase):
-
     def test_both_connections_defer_schemas_without_hiding_tools_by_query(self):
         team = AgentTeam.__new__(AgentTeam)
         query_tools = {
@@ -36,32 +35,62 @@ class CoralogixAgentTests(unittest.TestCase):
         metadata_tools = {
             f"coralogix_{env}_{operation}"
             for env in ("prod", "nonprod")
-            for operation in ("get_metric_labels", "get_metric_label_values", "search_for_fields", "query_dataprime")
+            for operation in (
+                "get_metric_labels",
+                "get_metric_label_values",
+                "search_for_fields",
+                "query_dataprime",
+            )
         }
-        excluded = {"coralogix_prod_ai_center_get_model_pricing", "coralogix_nonprod_show_dataprime_command_details"}
-        tools = [SimpleNamespace(name=name) for name in query_tools | metadata_tools | excluded]
+        excluded = {
+            "coralogix_prod_ai_center_get_model_pricing",
+            "coralogix_nonprod_show_dataprime_command_details",
+        }
+        tools = [
+            SimpleNamespace(name=name)
+            for name in query_tools | metadata_tools | excluded
+        ]
         team._direct_tool_defs = {role: tools for role in AGENT_ROLES}
         team._mcp_tool_defs = tools
         selection = team.prepare_tool_selection("and that pod?")["coralogix"]
-        self.assertEqual(selection, set())  # Schemas are activated through discover_tools.
+        self.assertEqual(
+            selection, set()
+        )  # Schemas are activated through discover_tools.
         self.assertFalse(excluded & selection)
 
-    def test_prod_and_nonprod_tools_use_their_own_client_and_are_shared_with_the_team(self):
+    def test_prod_and_nonprod_tools_use_their_own_client_and_are_shared_with_the_team(
+        self,
+    ):
         clients = {env: telemetry_client(env) for env in ("prod", "nonprod")}
-        tools = {tool.name: tool for client in clients.values() for tool in create_coralogix_tools(client)}
+        tools = {
+            tool.name: tool
+            for client in clients.values()
+            for tool in create_coralogix_tools(client)
+        }
+        range_description = tools["query_coralogix_prod_promql_range"].description
+        self.assertIn("do not retry unchanged", range_description)
+        self.assertIn("adjacent windows", range_description)
+        self.assertIn("temporal reduction", range_description)
         for tool in tools.values():
             self.assertEqual(set(tool.agent_roles), set(get_args(AgentRole)))
         self.assertEqual(
-            tools["query_coralogix_prod_promql_instant"].invoke({"query": 'up{namespace="hs-core"}'}), "prod metrics"
+            tools["query_coralogix_prod_promql_instant"].invoke(
+                {"query": 'up{namespace="hs-core"}'}
+            ),
+            "prod metrics",
         )
         self.assertEqual(
-            tools["query_coralogix_nonprod_logs"].invoke({"service": "page-compositor-gql", "query_text": "timeout"}),
+            tools["query_coralogix_nonprod_logs"].invoke(
+                {"service": "page-compositor-gql", "query_text": "timeout"}
+            ),
             "nonprod logs",
         )
         clients["nonprod"].query_promql_instant.assert_not_called()
         clients["prod"].query_logs.assert_not_called()
 
-    def test_context_is_selected_and_reuses_shared_topology_without_loading_every_reference(self):
+    def test_context_is_selected_and_reuses_shared_topology_without_loading_every_reference(
+        self,
+    ):
         tool = create_coralogix_context_tools()[0]
         self.assertEqual(set(tool.agent_roles), set(get_args(AgentRole)))
         labels = tool.invoke({"topics": ["labels", "labels"]})
@@ -71,6 +100,9 @@ class CoralogixAgentTests(unittest.TestCase):
         self.assertIn("hs-eks-prod2-api-apse1", topology)
         self.assertIn("page-compositor-gql-fleet-watch", topology)
         self.assertNotIn("Use Harness for execution", topology)
-        for args in ({"topics": ["../deployment"]}, {"topics": ["labels", "queries", "topology"]}):
+        for args in (
+            {"topics": ["../deployment"]},
+            {"topics": ["labels", "queries", "topology"]},
+        ):
             with self.assertRaises(ValidationError):
                 tool.invoke(args)

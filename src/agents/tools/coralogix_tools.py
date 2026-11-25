@@ -80,7 +80,9 @@ class CoralogixPromqlRangeInput(BaseModel):
             "from the selected dashboard/metric; they may differ across clusters."
         ),
     )
-    start: str = Field(description="ISO-8601 UTC start time; historical availability depends on Coralogix retention")
+    start: str = Field(
+        description="ISO-8601 UTC start time; historical availability depends on Coralogix retention"
+    )
     end: str = Field(
         description="ISO-8601 UTC end time; range and step must request at most 5000 evaluation points per series"
     )
@@ -118,7 +120,9 @@ def create_coralogix_tools(client) -> list[ToolDef]:  # noqa: C901
     for remote_name, remote_tool in client.discovered_read_tools.items():
         input_schema = getattr(remote_tool, "inputSchema", None) or {}
         try:
-            args_schema = _model_from_json_schema(f"Coralogix{env_label.title()}{len(tools)}Args", input_schema)
+            args_schema = _model_from_json_schema(
+                f"Coralogix{env_label.title()}{len(tools)}Args", input_schema
+            )
         except (RecursionError, TypeError, ValueError) as exc:
             logger.warning(
                 "[coralogix_%s_mcp] skipping unsupported tool schema tool=%s: %s",
@@ -131,10 +135,14 @@ def create_coralogix_tools(client) -> list[ToolDef]:  # noqa: C901
         if any(tool.name == tool_name for tool in tools):
             digest = hashlib.sha256(remote_name.encode()).hexdigest()[:8]
             tool_name = f"{tool_name[:55]}_{digest}"
-        remote_description = str(getattr(remote_tool, "description", "") or "").strip()[:1000]
+        remote_description = str(getattr(remote_tool, "description", "") or "").strip()[
+            :1000
+        ]
 
         def invoke(_remote_name=remote_name, **arguments):
-            arguments = {key: value for key, value in arguments.items() if value is not None}
+            arguments = {
+                key: value for key, value in arguments.items() if value is not None
+            }
             return client.call_discovered_tool(_remote_name, arguments)
 
         description = (
@@ -191,7 +199,13 @@ def create_coralogix_tools(client) -> list[ToolDef]:  # noqa: C901
                     "kube-grafana panel's labels: application metrics may use "
                     "datacenter, while Kubernetes resource metrics commonly use "
                     "source_cluster and namespace. Resolve service label values from "
-                    "the panel or metric evidence; they may differ across clusters."
+                    "the panel or metric evidence; they may differ across clusters. "
+                    "Keep evaluations at or below 5,000 points per series. On point "
+                    "or series limits, do not retry unchanged: correct the query, "
+                    "narrow confirmed labels, or split the full interval into "
+                    "adjacent windows and query every chunk. If temporal reduction "
+                    "is required, add a semantically appropriate range aggregation "
+                    "before retrying."
                 ),
                 func=client.query_promql_range,
                 args_schema=CoralogixPromqlRangeInput,

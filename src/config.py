@@ -11,7 +11,9 @@ logger = logging.getLogger(__name__)
 DEFAULT_MODEL_ID = "openai/gpt-6-luna"
 DEFAULT_EMBEDDING_MODEL_ID = "amazon.titan-embed-text-v2:0"
 DEFAULT_BIFROST_BASE_URL = "https://bifrost-llm-proxy-alb-0.cmd.hotstar-prod.com/v1"
-DEFAULT_BIFROST_EMBEDDING_BASE_URL = "https://origin-bifrost-llm-proxy.cmd.hotstar-prod.com/v1/embeddings"
+DEFAULT_BIFROST_EMBEDDING_BASE_URL = (
+    "https://origin-bifrost-llm-proxy.cmd.hotstar-prod.com/v1/embeddings"
+)
 DEFAULT_KNOWLEDGE_SEARCH_MODE = "vector"
 
 
@@ -171,8 +173,12 @@ def _load_llm(get: EnvReader) -> LLMConfig:
         api_key=get("BIFROST_LLM_API_KEY", ""),
         api_key_header=get("BIFROST_LLM_API_KEY_HEADER", "x-bf-vk"),
         timeout_seconds=float(get("BIFROST_LLM_TIMEOUT_SECONDS", "600")),
-        embedding_base_url=get("BIFROST_EMBEDDING_BASE_URL", DEFAULT_BIFROST_EMBEDDING_BASE_URL),
-        embedding_model_id=get("BIFROST_EMBEDDING_MODEL_ID", DEFAULT_EMBEDDING_MODEL_ID),
+        embedding_base_url=get(
+            "BIFROST_EMBEDDING_BASE_URL", DEFAULT_BIFROST_EMBEDDING_BASE_URL
+        ),
+        embedding_model_id=get(
+            "BIFROST_EMBEDDING_MODEL_ID", DEFAULT_EMBEDDING_MODEL_ID
+        ),
         embedding_dimensions=int(get("BIFROST_EMBEDDING_DIMENSIONS", "1024")),
         embedding_timeout_seconds=float(get("BIFROST_EMBEDDING_TIMEOUT_SECONDS", "60")),
         reasoning_effort=get("BIFROST_LLM_REASONING_EFFORT", "medium").lower(),
@@ -213,7 +219,7 @@ class Config:
     sql_max_calls: int = 0
     url_fetch_max_calls: int = 0
     agent_max_turns: int = 24
-    investigation_max_input_tokens: int = 1_200_000
+    investigation_max_input_tokens: int = 2_000_000
     collaboration_max_rounds: int = 3
     core_max_tasks: int = 4
     core_max_parallel_agents: int = 3
@@ -227,7 +233,11 @@ class Config:
             return setting(key, default)
 
         postgres_host = get("POSTGRES_HOST")
-        database_enabled = get("DATABASE_ENABLED", "false").lower() in {"true", "1", "yes"}
+        database_enabled = get("DATABASE_ENABLED", "false").lower() in {
+            "true",
+            "1",
+            "yes",
+        }
         postgres = (
             PostgresConfig(
                 host=postgres_host,
@@ -241,9 +251,13 @@ class Config:
             else None
         )
         rovo_url = "https://origin-bifrost-llm-proxy.cmd.hotstar-prod.com/mcp"
-        default_coralogix_url = "https://bifrost-llm-proxy-alb-0.cmd.hotstar-prod.com/mcp"
+        default_coralogix_url = (
+            "https://bifrost-llm-proxy-alb-0.cmd.hotstar-prod.com/mcp"
+        )
 
-        def coralogix_mcp_config(environment: str, default_environments: str) -> CoralogixMcpConfig | None:
+        def coralogix_mcp_config(
+            environment: str, default_environments: str
+        ) -> CoralogixMcpConfig | None:
             prefix = f"CORALOGIX_{environment.upper()}_MCP"
             legacy_nonprod = environment == "nonprod"
             api_key = get(
@@ -257,7 +271,11 @@ class Config:
                 if legacy_nonprod
                 else get("BIFROST_REMOTE_MCP_BASE_URL", default_coralogix_url)
             )
-            fallback_header = get("CORALOGIX_MCP_API_KEY_HEADER", "x-bf-vk") if legacy_nonprod else "x-bf-vk"
+            fallback_header = (
+                get("CORALOGIX_MCP_API_KEY_HEADER", "x-bf-vk")
+                if legacy_nonprod
+                else "x-bf-vk"
+            )
             return CoralogixMcpConfig(
                 base_url=get(f"{prefix}_BASE_URL", fallback_base_url),
                 api_key=api_key,
@@ -273,13 +291,21 @@ class Config:
                 api_key_header=get(f"{prefix}_API_KEY_HEADER", fallback_header),
                 tool_name=get(
                     f"{prefix}_TOOL_NAME",
-                    get("CORALOGIX_MCP_TOOL_NAME", "query_dataprime") if legacy_nonprod else "query_dataprime",
+                    get("CORALOGIX_MCP_TOOL_NAME", "query_dataprime")
+                    if legacy_nonprod
+                    else "query_dataprime",
                 ),
-                promql_instant_tool_name=get(f"{prefix}_PROMQL_INSTANT_TOOL_NAME", "query_promql_instant"),
-                promql_range_tool_name=get(f"{prefix}_PROMQL_RANGE_TOOL_NAME", "query_promql_range"),
+                promql_instant_tool_name=get(
+                    f"{prefix}_PROMQL_INSTANT_TOOL_NAME", "query_promql_instant"
+                ),
+                promql_range_tool_name=get(
+                    f"{prefix}_PROMQL_RANGE_TOOL_NAME", "query_promql_range"
+                ),
             )
 
-        coralogix_nonprod_mcp = coralogix_mcp_config("nonprod", "dev,qa,pp,preprod,load")
+        coralogix_nonprod_mcp = coralogix_mcp_config(
+            "nonprod", "dev,qa,pp,preprod,load"
+        )
         coralogix_prod_mcp = coralogix_mcp_config("prod", "prod-sgp,prod-mena")
 
         remote_mcp_url = get(
@@ -287,7 +313,9 @@ class Config:
             "https://bifrost-llm-proxy-alb-0.cmd.hotstar-prod.com/mcp",
         )
 
-        def remote_mcp_config(server: str, secret_key: str | None = None) -> RemoteReadOnlyMcpConfig | None:
+        def remote_mcp_config(
+            server: str, secret_key: str | None = None
+        ) -> RemoteReadOnlyMcpConfig | None:
             prefix = f"BIFROST_{server.upper()}_MCP"
             api_key = get(secret_key or f"{prefix}_API_KEY")
             if not api_key:
@@ -298,7 +326,9 @@ class Config:
                 base_url=get(f"{prefix}_BASE_URL", remote_mcp_url),
                 api_key=api_key,
                 api_key_header=get(f"{prefix}_API_KEY_HEADER", "x-bf-vk"),
-                allowed_tools=[item.strip() for item in allowed_tools.split(",") if item.strip()],
+                allowed_tools=[
+                    item.strip() for item in allowed_tools.split(",") if item.strip()
+                ],
             )
 
         github_mcp = remote_mcp_config("github")
@@ -310,9 +340,14 @@ class Config:
             databases=_load_databases(get) if database_enabled else [],
             database_enabled=database_enabled,
             github_pat=get("GITHUB_PAT"),
-            repository_cache_enabled=get("REPOSITORY_CACHE_ENABLED", "true" if get("GITHUB_PAT") else "false").lower()
+            repository_cache_enabled=get(
+                "REPOSITORY_CACHE_ENABLED", "true" if get("GITHUB_PAT") else "false"
+            ).lower()
             in {"true", "1", "yes"},
-            repository_cache_warm_enabled=get("REPOSITORY_CACHE_WARM_ENABLED", "true").lower() in {"true", "1", "yes"},
+            repository_cache_warm_enabled=get(
+                "REPOSITORY_CACHE_WARM_ENABLED", "true"
+            ).lower()
+            in {"true", "1", "yes"},
             repository_cache_warm_max_commits=_bounded_int(
                 get("REPOSITORY_CACHE_WARM_MAX_COMMITS", "16"),
                 default=16,
@@ -334,7 +369,9 @@ class Config:
                 maximum=65536,
                 setting="REPOSITORY_CACHE_WARM_MAX_MIB",
             ),
-            repository_cache_dir=get("REPOSITORY_CACHE_DIR", "/tmp/core-oncall-repositories"),
+            repository_cache_dir=get(
+                "REPOSITORY_CACHE_DIR", "/tmp/core-oncall-repositories"
+            ),
             repository_cache_refresh_seconds=_bounded_int(
                 get("REPOSITORY_CACHE_REFRESH_SECONDS", "300"),
                 default=300,
@@ -342,14 +379,27 @@ class Config:
                 maximum=86400,
                 setting="REPOSITORY_CACHE_REFRESH_SECONDS",
             ),
-            api_port=_bounded_int(get("API_PORT", "8080"), default=8080, minimum=1, maximum=65535, setting="API_PORT"),
+            api_port=_bounded_int(
+                get("API_PORT", "8080"),
+                default=8080,
+                minimum=1,
+                maximum=65535,
+                setting="API_PORT",
+            ),
             metrics_port=_bounded_int(
-                get("METRICS_PORT", "9090"), default=9090, minimum=1, maximum=65535, setting="METRICS_PORT"
+                get("METRICS_PORT", "9090"),
+                default=9090,
+                minimum=1,
+                maximum=65535,
+                setting="METRICS_PORT",
             ),
             postgres=postgres,
             llm=_load_llm(get),
             launchdarkly_sdk_key=get("LAUNCHDARKLY_SDK_KEY", ""),
-            launchdarkly_service_token=get("LAUNCHDARKLY_SERVICE_TOKEN", get("LAUNCHDARKLY_PCOMP_SERVICE_TOKEN", "")),
+            launchdarkly_service_token=get(
+                "LAUNCHDARKLY_SERVICE_TOKEN",
+                get("LAUNCHDARKLY_PCOMP_SERVICE_TOKEN", ""),
+            ),
             rovo_mcp=RovoMcpConfig(
                 base_url=get(
                     "BIFROST_ROVO_MCP_JIRA_BASE_URL",
@@ -359,7 +409,9 @@ class Config:
                     "BIFROST_ROVO_MCP_JIRA_API_KEY",
                     get("BIFROST_ROVO_MCP_API_KEY"),
                 ),
-                confluence_base_url=get("BIFROST_ROVO_MCP_CONFLUENCE_BASE_URL", rovo_url),
+                confluence_base_url=get(
+                    "BIFROST_ROVO_MCP_CONFLUENCE_BASE_URL", rovo_url
+                ),
                 confluence_api_key=get("BIFROST_ROVO_MCP_CONFLUENCE_API_KEY", ""),
             ),
             coralogix_nonprod_mcp=coralogix_nonprod_mcp,
@@ -394,16 +446,31 @@ class Config:
                     if value.strip()
                 ],
             ),
-            knowledge_search_mode=get("KNOWLEDGE_SEARCH_MODE", DEFAULT_KNOWLEDGE_SEARCH_MODE).lower(),
-            token_rate_limit_enabled=get("TOKEN_RATE_LIMIT_ENABLED", "false").lower() in {"true", "1", "yes"},
+            knowledge_search_mode=get(
+                "KNOWLEDGE_SEARCH_MODE", DEFAULT_KNOWLEDGE_SEARCH_MODE
+            ).lower(),
+            token_rate_limit_enabled=get("TOKEN_RATE_LIMIT_ENABLED", "false").lower()
+            in {"true", "1", "yes"},
             rovo_max_calls=_bounded_int(
-                get("ROVO_MAX_CALLS", "0"), default=0, minimum=0, maximum=10000, setting="ROVO_MAX_CALLS",
+                get("ROVO_MAX_CALLS", "0"),
+                default=0,
+                minimum=0,
+                maximum=10000,
+                setting="ROVO_MAX_CALLS",
             ),
             sql_max_calls=_bounded_int(
-                get("SQL_MAX_CALLS", "0"), default=0, minimum=0, maximum=10000, setting="SQL_MAX_CALLS",
+                get("SQL_MAX_CALLS", "0"),
+                default=0,
+                minimum=0,
+                maximum=10000,
+                setting="SQL_MAX_CALLS",
             ),
             url_fetch_max_calls=_bounded_int(
-                get("URL_FETCH_MAX_CALLS", "0"), default=0, minimum=0, maximum=10000, setting="URL_FETCH_MAX_CALLS",
+                get("URL_FETCH_MAX_CALLS", "0"),
+                default=0,
+                minimum=0,
+                maximum=10000,
+                setting="URL_FETCH_MAX_CALLS",
             ),
             agent_max_turns=_bounded_int(
                 get("AGENT_MAX_TURNS", "24"),
@@ -413,8 +480,8 @@ class Config:
                 setting="AGENT_MAX_TURNS",
             ),
             investigation_max_input_tokens=_bounded_int(
-                get("INVESTIGATION_MAX_INPUT_TOKENS", "1200000"),
-                default=1_200_000,
+                get("INVESTIGATION_MAX_INPUT_TOKENS", "2000000"),
+                default=2_000_000,
                 minimum=0,
                 maximum=10_000_000,
                 setting="INVESTIGATION_MAX_INPUT_TOKENS",
@@ -427,11 +494,18 @@ class Config:
                 setting="COLLABORATION_MAX_ROUNDS",
             ),
             core_max_tasks=_bounded_int(
-                get("CORE_MAX_TASKS", "4"), default=4, minimum=1, maximum=9, setting="CORE_MAX_TASKS",
+                get("CORE_MAX_TASKS", "4"),
+                default=4,
+                minimum=1,
+                maximum=9,
+                setting="CORE_MAX_TASKS",
             ),
             core_max_parallel_agents=_bounded_int(
                 get("CORE_MAX_PARALLEL_AGENTS", "3"),
-                default=3, minimum=1, maximum=9, setting="CORE_MAX_PARALLEL_AGENTS",
+                default=3,
+                minimum=1,
+                maximum=9,
+                setting="CORE_MAX_PARALLEL_AGENTS",
             ),
         )
 
@@ -450,7 +524,10 @@ class Config:
 
         applied = 0
         for attr_name, value in overrides.items():
-            if not isinstance(attr_name, str) or attr_name not in _LLM_MODEL_ID_FIELD_SET:
+            if (
+                not isinstance(attr_name, str)
+                or attr_name not in _LLM_MODEL_ID_FIELD_SET
+            ):
                 logger.warning(
                     "[config] rejected LaunchDarkly LLM override key=%s: not allowlisted",
                     repr(attr_name)[:80],

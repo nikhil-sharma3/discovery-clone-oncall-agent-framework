@@ -35,20 +35,32 @@ dashboard variable query, known-good query pattern or a narrowly scoped PromQL
 probe. Do not repeat several metadata calls for the same labels after the provider
 has failed unless the error identifies a fixable argument. Validate the metric and
 labels with a short, low-cardinality query before expanding the time range or
-grouping. For range queries, calculate the expected evaluations per series first
-and keep them below the 5,000-point limit; increase step or split time windows
-when needed. Preserve successful query outputs and proceed with them when a later
-query fails; report the failed check separately from evidence that did succeed.
+grouping. Never retry a rejected query unchanged: use the error to identify what
+must change, then record the corrected query and resulting coverage.
+
+For range queries, calculate the expected evaluations per series (including both
+endpoints) and keep them at or below the 5,000-point limit. If the point limit is
+exceeded, increase the step or split the requested interval into adjacent bounded
+windows; query every window needed to cover the requested history, in small batches
+when useful, then combine results chronologically and report any gaps. Keep the
+metric, confirmed labels, step and aggregation consistent between windows. If a
+backend rejects a query for lacking temporal reduction, add a semantically
+appropriate PromQL range function (for example `avg_over_time` for typical values
+or `max_over_time` for peaks) with a lookback compatible with the evaluation step;
+do not just increase the step or resend the selector unchanged.
 
 When a historical query fails with a total-series-analysis limit, a larger step
-alone will not fix the selector's scan cost. Narrow with confirmed service,
-datacenter, container, fleet or workload labels, or reduce the time window. Try
-one materially narrower query; if no reliable selector is known, preserve the
-successful trend and report the limit instead of cycling through similar broad
-queries. For regression correlation, collect the minimum useful memory trend and
-replica/traffic context, then allow the independent deployment-history check to
-proceed; do not block it on finding a unique fleet when telemetry only supports a
-bounded set of candidates.
+alone will not fix the selector's scan cost. First narrow with confirmed service,
+datacenter, container, fleet or workload labels. If the required selector is
+already correct or the backend still rejects it, split the requested time range
+into contiguous smaller windows and retry each window with the same selector;
+halve rejected windows until they succeed, then continue across the full requested
+period. Do not retry the same broad range, stop after one successful chunk, or
+silently treat missing chunks as zero. Preserve successful chunks and report the
+exact covered intervals and any remaining gaps. For regression correlation,
+collect the minimum useful memory trend and replica/traffic context, then allow
+the independent deployment-history check to proceed; do not block it on finding a
+unique fleet when telemetry only supports a bounded set of candidates.
 
 Use metric/label/field discovery to resolve unknown values before expensive queries.
 Replace Grafana variables with confirmed values and an appropriate rate window;

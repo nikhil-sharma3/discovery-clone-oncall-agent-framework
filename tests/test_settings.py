@@ -22,9 +22,17 @@ class SettingsTests(unittest.TestCase):
         self.addCleanup(settings.read_config.cache_clear)
 
     def test_default_yaml_wins_over_nonsecret_environment(self):
-        (self.root / "default.yaml").write_text("API_PORT: 8181\nDATABASE_ENABLED: false\nAGENT_MAX_TURNS: 32\n")
+        (self.root / "default.yaml").write_text(
+            "API_PORT: 8181\nDATABASE_ENABLED: false\nAGENT_MAX_TURNS: 32\n"
+        )
         with patch.dict(
-            os.environ, {"API_PORT": "9999", "DATABASE_ENABLED": "true", "GITHUB_PAT": "secret-from-env"}, clear=True
+            os.environ,
+            {
+                "API_PORT": "9999",
+                "DATABASE_ENABLED": "true",
+                "GITHUB_PAT": "secret-from-env",
+            },
+            clear=True,
         ):
             config = Config.load()
         self.assertEqual(config.api_port, 8181)
@@ -32,8 +40,19 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(config.agent_max_turns, 32)
         self.assertEqual(config.github_pat, "secret-from-env")
 
+    def test_investigation_budget_defaults_to_two_million_tokens(self):
+        (self.root / "default.yaml").write_text("")
+        with patch.dict(os.environ, {}, clear=True):
+            config = Config.load()
+        self.assertEqual(config.investigation_max_input_tokens, 2_000_000)
+
     def test_secret_keys_are_rejected_even_when_empty(self):
-        for key in ["GITHUB_PAT", "BIFROST_LLM_API_KEY", "SLACK_BOT_TOKEN", "HIVE_CDN_DEV"]:
+        for key in [
+            "GITHUB_PAT",
+            "BIFROST_LLM_API_KEY",
+            "SLACK_BOT_TOKEN",
+            "HIVE_CDN_DEV",
+        ]:
             with self.subTest(key=key):
                 settings.read_config.cache_clear()
                 (self.root / "default.yaml").write_text(f'{key}: ""\n')
