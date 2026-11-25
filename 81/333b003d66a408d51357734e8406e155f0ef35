@@ -1,0 +1,31 @@
+tests/test_settings.py
+  s_d64d842862b242::t_f168d3c6fb2ff9 43,47
+src/agents/tools/coralogix_tools.py
+  s_d64d842862b242::t_4406d89275c4e9 208-209
+configs/default.yaml
+  s_d64d842862b242::t_18ce9af0a0a796 55
+src/config.py
+  s_d64d842862b242::t_b765c3bcb33941 222,483-484
+src/agents/context/coralogix.md
+  s_d64d842862b242::t_43d921dd06fa2e 41-49
+README.md
+  s_d64d842862b242::t_a0735008956d22 68
+tests/test_coralogix_agent.py
+  s_d64d842862b242::t_ad676cd137ef55 74
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "81333b003d66a408d51357734e8406e155f0ef35",
+  "prompts": {},
+  "sessions": {
+    "s_d64d842862b242": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1e91c-299b-7211-8163-1c56254bbfb0",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
