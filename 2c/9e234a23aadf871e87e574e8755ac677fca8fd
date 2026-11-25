@@ -1,0 +1,35 @@
+src/config.py
+  s_d64d842862b242::t_eaea6da9a1a0f5 216,416-417
+src/agents/context/coralogix.md
+  s_d64d842862b242::t_83b66490043261 38-50,53-63
+src/agents/tools/coralogix_tools.py
+  s_d64d842862b242::t_97efa2e1a7f2fc 194-197
+  s_d64d842862b242::t_38d600e5adc49f 91
+  s_d64d842862b242::t_c3fab76567d5d9 198-200
+README.md
+  s_d64d842862b242::t_c7f412e8ff8410 68
+configs/default.yaml
+  s_d64d842862b242::t_0bfdd531bf31f4 55
+tests/test_settings.py
+  s_d64d842862b242::t_889743a71ad4ac 35,37-40
+  s_d64d842862b242::t_5d8f7d5475858d 36
+tests/test_coralogix_agent.py
+  s_d64d842862b242::t_1182f06c920250 55
+  s_d64d842862b242::t_fa5041e19c02d7 52-54
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "2c9e234a23aadf871e87e574e8755ac677fca8fd",
+  "prompts": {},
+  "sessions": {
+    "s_d64d842862b242": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1e91c-299b-7211-8163-1c56254bbfb0",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
