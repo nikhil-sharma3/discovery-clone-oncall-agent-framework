@@ -33,6 +33,7 @@ from src.agents.tools.gql_context import create_gql_context_tools
 from src.agents.tools.hive_schema import create_hive_schema_tools
 from src.agents.tools.launchdarkly_tools import create_launchdarkly_tools
 from src.agents.tools.layout_context import create_layout_context_tools
+from src.agents.tools.knowledge_search import search_agentic, search_vector
 from src.agents.tools.native_sql_tools import create_native_sql_tools
 from src.agents.tools.python_execution import create_python_execution_tools
 from src.agents.tools.pcomp_context import create_pcomp_context_tools
@@ -82,6 +83,26 @@ _NON_EVIDENCE_TOOLS = {
 }
 
 
+def _normalize_knowledge_queries(queries: list[str]) -> list[str]:
+    normalized = []
+    for query in queries:
+        value = " ".join(str(query or "").split())[-4_000:]
+        if value and value not in normalized:
+            normalized.append(value)
+    return normalized
+
+
+def _learning_ids_from_context(result: str) -> dict[str, str]:
+    known: dict[str, str] = {}
+    title = "(untitled learning)"
+    for line in result.splitlines():
+        if line.startswith("## "):
+            title = line[3:].strip()
+        elif line.startswith("learning_id: "):
+            known[line.removeprefix("learning_id: ").strip()] = title
+    return known
+
+
 class AgentTeam:
     def __init__(
         self,
@@ -93,6 +114,8 @@ class AgentTeam:
     ):
         self._config = config
         self._memory_enabled = memory_db is not None
+        self._memory_db = memory_db
+        self._llm = llm
         self._repository_cache = None
         self._repository_sync = None
         self._revision_warmer = None
@@ -236,6 +259,40 @@ class AgentTeam:
             self._repository_cache is not None,
         )
 
+    def search_approved_learnings(
+        self, queries: list[str]
+    ) -> tuple[str, dict[str, str]]:
+        """Retrieve approved reusable knowledge once for the whole investigation."""
+        if not self._memory_enabled or not self._memory_db:
+            return "", {}
+        normalized = _normalize_knowledge_queries(queries)
+        if not normalized:
+            return "", {}
+        try:
+            result = self._search_approved_learnings(normalized)
+        except Exception as exc:
+            logger.warning(
+                "[agent_team] automatic approved-knowledge search failed: %s", exc
+            )
+            return "", {}
+        if not result or result.startswith(
+            ("No approved knowledge", "No relevant learnings")
+        ):
+            return "", {}
+        return result, _learning_ids_from_context(result)
+
+    def _search_approved_learnings(self, queries: list[str]) -> str:
+        if self._config.knowledge_search_mode == "agentic":
+            return search_agentic(
+                self._memory_db,
+                self._llm,
+                queries,
+                5,
+                None,
+                picker_model_id=self._config.llm.knowledge_model_id,
+            )
+        return search_vector(self._memory_db, queries, 5, None)
+
     def prepare_tool_selection(self, query: str) -> dict[str, set[str]]:
         """Initialize a small surface; discover_tools can activate any other permitted tool."""
         selection: dict[str, set[str]] = {}
@@ -311,8 +368,10 @@ class AgentTeam:
                 ctx.context.request_state
             ),
             tool_description=(
-                "Use Knowledge only for approved learnings, documentation, "
-                "runbooks, or ownership. Do not use it for code, configuration, "
+                "Approved learnings are searched automatically at investigation "
+                "start and shared in context; do not delegate just to repeat that "
+                "search. Use Knowledge for documentation, runbooks, or ownership. "
+                "Do not use it for code, configuration, "
                 "flag-key, or deployment lookups; use Sourcebot/GitHub/Harness. "
                 "If those direct tools are unavailable, report that instead of "
                 "substituting an Atlassian search."
@@ -381,6 +440,7 @@ class AgentTeam:
         tool_calls: list[dict],
         *,
         user_statements: list[str] | None = None,
+        shared_findings: list[dict] | None = None,
     ) -> None:
         if not self._memory_enabled:
             logger.info("[learning] review skipped: database persistence is disabled")
@@ -402,6 +462,7 @@ class AgentTeam:
             tool_calls=tool_calls,
             evidence_tools=evidence_tools,
             user_statements=user_statements or [],
+            shared_findings=shared_findings or [],
         )
 
     def get_tools_info(self) -> list:

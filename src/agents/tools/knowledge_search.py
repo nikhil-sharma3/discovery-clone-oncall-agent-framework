@@ -22,6 +22,8 @@ def _render_learning(
     metadata = [f"learning_id: {learning.get('memory_id')}"]
     if learning.get("category"):
         metadata.append(f"category: {learning['category']}")
+    if learning.get("when_to_use"):
+        metadata.append(f"when_to_use: {learning['when_to_use']}")
     if similarity is not None:
         metadata.append(f"similarity: {similarity:.2f}")
     if learning.get("graph_related"):
@@ -35,6 +37,19 @@ def _render_learning(
         f"## {learning.get('title') or '(untitled learning)'}\n"
         + "\n".join(metadata)
         + f"\n\n{body}"
+    )
+
+
+def format_approved_learning_context(request_state: dict[str, Any]) -> str:
+    """Render start-of-investigation knowledge as guidance, never live evidence."""
+    context = request_state.get("_approved_learning_context")
+    if not isinstance(context, str) or not context.strip():
+        return ""
+    return (
+        "Approved reusable knowledge retrieved at investigation start "
+        "(use as leads; do not repeat the same memory search; verify "
+        "revision-sensitive code and live state against current sources):\n"
+        + context.strip()
     )
 
 

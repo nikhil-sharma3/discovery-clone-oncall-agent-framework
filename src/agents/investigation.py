@@ -66,7 +66,7 @@ class InvestigationInput(BaseModel):
         max_length=120,
         description="Optional task description; never a behavior gate.",
     )
-    checks: list[EvidenceCheck] = Field(min_length=1, max_length=6)
+    checks: list[EvidenceCheck] = Field(min_length=1, max_length=12)
 
 
 class EvidenceReadInput(BaseModel):
@@ -110,7 +110,7 @@ class SharedFindingInput(BaseModel):
 
 
 class UpdateSharedFindingsInput(BaseModel):
-    findings: list[SharedFindingInput] = Field(min_length=1, max_length=6)
+    findings: list[SharedFindingInput] = Field(min_length=1, max_length=12)
 
 
 class ReadSharedFindingsInput(BaseModel):
@@ -273,8 +273,11 @@ def create_investigation_tools() -> list[ToolDef]:  # noqa: C901
         ledger = run.request_state.setdefault("_investigations", {})
         previous = {item["id"]: item for item in ledger.get(role, {}).get("checks", [])}
         previous.update({item["id"]: item for item in checks})
-        if len(previous) > 8:
-            return "Error: keep at most eight material checks; update existing IDs rather than expanding the investigation."
+        if len(previous) > 16:
+            return (
+                "Error: keep at most sixteen material checks per agent; update "
+                "existing IDs rather than expanding the investigation."
+            )
         ledger[role] = {
             "question_type": question_type,
             "checks": list(previous.values()),
@@ -321,7 +324,7 @@ def create_investigation_tools() -> list[ToolDef]:  # noqa: C901
         ToolDef(
             name="update_investigation",
             description=(
-                "Track 2–6 material evidence checks for your "
+                "Track up to 12 material evidence checks for your "
                 "task. Start with open checks; update the "
                 "same IDs as evidence arrives or a "
                 "dependency/override is discovered. Do not "

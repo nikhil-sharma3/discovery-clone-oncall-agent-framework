@@ -15,6 +15,7 @@ from src.agents.investigation import (
 from src.agents.prompts import strip_tool_limits
 from src.agents.response_formatter import parse_response_envelope
 from src.agents.shared_findings import format_shared_findings
+from src.agents.tools.knowledge_search import format_approved_learning_context
 from src.config import Config
 from src.llm.agent_runtime import run_agent, run_agent_in_event_loop
 from src.llm.async_runner import run_async
@@ -71,6 +72,8 @@ class ServiceAgent:
         """CORE reconciles team evidence, closes material gaps, and writes the answer."""
         message = (
             f"Original user question:\n{ctx.query}\n\n"
+            + format_approved_learning_context(ctx.request_state)
+            + "\n\n"
             + completed_investigation_findings(ctx.request_state)
             + f"\n\nTeam findings:\n{draft}\n\n"
             + self._format_tool_log(ctx.tool_calls_log)
@@ -147,6 +150,8 @@ class ServiceAgent:
         """Let CORE investigate plan-shaping gaps, then produce the initial task tree."""
         message = (
             f"Original user question and thread context:\n{ctx.query}\n\n"
+            + format_approved_learning_context(ctx.request_state)
+            + "\n\n"
             + format_shared_findings(ctx.request_state)
             + "\n\n"
             "Shared evidence checklist (reuse it; do not repeat completed checks):\n"
@@ -194,6 +199,8 @@ class ServiceAgent:
                 )
             )
         parts.append(f"Original user question:\n{ctx.query}")
+        if learning_context := format_approved_learning_context(ctx.request_state):
+            parts.append(learning_context)
         parts.append(format_shared_findings(ctx.request_state))
         parts.append(
             "Evidence checklist (reuse and update, never restart):\n"

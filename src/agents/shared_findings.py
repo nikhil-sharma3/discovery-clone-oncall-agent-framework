@@ -8,7 +8,7 @@ import threading
 from datetime import datetime, timezone
 from typing import Any
 
-MAX_SHARED_FINDINGS = 16
+MAX_SHARED_FINDINGS = 32
 _lock = threading.RLock()
 
 

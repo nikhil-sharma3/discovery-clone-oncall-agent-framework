@@ -17,18 +17,18 @@ class FollowupNote(BaseModel):
     observed_at: str = Field(max_length=50)
     agent: str = Field(max_length=50)
     status: str = Field(max_length=50)
-    checks: list[dict] = Field(max_length=12)
+    checks: list[dict] = Field(max_length=24)
     source_revisions: list[dict] = Field(max_length=12)
     source_files: list[dict] = Field(max_length=12)
-    shared_findings: list[dict] = Field(default_factory=list, max_length=16)
+    shared_findings: list[dict] = Field(default_factory=list, max_length=32)
     scope: str = Field(default="", max_length=200)
     truncated: bool = False
 
 
 def validated_note(value):
     note = FollowupNote.model_validate(value).model_dump()
-    if len(json.dumps(note)) > 8000:
-        raise ValueError("Investigation context exceeds 8000 characters")
+    if len(json.dumps(note)) > 32000:
+        raise ValueError("Investigation context exceeds 32000 characters")
     return note
 
 
@@ -71,17 +71,17 @@ def investigation_note(ctx):
         "status": "complete"
         if all(check.get("status") == "checked" for check in checks)
         else "in_progress",
-        "checks": checks[:12],
+        "checks": checks[:24],
         "source_revisions": revisions[:12],
         "source_files": files[:12],
-        "shared_findings": findings[:16],
+        "shared_findings": findings[:32],
         "scope": str(
             ctx.request_state.get("_runtime_scope", {}).get("environment", "")
         )[:200],
-        "truncated": len(checks) > 12
+        "truncated": len(checks) > 24
         or len(revisions) > 12
         or len(files) > 12
-        or len(findings) > 16,
+        or len(findings) > 32,
     }
     # Never silently drop findings to fit a summary. Leave the full message in use.
     try:

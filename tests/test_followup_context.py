@@ -101,7 +101,7 @@ class FollowupContextTests(unittest.TestCase):
                             "content": "old",
                             "investigation_context": {
                                 **context_note(),
-                                "checks": [{"large": "x" * 9000}],
+                                "checks": [{"large": "x" * 33000}],
                             },
                         }
                     ],
@@ -164,6 +164,37 @@ class FollowupContextTests(unittest.TestCase):
         self.assertIn("auth-flow", query)
         self.assertIn("validator", query)
         self.assertEqual(thread_shared_findings(history), [finding])
+
+    def test_followup_note_preserves_expanded_findings_and_checklist(self):
+        findings = {
+            f"finding-{index}": {
+                "id": f"finding-{index}",
+                "status": "inference",
+                "finding": f"Compact finding {index}.",
+            }
+            for index in range(32)
+        }
+        checks = [
+            {"id": f"check-{index}", "status": "open", "question": "Review."}
+            for index in range(24)
+        ]
+        note = investigation_note(
+            SimpleNamespace(
+                request_state={
+                    "_investigations": {"core": {"checks": checks}},
+                    "_shared_findings": {"version": 1, "items": findings},
+                },
+                agent_role="core",
+                verifications=[],
+            )
+        )
+        self.assertIsNotNone(note)
+        self.assertEqual(len(note["checks"]), 24)
+        self.assertEqual(len(note["shared_findings"]), 32)
+        history = [
+            {"role": "assistant", "content": "summary", "investigation_context": note}
+        ]
+        self.assertEqual(len(thread_shared_findings(history)), 32)
 
     def test_slack_notes_are_bounded_expire_and_are_isolated_by_thread(self):
         clock = [0]

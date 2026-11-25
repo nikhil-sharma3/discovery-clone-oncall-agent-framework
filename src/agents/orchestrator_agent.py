@@ -13,7 +13,7 @@ from src.agents.db_registry import DBRegistry
 from src.agents.learning_refinement import refine_learning as run_learning_refinement
 from src.agents.query_result import QueryResult
 from src.agents.research_policy import allows_external_documentation
-from src.agents.shared_findings import restore_shared_findings
+from src.agents.shared_findings import restore_shared_findings, shared_findings
 from src.agents.thread_context import investigation_note
 from src.config import Config
 from src.integrations.mcp_auth import append_authentication_note, authentication_notes
@@ -196,6 +196,19 @@ class OrchestratorAgent:
                     "orchestrator": True,
                 },
             )
+        report_progress(
+            progress_callback,
+            "knowledge_search",
+            "Searching approved reusable knowledge",
+        )
+        knowledge_queries = [*(user_statements or [])[-3:], query]
+        learning_search = getattr(self._team, "search_approved_learnings", None)
+        learning_context, known_learnings = (
+            learning_search(knowledge_queries) if learning_search else ("", {})
+        )
+        if learning_context:
+            ctx.request_state["_approved_learning_context"] = learning_context
+            ctx.request_state.setdefault("known_learnings", {}).update(known_learnings)
         selections = ctx.request_state.setdefault("_mcp_tool_selection", {})
         for scope, initial in self._team.prepare_tool_selection(query).items():
             selections.setdefault(scope, set()).update(initial)
@@ -239,6 +252,7 @@ class OrchestratorAgent:
                     user_statements=ctx.request_state.get(
                         "_learning_user_statements", []
                     ),
+                    shared_findings=shared_findings(ctx.request_state),
                 )
             except Exception as exc:
                 logger.warning(

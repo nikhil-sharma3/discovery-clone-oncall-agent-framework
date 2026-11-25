@@ -605,6 +605,81 @@ class SharedFindingsTests(unittest.TestCase):
         finally:
             current_request_context.reset(token)
 
+    def test_shared_findings_pad_accepts_32_entries_in_batched_updates(self):
+        tool = {item.name: item for item in create_investigation_tools()}[
+            "update_shared_findings"
+        ]
+        run = AgentRunContext(request_state={"agent_role": "core"})
+        token = current_request_context.set(run)
+        try:
+            for start, count in ((0, 12), (12, 12), (24, 8)):
+                findings = [
+                    {
+                        "id": f"finding-{index}",
+                        "status": "inference",
+                        "finding": f"Compact finding {index}.",
+                    }
+                    for index in range(start, start + count)
+                ]
+                response = tool.invoke({"findings": findings})
+                self.assertNotIn("Error:", response)
+
+            response = tool.invoke(
+                {
+                    "findings": [
+                        {
+                            "id": "finding-over-limit",
+                            "status": "open",
+                            "finding": "This must exceed the pad limit.",
+                        }
+                    ]
+                }
+            )
+            self.assertIn("at most 32 entries", response)
+            self.assertEqual(len(run.request_state["_shared_findings"]["items"]), 32)
+        finally:
+            current_request_context.reset(token)
+
+    def test_investigation_checklist_accepts_16_checks_per_agent(self):
+        tool = {item.name: item for item in create_investigation_tools()}[
+            "update_investigation"
+        ]
+        run = AgentRunContext(request_state={"agent_role": "core"})
+        token = current_request_context.set(run)
+        try:
+            for start, count in ((0, 12), (12, 4)):
+                response = tool.invoke(
+                    {
+                        "checks": [
+                            {
+                                "id": f"check-{index}",
+                                "question": f"Check {index}.",
+                                "status": "open",
+                            }
+                            for index in range(start, start + count)
+                        ]
+                    }
+                )
+                self.assertNotIn("Error:", response)
+
+            response = tool.invoke(
+                {
+                    "checks": [
+                        {
+                            "id": "check-over-limit",
+                            "question": "This must exceed the checklist limit.",
+                            "status": "open",
+                        }
+                    ]
+                }
+            )
+            self.assertIn("at most sixteen material checks", response)
+            self.assertEqual(
+                len(run.request_state["_investigations"]["core"]["checks"]), 16
+            )
+        finally:
+            current_request_context.reset(token)
+
     def test_prior_thread_findings_are_restored_into_shared_read_tool(self):
         finding = {
             "id": "auth-flow",

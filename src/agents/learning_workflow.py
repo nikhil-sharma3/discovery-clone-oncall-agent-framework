@@ -29,6 +29,30 @@ _NON_EVIDENCE_TOOLS = {
 _MAX_LEARNING_EVIDENCE = 16
 _MAX_LEARNING_INPUT_CHARS = 4_000
 _MAX_LEARNING_OUTPUT_CHARS = 2_400
+_MAX_SHARED_FINDING_CHARS = 16_000
+
+
+def _learning_shared_findings(findings: list[dict] | None) -> list[dict]:
+    """Pass a bounded candidate index to learning review without treating it as proof."""
+    compact = []
+    for finding in (findings or [])[:32]:
+        if not isinstance(finding, dict):
+            continue
+        item = {
+            "id": str(finding.get("id", ""))[:100],
+            "status": str(finding.get("status", "unreviewed"))[:40],
+            "finding": str(finding.get("finding", ""))[:400],
+            "sources": [str(value)[:100] for value in finding.get("sources", [])[:4]],
+            "evidence_tools": [
+                str(value)[:100] for value in finding.get("evidence_tools", [])[:4]
+            ],
+            "carried_forward": bool(finding.get("carried_forward")),
+        }
+        candidate = [*compact, item]
+        if len(json.dumps(candidate, ensure_ascii=False)) > _MAX_SHARED_FINDING_CHARS:
+            break
+        compact.append(item)
+    return compact
 
 
 def _has_pinned_code_read(evidence: list[dict]) -> bool:
@@ -189,8 +213,10 @@ async def _review_learning(
     evidence: list[dict],
     user_statements: list[str],
     code_was_read: bool,
+    shared_findings: list[dict] | None = None,
 ) -> None:
     query, solution = query[:2000], solution[:4000]
+    learning_findings = _learning_shared_findings(shared_findings)
     context = AgentRunContext(
         request_state={
             "_learning_evidence": evidence,
@@ -279,6 +305,13 @@ async def _review_learning(
                 "unsupported speculation or hedge-only conclusions presented as facts. Do not search "
                 "documentation or call other tools; exact "
                 "duplicate facts are checked safely by save_learning.\n\n"
+                "Shared findings pad (candidate index; summaries are not source evidence):\n"
+                f"{json.dumps(learning_findings, ensure_ascii=False)}\n\n"
+                "Review these candidates alongside the final answer. Propose reusable findings supported by "
+                "the successful source evidence or exact user statements below; never cite the pad summary "
+                "as proof. Do not present open, unreviewed, or carried-forward findings as current facts "
+                "without matching current evidence. Keep service-specific names and technical scope in the "
+                "fact, and keep when_to_use reusable across investigations.\n\n"
                 + (
                     "Successful repository_read_files and cached repository_search results include a resolved "
                     "40-character commit. Inspect those exact source lines for at least one durable code clue and, "
@@ -345,9 +378,11 @@ def schedule_learning_review(
     tool_calls: list[dict],
     evidence_tools: set[str],
     user_statements: list[str] | None = None,
+    shared_findings: list[dict] | None = None,
 ) -> None:
     evidence = _successful_evidence(tool_calls, evidence_tools)
-    if not evidence and not user_statements:
+    learning_findings = _learning_shared_findings(shared_findings)
+    if not evidence and not user_statements and not learning_findings:
         logger.info(
             "[learning] review skipped: no successful source evidence matched the available tools"
         )
@@ -360,6 +395,7 @@ def schedule_learning_review(
         evidence,
         user_statements or [],
         _has_pinned_code_read(evidence),
+        learning_findings,
     )
     try:
         submit_async(review)

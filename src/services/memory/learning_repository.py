@@ -188,6 +188,9 @@ class LearningRepository(PostgresMemoryRepository):
                     AgentMemory.question,
                     AgentMemory.content,
                     AgentMemory.context_type,
+                    AgentMemory.metadata_json["when_to_use"].astext.label(
+                        "when_to_use"
+                    ),
                     similarity,
                 )
                 .where(*filters)
@@ -201,6 +204,7 @@ class LearningRepository(PostgresMemoryRepository):
                 "title": row.question,
                 "content": row.content,
                 "category": row.context_type,
+                "when_to_use": row.when_to_use or "",
                 "similarity": float(row.similarity),
             }
             for row in rows
@@ -302,6 +306,7 @@ class LearningRepository(PostgresMemoryRepository):
                     "title": row.question,
                     "content": row.content,
                     "category": row.context_type,
+                    "when_to_use": (row.metadata_json or {}).get("when_to_use", ""),
                     "similarity": 0.0,
                     "graph_entities": matched,
                     "graph_related": True,
