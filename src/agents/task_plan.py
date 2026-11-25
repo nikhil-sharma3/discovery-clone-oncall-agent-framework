@@ -324,6 +324,7 @@ def _preload_task_provider_tools(
             if mcp_provider_for_tool(str(tool.name)) == provider
             and knowledge_source_enabled(str(tool.name), state)
             and str(tool.name) not in state.get("_mcp_blocked_tools", set())
+            and _tool_matches_task_environment(str(tool.name), provider, query)
         ]
         if provider in {"harness", "eks"}:
             preferred = (
@@ -367,3 +368,22 @@ def _preload_task_provider_tools(
             }
         )
     return selected
+
+
+def _tool_matches_task_environment(name: str, provider: str, task: str) -> bool:
+    if provider != "coralogix":
+        return True
+    normalized_name = name.casefold()
+    normalized_task = task.casefold()
+    production = any(
+        term in normalized_task for term in ("production", "prod-", "prod_", " sgp")
+    )
+    nonproduction = any(
+        term in normalized_task
+        for term in ("nonprod", "non-prod", "preprod", "pre-prod", "staging", "qa")
+    )
+    if production and not nonproduction:
+        return "_prod_" in normalized_name
+    if nonproduction and not production:
+        return "_nonprod_" in normalized_name
+    return True

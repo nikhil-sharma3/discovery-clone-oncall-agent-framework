@@ -1,5 +1,9 @@
 """A shared research spending stop, independent of the disabled hourly limiter."""
 
+import asyncio
+from collections.abc import Awaitable, Callable
+from typing import TypeVar
+
 from agents.exceptions import MaxTurnsExceeded
 
 from src.llm.run_context import current_request_context
@@ -8,6 +12,33 @@ from src.services.llm.token_tracker import get_token_tracker
 
 class InvestigationBudgetExceeded(MaxTurnsExceeded):
     pass
+
+
+T = TypeVar("T")
+
+
+async def run_with_investigation_budget(
+    tools: list, request: Callable[[], Awaitable[T]]
+) -> T:
+    """Serialize budgeted model requests so parallel agents cannot race past the cap."""
+    run = current_request_context.get(None)
+    tracker = get_token_tracker()
+    if run is None or tracker is None or not tools:
+        return await request()
+    state = run.request_state
+    lock = state.setdefault("_investigation_model_lock", asyncio.Lock())
+    async with lock:
+        state.setdefault(
+            "_investigation_budget_reserved_input_tokens",
+            tracker.get_totals().get("total_input_tokens", 0),
+        )
+        check_investigation_budget(tools)
+        response = await request()
+        usage = getattr(response, "raw_usage", None) or {}
+        state["_investigation_budget_reserved_input_tokens"] += int(
+            usage.get("input_tokens") or 0
+        )
+        return response
 
 
 def check_investigation_budget(tools: list) -> None:
@@ -22,7 +53,11 @@ def check_investigation_budget(tools: list) -> None:
     if state.get("_core_collating") and not run.active_agents:
         return
     maximum = state.get("_investigation_max_input_tokens", 0)
-    if maximum and tracker.get_totals().get("total_input_tokens", 0) >= maximum:
+    used = max(
+        tracker.get_totals().get("total_input_tokens", 0),
+        int(state.get("_investigation_budget_reserved_input_tokens", 0) or 0),
+    )
+    if maximum and used >= maximum:
         state["_research_budget_exhausted"] = True
         raise InvestigationBudgetExceeded(
             f"The investigation research budget ({maximum} cumulative input tokens) was reached. "

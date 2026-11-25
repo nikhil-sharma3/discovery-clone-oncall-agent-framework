@@ -2,14 +2,21 @@
 
 from __future__ import annotations
 
+import re
+
 from src.agents.investigation import failed_call
 from src.agents.tool_selection import mcp_provider_for_tool
 
 
 def required_evidence_providers(query: str, agent_role: str | None = None) -> set[str]:
     text = query.casefold()
+    # Cluster identifiers such as hs-eks-prod-api-apse1 contain provider-like
+    # words; remove them before interpreting the task's explicit source request.
+    source_text = re.sub(r"\bhs-eks-[a-z0-9-]+\b", " ", text)
     providers = {
-        provider for provider in ("harness", "coralogix", "eks") if provider in text
+        provider
+        for provider in ("harness", "coralogix", "eks")
+        if re.search(rf"\b{provider}\b", source_text)
     }
     if agent_role == "coralogix":
         providers.add("coralogix")

@@ -1,3 +1,4 @@
+import asyncio
 import json
 import unittest
 from types import SimpleNamespace
@@ -24,6 +25,7 @@ from src.llm.evidence_compaction import compact_model_input, evidence_slice
 from src.llm.investigation_budget import (
     InvestigationBudgetExceeded,
     check_investigation_budget,
+    run_with_investigation_budget,
 )
 from src.llm.run_context import AgentRunContext, current_request_context
 
@@ -558,6 +560,48 @@ class ResearchBudgetTests(unittest.TestCase):
             self.assertTrue(run.request_state["_research_budget_exhausted"])
         finally:
             current_request_context.reset(token)
+
+    def test_parallel_model_requests_cannot_race_past_shared_budget(self):
+        async def scenario():
+            run = AgentRunContext(
+                request_state={"_investigation_max_input_tokens": 100}
+            )
+            token = current_request_context.set(run)
+            totals = {"total_input_tokens": 0}
+            calls = 0
+            first_started = asyncio.Event()
+            release_first = asyncio.Event()
+
+            async def request():
+                nonlocal calls
+                calls += 1
+                first_started.set()
+                await release_first.wait()
+                return SimpleNamespace(raw_usage={"input_tokens": 100})
+
+            try:
+                with patch(
+                    "src.llm.investigation_budget.get_token_tracker",
+                    return_value=SimpleNamespace(get_totals=lambda: totals),
+                ):
+                    first = asyncio.create_task(
+                        run_with_investigation_budget(["repository_search"], request)
+                    )
+                    await first_started.wait()
+                    second = asyncio.create_task(
+                        run_with_investigation_budget(["repository_search"], request)
+                    )
+                    await asyncio.sleep(0)
+                    self.assertEqual(calls, 1)
+                    release_first.set()
+                    await first
+                    with self.assertRaises(InvestigationBudgetExceeded):
+                        await second
+                    self.assertEqual(calls, 1)
+            finally:
+                current_request_context.reset(token)
+
+        asyncio.run(scenario())
 
 
 class SharedFindingsTests(unittest.TestCase):

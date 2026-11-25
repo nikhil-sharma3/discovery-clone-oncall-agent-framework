@@ -491,13 +491,14 @@
 
       function compactToolCall(call) {
         const output = typeof call.output === "string" ? call.output : JSON.stringify(call.output ?? "");
+        const preserveFailure = call.success === false;
         return {
           ...call,
           input: compactAuditValue(call.input),
-          ui_output_shortened: output.length > 1500,
+          ui_output_shortened: !preserveFailure && output.length > 1500,
           original_output_chars: call.original_output_chars ?? output.length,
           provider_truncated: /results truncated|truncated by|maximum.*characters/i.test(output),
-          output: output.length > 1500
+          output: !preserveFailure && output.length > 1500
             ? `${output.slice(0, 1500)}…[UI preview shortened; original ${output.length} chars; model input unchanged]`
             : output,
         };

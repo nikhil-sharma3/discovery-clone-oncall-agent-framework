@@ -74,6 +74,41 @@ class RuntimeAuditTests(unittest.TestCase):
         self.assertLess(len(json.dumps(preview)), 65536)
         self.assertEqual(preview[-1]["tool"], "repository_119")
 
+    def test_tool_audit_keeps_every_failure_message_ahead_of_success_payloads(self):
+        calls = [
+            {"tool": f"success_{i}", "input": "I" * 5000, "output": "S" * 5000}
+            for i in range(120)
+        ]
+        failures = {
+            60: "Error: failed in the middle of the call history " + "A" * 350,
+            110: "Error: failed near the end " + "B" * 350,
+        }
+        for index, message in failures.items():
+            calls[index] = {"tool": f"failed_{index}", "input": "request", "output": message}
+
+        preview, metadata = compact_tool_calls(calls, mode="compact")
+        by_tool = {call["tool"]: call for call in preview}
+
+        for index, message in failures.items():
+            call = by_tool[f"failed_{index}"]
+            self.assertFalse(call["success"])
+            self.assertEqual(call["output"], message)
+        self.assertEqual(metadata["tool_failure_calls_total"], len(failures))
+        self.assertEqual(metadata["tool_failure_calls_shown"], len(failures))
+        self.assertLessEqual(metadata["tool_payload_chars"], metadata["tool_payload_limit"])
+
+    def test_off_mode_still_persists_failure_messages_for_audit(self):
+        failure = "Tool error (harness_list_executions): connector timeout"
+        preview, _ = compact_tool_calls(
+            [
+                {"tool": "repository_search", "output": "successful result"},
+                {"tool": "harness_list_executions", "output": failure},
+            ],
+            mode="off",
+        )
+        self.assertIsNone(preview[0]["output"])
+        self.assertEqual(preview[1]["output"], failure)
+
     def test_logging_caps_entries_and_quiets_http_chatter(self):
         record = logging.LogRecord("test", logging.ERROR, "test.py", 1, "%s", ("X" * 100000,), None)
         message = BoundedFormatter("%(message)s").format(record)

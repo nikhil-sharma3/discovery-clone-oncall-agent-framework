@@ -15,6 +15,7 @@ from src.agents.task_plan import (
     TaskPlan,
     _execute_plan,
     _preload_task_provider_tools,
+    _tool_matches_task_environment,
     parse_plan,
 )
 from src.config import Config
@@ -74,6 +75,22 @@ class PlannerTests(unittest.TestCase):
         self.assertIn("launchdarkly", kwargs["instructions"])
         self.assertEqual(kwargs["tools"], ["github reader"])
         self.assertEqual(kwargs["maximum_tasks"], router._config.core_max_tasks)
+
+    def test_coralogix_preload_respects_production_scope(self):
+        self.assertTrue(
+            _tool_matches_task_environment(
+                "query_coralogix_prod_promql_range",
+                "coralogix",
+                "SGP production memory trend",
+            )
+        )
+        self.assertFalse(
+            _tool_matches_task_environment(
+                "query_coralogix_nonprod_promql_range",
+                "coralogix",
+                "SGP production memory trend",
+            )
+        )
 
     def test_core_planning_prompt_retains_scope_and_troubleshooting_guidance(self):
         self.assertIn(

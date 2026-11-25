@@ -7,6 +7,19 @@ from src.agents.evidence_requirements import (
 
 
 class EvidenceRequirementTests(unittest.TestCase):
+    def test_cluster_name_does_not_require_eks_for_coralogix_task(self):
+        task = (
+            "Compare SGP production PComp memory in hs-eks-prod-api-apse1 and "
+            "hs-eks-prod2-api-apse1 by fleet using Coralogix range metrics."
+        )
+        self.assertEqual(required_evidence_providers(task, "coralogix"), {"coralogix"})
+
+    def test_explicit_eks_request_is_required(self):
+        task = (
+            "Use EKS to inspect the live Kubernetes workload in the production cluster."
+        )
+        self.assertEqual(required_evidence_providers(task, "deployment"), {"eks"})
+
     def test_deployment_history_requires_a_harness_read(self):
         task = "Compare rollouts, deployed versions and deployment history from Nov 12 onward."
         required = required_evidence_providers(task, "deployment")
