@@ -14,6 +14,8 @@ from src.agents.tools.slack_links import create_slack_link_tools
 from src.integrations.read_only_mcp_client import ReadOnlyMcpClient
 
 _MAX_REMOTE_DESCRIPTION_CHARS = 500
+_SOURCEBOT_READ_MAX_LINES = 480
+_SOURCEBOT_READ_MAX_CHARS = 28_000
 
 
 def _slack_read_arguments(arguments: dict, fields: frozenset) -> dict:
@@ -257,6 +259,7 @@ def create_remote_mcp_tools(  # noqa: C901
             _canonical_name=canonical_name,
             _allowed=allowed,
             _supports_aws_region="aws_region" in input_schema.get("properties", {}),
+            _sourcebot_supports_limit="limit" in input_schema.get("properties", {}),
             _slack_fields=frozenset(input_schema.get("properties", {})),
             **arguments,
         ):
@@ -265,6 +268,16 @@ def create_remote_mcp_tools(  # noqa: C901
                 arguments = _slack_read_arguments(arguments, _slack_fields)
             if client.config.server == "harness":
                 arguments = _normalize_harness_arguments(_canonical_name, arguments)
+            if (
+                client.config.server == "sourcebot"
+                and _canonical_name == "read_file"
+                and _sourcebot_supports_limit
+            ):
+                try:
+                    requested = int(arguments.get("limit", _SOURCEBOT_READ_MAX_LINES))
+                except (TypeError, ValueError):
+                    requested = _SOURCEBOT_READ_MAX_LINES
+                arguments["limit"] = max(1, min(requested, _SOURCEBOT_READ_MAX_LINES))
             if client.config.server == "eks" and _supports_aws_region and not arguments.get("aws_region"):
                 region = _eks_region_for_cluster(str(arguments.get("cluster_name", "")))
                 if region:
@@ -287,11 +300,17 @@ def create_remote_mcp_tools(  # noqa: C901
                 except (TypeError, ValueError):
                     requested = 20
                 arguments["max_per_type"] = max(1, min(requested, 20))
-            return client.call_tool(
+            result = client.call_tool(
                 _remote_name,
                 arguments,
                 allowed_repositories=_allowed,
             )
+            if client.config.server == "sourcebot" and _canonical_name == "read_file":
+                if len(result) > _SOURCEBOT_READ_MAX_CHARS:
+                    result = result[:_SOURCEBOT_READ_MAX_CHARS] + (
+                        "\n[Sourcebot read shortened at 28,000 characters; request another range for the remainder.]"
+                    )
+            return result
 
         result.append(
             ToolDef(

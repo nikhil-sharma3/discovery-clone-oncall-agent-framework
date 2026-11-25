@@ -33,6 +33,9 @@ _ROLES = [
     "core",
 ]
 logger = logging.getLogger(__name__)
+REPOSITORY_READ_MAX_LINES = 480
+REPOSITORY_READ_MAX_CHARS = 28_000
+REPOSITORY_READ_RECORD_MAX_CHARS = 30_000
 _ERRORS = (
     "error:",
     "tool error",
@@ -357,7 +360,15 @@ def create_repository_tools(  # noqa: C901
                         "path": item.path,
                         "ref": fallback_ref,
                         "offset": item.start_line,
-                        "limit": min(120, max(1, (item.end_line or item.start_line + 119) - item.start_line + 1)),
+                        "limit": min(
+                            REPOSITORY_READ_MAX_LINES,
+                            max(
+                                1,
+                                (item.end_line or item.start_line + REPOSITORY_READ_MAX_LINES - 1)
+                                - item.start_line
+                                + 1,
+                            ),
+                        ),
                     },
                 )
                 _diagnostic(
@@ -368,19 +379,47 @@ def create_repository_tools(  # noqa: C901
                     reason="failed" if _provider_error(fallback) else "completed; partial evidence",
                 )
                 results.append(
-                    f"{repo}/{item.path}: GitHub unavailable: {error}\nSourcebot fallback (partial):\n{fallback[:7000]}"
+                    f"{repo}/{item.path}: GitHub unavailable: {error}\nSourcebot fallback (partial):\n"
+                    f"{fallback[:REPOSITORY_READ_MAX_CHARS]}"
                 )
                 continue
             lines = body.splitlines()
+            line_truncated = False
             if item.pattern:
                 matches = [i for i, line in enumerate(lines) if item.pattern.lower() in line.lower()]
-                indices = sorted({j for i in matches[:8] for j in range(max(0, i - 5), min(len(lines), i + 9))})
+                line_truncated = len(matches) > REPOSITORY_READ_MAX_LINES // 15
+                matches = matches[: REPOSITORY_READ_MAX_LINES // 15]
+                indices = sorted({j for i in matches for j in range(max(0, i - 5), min(len(lines), i + 9))})
             else:
+                requested_end = item.end_line or item.start_line + REPOSITORY_READ_MAX_LINES
+                line_truncated = requested_end - item.start_line > REPOSITORY_READ_MAX_LINES
                 indices = list(
-                    range(item.start_line - 1, min(len(lines), item.end_line or item.start_line + 119, item.start_line + 119))
+                    range(
+                        item.start_line - 1,
+                        min(len(lines), requested_end, item.start_line + REPOSITORY_READ_MAX_LINES),
+                    )
                 )
-            selected = indices[:120]
-            excerpt = "\n".join(f"{i + 1}: {lines[i]}" for i in selected)
+            selected = indices[:REPOSITORY_READ_MAX_LINES]
+            line_truncated = line_truncated or len(indices) > REPOSITORY_READ_MAX_LINES
+            excerpt_lines = []
+            excerpt_chars = 0
+            char_truncated = False
+            for i in selected:
+                rendered = f"{i + 1}: {lines[i]}"
+                separator_chars = 1 if excerpt_lines else 0
+                remaining = REPOSITORY_READ_MAX_CHARS - excerpt_chars - separator_chars
+                if remaining <= 0:
+                    char_truncated = True
+                    break
+                if len(rendered) > remaining:
+                    marker = f" [line truncated at {remaining} characters]"
+                    clipped_chars = max(0, remaining - len(marker))
+                    excerpt_lines.append(rendered[:clipped_chars] + marker[: remaining - clipped_chars])
+                    char_truncated = True
+                    break
+                excerpt_lines.append(rendered)
+                excerpt_chars += separator_chars + len(rendered)
+            excerpt = "\n".join(excerpt_lines)
             resolved_ref = state.get("_repository_revisions", {}).get((repo, item.ref), item.ref)
             owner, repository = _repo_owner_and_name(repo)
             results.append(
@@ -390,11 +429,11 @@ def create_repository_tools(  # noqa: C901
                 f"File has {len(lines)} lines, fully cached for this investigation.\n{excerpt or 'No matching lines.'}\n"
                 + (
                     "Excerpt shortened; refine pattern or request another range from cache."
-                    if len(indices) > 120 or len(excerpt) > 7000
+                    if line_truncated or char_truncated
                     else ""
                 )
             )
-            results[-1] = results[-1][:8000]
+            results[-1] = results[-1][:REPOSITORY_READ_RECORD_MAX_CHARS]
         return "\n\n---\n\n".join(results)
 
     def search(repo: str, query: str, path: str = "", ref: str = "HEAD") -> str:
@@ -606,7 +645,8 @@ def create_repository_tools(  # noqa: C901
                 "use GitHub MCP/Sourcebot only; never local cache or PAT. HEAD "
                 "pins the default-branch commit per "
                 "investigation; historical refs never switch "
-                "a shared checkout. Returns numbered excerpts "
+                "a shared checkout. Returns up to 480 selected lines and 28,000 excerpt characters per file, "
+                "with numbered excerpts "
                 "and immutable commit URLs. Ranges reuse "
                 "full-file request cache."
             ),

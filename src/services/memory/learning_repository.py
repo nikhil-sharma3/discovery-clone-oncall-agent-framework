@@ -541,7 +541,7 @@ class LearningRepository(PostgresMemoryRepository):
             new_fingerprint = draft_metadata.get("fingerprint")
             if new_fingerprint and new_fingerprint != metadata.get("fingerprint"):
                 duplicate = self._existing(
-                    draft_metadata.get("facts", []), record.database_key
+                    session, draft_metadata.get("facts", []), record.database_key
                 )
                 if duplicate and duplicate["memory_id"] != str(record.memory_id):
                     raise ExistingLearning(duplicate["memory_id"], duplicate["status"])
