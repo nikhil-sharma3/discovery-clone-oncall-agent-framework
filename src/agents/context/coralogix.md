@@ -38,6 +38,15 @@ labels with a short, low-cardinality query before expanding the time range or
 grouping. Never retry a rejected query unchanged: use the error to identify what
 must change, then record the corrected query and resulting coverage.
 
+Choose PromQL aggregation from the metric's meaning and keep its units. A gauge
+such as memory in bytes represents a measured value: `count by (...)` returns a
+number of series, not memory. Use temporal functions such as `avg_over_time` or
+`max_over_time` for the requested time statistic, then a spatial aggregator such
+as `avg by (...)`, `max by (...)`, or `sum by (...)` for the requested entity
+scope. For memory, use per-pod `avg`/`max` to compare typical or peak pod usage;
+use `sum` only when the question asks for total usage across pods. Keep pod,
+container and confirmed workload labels needed to distinguish those scopes.
+
 For range queries, calculate the expected evaluations per series (including both
 endpoints) and keep them at or below the 5,000-point limit. If the point limit is
 exceeded, increase the step or split the requested interval into adjacent bounded

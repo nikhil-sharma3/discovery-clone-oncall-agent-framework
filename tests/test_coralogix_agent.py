@@ -71,6 +71,7 @@ class CoralogixAgentTests(unittest.TestCase):
         self.assertIn("do not retry unchanged", range_description)
         self.assertIn("adjacent windows", range_description)
         self.assertIn("temporal reduction", range_description)
+        self.assertIn("series cardinality", range_description)
         for tool in tools.values():
             self.assertEqual(set(tool.agent_roles), set(get_args(AgentRole)))
         self.assertEqual(

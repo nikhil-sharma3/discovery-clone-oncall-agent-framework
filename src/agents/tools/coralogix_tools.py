@@ -205,7 +205,8 @@ def create_coralogix_tools(client) -> list[ToolDef]:  # noqa: C901
                     "narrow confirmed labels, or split the full interval into "
                     "adjacent windows and query every chunk. If temporal reduction "
                     "is required, add a semantically appropriate range aggregation "
-                    "before retrying."
+                    "before retrying. Select aggregations by metric meaning: `count` "
+                    "returns series cardinality, not a gauge value or its units."
                 ),
                 func=client.query_promql_range,
                 args_schema=CoralogixPromqlRangeInput,
