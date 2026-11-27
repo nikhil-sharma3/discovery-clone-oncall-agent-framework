@@ -1,5 +1,7 @@
 """Focused coverage for bounded Harness execution pagination and projection."""
 
+import src.integrations.harness_api_read_client as harness_client
+
 from src.integrations.harness_api_read_client import (
     ReadOnlyHarnessApiClient,
     _compact_execution,
@@ -126,6 +128,11 @@ def test_execution_list_auto_paginates_and_returns_compact_complete_history():
 
     assert client.requested_pages == [0, 1]
     assert len(result["data"]["content"]) == 10
+    assert result["data"]["numberOfElements"] == len(result["data"]["content"])
+    assert "size" not in result["data"]
+    assert result["pagination"]["firstPage"] == 0
+    assert result["pagination"]["lastPage"] == 1
+    assert result["pagination"]["pageSize"] == 5
     assert result["pagination"]["complete"] is True
     assert result["pagination"]["nextPage"] is None
     assert result["data"]["content"][0]["planExecutionId"] == "run-0"
@@ -135,6 +142,59 @@ def test_execution_list_auto_paginates_and_returns_compact_complete_history():
         "account.prod_sgp",
     ]
     assert "irrelevantLargeField" not in result["data"]["content"][0]
+
+
+def test_execution_list_reduces_oversized_initial_page_and_returns_resumable_cursor(
+    monkeypatch,
+):
+    monkeypatch.setattr(harness_client, "_MAX_OUTPUT_CHARS", 1_300)
+
+    class AdaptivePageClient(PaginatedHarnessClient):
+        def __init__(self):
+            super().__init__({})
+            self.requested_sizes = []
+
+        def list_executions(self, **kwargs):
+            page = kwargs["page"]
+            size = kwargs["size"]
+            self.requested_pages.append(page)
+            self.requested_sizes.append(size)
+            start = page * size
+            records = []
+            for index in range(start, min(start + size, 4)):
+                item = _execution(index, include_stages=False)
+                item["pipelineName"] = "x" * 300
+                records.append(item)
+            total_pages = (4 + size - 1) // size
+            return _page(page, total_pages, records, size=size)
+
+    client = AdaptivePageClient()
+    result = client.read(
+        operation="executions",
+        org_id="hotstar",
+        project_id="bff",
+        account_id="",
+        pipeline_identifier="BindersCellDeployment",
+        pipeline_name="",
+        search_term="",
+        start_time=None,
+        end_time=None,
+        statuses=[],
+        service_identifiers=[],
+        environment_identifiers=[],
+        page=0,
+        size=4,
+        module="",
+        all_pages=True,
+        max_pages=10,
+    )
+
+    assert client.requested_sizes[:2] == [4, 2]
+    assert result["pagination"]["pageSize"] == 2
+    assert result["pagination"]["complete"] is False
+    assert result["pagination"]["nextPage"] == 1
+    assert result["data"]["numberOfElements"] == len(result["data"]["content"])
+    assert "size" not in result["data"]
 
 
 def test_compact_execution_keeps_actual_target_stage_not_pipeline_environment_options():
@@ -263,6 +323,35 @@ def test_execution_list_omits_unreliable_cd_module_filter():
     assert result["warnings"] == [
         "Harness module=CD filter was omitted because it can hide matching executions."
     ]
+
+
+def test_zero_pipeline_matches_warns_to_check_display_name_and_unfiltered_history():
+    client = PaginatedHarnessClient({0: _page(0, 0, [], size=5)})
+
+    result = client.read(
+        operation="executions",
+        org_id="hotstar",
+        project_id="bff",
+        account_id="",
+        pipeline_identifier="BindersDeployment",
+        pipeline_name="",
+        search_term="",
+        start_time=None,
+        end_time=None,
+        statuses=[],
+        service_identifiers=[],
+        environment_identifiers=[],
+        page=0,
+        size=5,
+        module="",
+        all_pages=True,
+        max_pages=10,
+    )
+
+    assert result["pagination"]["complete"] is True
+    assert result["data"]["numberOfElements"] == 0
+    assert "display name" in result["warnings"][0]
+    assert "remove pipeline/service/environment filters" in result["warnings"][0]
 
 
 def test_batch_details_reads_compact_stage_graphs_without_full_execution_bodies():

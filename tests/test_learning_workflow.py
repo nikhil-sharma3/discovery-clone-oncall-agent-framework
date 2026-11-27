@@ -7,6 +7,7 @@ from src.agents.response_formatter import ResponseFormatter
 from src.agents.shared_findings import upsert_shared_findings
 from src.agents.task_plan import single_task_plan
 from src.agents.learning_workflow import (
+    _bounded_input,
     _learning_shared_findings,
     _review_learning,
     _successful_evidence,
@@ -38,6 +39,35 @@ class LearningWorkflowTests(unittest.TestCase):
         self.assertEqual(
             [item["tool"] for item in evidence], ["ld_get_flag", "eks_get_resource"]
         )
+
+    def test_learning_evidence_keeps_local_harness_query_scope_and_page_settings(self):
+        source = {
+            "org_id": "hotstar",
+            "project_id": "bff",
+            "pipeline_identifier": "BindersCellDeployment",
+            "pipeline_name": "Binders Cell Deployment",
+            "page": 3,
+            "size": 5,
+            "max_pages": 20,
+            "all_pages": True,
+            "service_identifiers": ["searchBinders"],
+            "environment_identifiers": ["account.prod_sgp"],
+        }
+
+        bounded = _bounded_input(source)
+
+        self.assertEqual(bounded, source)
+        evidence = _successful_evidence(
+            [
+                {
+                    "tool": "local_harness_list_executions",
+                    "input": source,
+                    "output": '{"pagination":{"nextPage":6,"complete":false}}',
+                }
+            ],
+            {"local_harness_list_executions"},
+        )
+        self.assertEqual(evidence[0]["input"], source)
 
     def test_shared_findings_are_bounded_candidates_not_raw_state(self):
         findings = [
@@ -112,6 +142,7 @@ class LearningWorkflowTests(unittest.TestCase):
         self.assertIn("PComp loader drains plugin generations", prompt)
         self.assertIn("never cite the pad summary as proof", prompt)
         self.assertIn("when_to_use reusable across investigations", prompt)
+        self.assertIn("call save_learning for at least one concise candidate", prompt)
 
     def test_orchestrator_hands_completed_shared_findings_to_learning_review(self):
         orchestrator = OrchestratorAgent.__new__(OrchestratorAgent)

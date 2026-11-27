@@ -127,8 +127,11 @@ stage reached it but failed. Check `pagination.complete`; if false, continue fro
 equivalent searches, or request a large unbounded page. Leave status and module
 filters unset for deployment history; the `module=CD` filter returned zero rows
 for a project with matching CD executions. Exact service and environment filters
-can narrow a query, but if they return zero, retry the same project/pipeline/time
-query without those filters before concluding no runs exist. Enumerate bounded
+can narrow a query, but if they return zero, retry without them. If an exact
+pipeline-identifier query returns zero, retry with the exact display name from
+the repository mapping, then query the bounded project/time window without either
+pipeline filter. Select matching runs by their returned pipeline identifier and
+actual deployment stages before concluding there were no executions. Enumerate bounded
 pages in the exact project/time window, then select runs from their actual
 `deploymentStages` service and environment fields. A failed/expired overall execution may
 still have completed its target stage. Use the stage projection directly and

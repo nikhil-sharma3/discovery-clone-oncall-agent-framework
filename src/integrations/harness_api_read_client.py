@@ -528,12 +528,14 @@ class ReadOnlyHarnessApiClient:
             pages_fetched = 0
             has_more = True
             next_page: int | None = first_page
+            last_page: int | None = None
             response_status = None
-            for page_offset in range(max_pages if all_pages else 1):
-                page = first_page + page_offset
-                raw = self.list_executions(**{**query, "page": page})
+            page = first_page
+            page_limit = max_pages if all_pages else 1
+            while pages_fetched < page_limit:
+                raw = self.list_executions(**{**query, "page": page, "size": page_size})
                 page_meta, content = _pagination_data(raw)
-                if page_offset == 0:
+                if not pages_fetched:
                     meta = page_meta
                 compact_page = [
                     _compact_execution(item, query["environment_identifiers"])
@@ -549,13 +551,20 @@ class ReadOnlyHarnessApiClient:
                 candidate = {
                     "status": raw.get("status") if isinstance(raw, dict) else None,
                     "data": {
-                        **meta,
+                        **{
+                            key: meta[key]
+                            for key in ("totalElements", "totalPages")
+                            if key in meta
+                        },
                         "content": candidate_rows,
                         "numberOfElements": len(candidate_rows),
                     },
                     "pagination": {
                         "complete": not page_has_more,
                         "pagesFetched": pages_fetched + 1,
+                        "firstPage": first_page,
+                        "lastPage": page,
+                        "pageSize": page_size,
                         "nextPage": page + 1 if page_has_more else None,
                         "returnedCount": len(candidate_rows),
                         "reportedTotalElements": meta.get("totalElements"),
@@ -565,13 +574,26 @@ class ReadOnlyHarnessApiClient:
                 candidate_chars = len(
                     json.dumps(_sanitize(candidate), ensure_ascii=False)
                 )
+                if candidate_chars > _MAX_OUTPUT_CHARS and not rows:
+                    # A large initial request may exceed the tool-output limit
+                    # after projection. Retry page 0 with smaller slices.
+                    # Preserve page size for later cursors because changing it
+                    # would change their offset semantics.
+                    if first_page == 0 and page_size > 1:
+                        page_size = max(1, page_size // 2)
+                        continue
+                    raise ValueError(
+                        "A single Harness execution page exceeds the local output limit; "
+                        "restart from page 0 with a smaller size."
+                    )
                 # Keep pages whole so callers can resume without losing or duplicating rows.
-                if candidate_chars > _MAX_OUTPUT_CHARS and rows:
+                if candidate_chars > _MAX_OUTPUT_CHARS:
                     has_more = True
                     next_page = page
                     break
                 rows = candidate_rows
                 pages_fetched += 1
+                last_page = page
                 response_status = raw.get("status") if isinstance(raw, dict) else None
                 has_more = page_has_more
                 next_page = page + 1 if page_has_more else None
@@ -580,18 +602,37 @@ class ReadOnlyHarnessApiClient:
                     break
                 if not page_has_more:
                     break
+                page += 1
+            result_data = {
+                key: meta[key] for key in ("totalElements", "totalPages") if key in meta
+            }
+            result_data.update(content=rows, numberOfElements=len(rows))
             result = {
                 "status": response_status,
-                "data": {**meta, "content": rows, "numberOfElements": len(rows)},
+                "data": result_data,
                 "pagination": {
                     "complete": not has_more,
                     "pagesFetched": pages_fetched,
+                    "firstPage": first_page,
+                    "lastPage": last_page,
+                    "pageSize": page_size,
                     "nextPage": next_page,
                     "returnedCount": len(rows),
                     "reportedTotalElements": meta.get("totalElements"),
                     "reportedTotalPages": meta.get("totalPages"),
                 },
             }
+            if not rows and (
+                query["pipeline_identifier"]
+                or query["pipeline_name"]
+                or query["service_identifiers"]
+                or query["environment_identifiers"]
+            ):
+                warnings.append(
+                    "The scoped query matched no executions. Retry with the exact pipeline display name "
+                    "from the repository mapping, then remove pipeline/service/environment filters and "
+                    "select matching runs from their returned deployment stages before concluding none exist."
+                )
             if warnings:
                 result["warnings"] = warnings
         elif operation == "execution_details":
