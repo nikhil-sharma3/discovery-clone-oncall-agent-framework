@@ -292,7 +292,11 @@ class AgentTeam:
         )
 
     def search_approved_learnings(
-        self, queries: list[str], *, exclude_ids: set[str] | None = None
+        self,
+        queries: list[str],
+        *,
+        exclude_ids: set[str] | None = None,
+        vector_only: bool = False,
     ) -> tuple[str, dict[str, str]]:
         """Retrieve approved reusable knowledge for an investigation or agent task."""
         if not self._memory_enabled or not self._memory_db:
@@ -302,7 +306,9 @@ class AgentTeam:
             return "", {}
         try:
             result = self._search_approved_learnings(
-                normalized, limit=10 if exclude_ids else 5
+                normalized,
+                limit=10 if exclude_ids or vector_only else 5,
+                vector_only=vector_only,
             )
         except Exception as exc:
             logger.warning(
@@ -314,7 +320,7 @@ class AgentTeam:
         ):
             return "", {}
         result = _exclude_known_learnings(result, exclude_ids or set())
-        if exclude_ids:
+        if exclude_ids is not None:
             result = _limit_learning_context(result, 5)
         if not result.strip():
             return "", {}
@@ -323,23 +329,41 @@ class AgentTeam:
     def search_task_learnings(
         self, agent_role: str, question: str, request_state: dict[str, Any]
     ) -> str:
-        """Find task-specific approved knowledge not already returned at request start."""
+        """Find task-specific approved knowledge using one bounded vector lookup."""
         role_query = f"{agent_role.replace('_', ' ')}: {question}"
-        known = request_state.setdefault("known_learnings", {})
-        context, new_learnings = self.search_approved_learnings(
-            [question, role_query], exclude_ids=set(known)
+        cache_key = " ".join(role_query.casefold().split())
+        cache = request_state.setdefault("_task_learning_search_cache", {})
+        if cache_key in cache:
+            return cache[cache_key]
+        request_start_known = request_state.setdefault(
+            "_request_start_known_learnings",
+            dict(request_state.get("known_learnings", {})),
+        )
+        by_agent = request_state.setdefault("_agent_known_learnings", {})
+        agent_known = by_agent.setdefault(agent_role, {})
+        context, _ = self.search_approved_learnings(
+            [role_query],
+            exclude_ids=set(request_start_known) | set(agent_known),
+            vector_only=True,
         )
         if context:
-            known.update(new_learnings)
+            agent_known.update(_learning_ids_from_context(context))
             logger.info(
                 "[learning] task search role=%s new_results=%d",
                 agent_role,
-                len(new_learnings),
+                len(_learning_ids_from_context(context)),
             )
+        cache[cache_key] = context
         return context
 
-    def _search_approved_learnings(self, queries: list[str], *, limit: int = 5) -> str:
-        if self._config.knowledge_search_mode == "agentic":
+    def _search_approved_learnings(
+        self,
+        queries: list[str],
+        *,
+        limit: int = 5,
+        vector_only: bool = False,
+    ) -> str:
+        if not vector_only and self._config.knowledge_search_mode == "agentic":
             return search_agentic(
                 self._memory_db,
                 self._llm,

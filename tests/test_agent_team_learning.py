@@ -60,8 +60,9 @@ class AgentTeamLearningTests(unittest.TestCase):
         team._llm = object()
         team._config = SimpleNamespace(knowledge_search_mode="vector")
 
-        def search(_queries, *, limit):
+        def search(_queries, *, limit, vector_only):
             self.assertEqual(limit, 10)
+            self.assertTrue(vector_only)
             return (
                 "## Request result\nlearning_id: known-1\n\nAlready in context."
                 "\n\n---\n\n"
@@ -70,6 +71,9 @@ class AgentTeamLearningTests(unittest.TestCase):
 
         team._search_approved_learnings = search
         state = {"known_learnings": {"known-1": "Request result"}}
+        state["_approved_learning_context"] = (
+            "## Request result\nlearning_id: known-1\n\nAlready in context."
+        )
 
         result = team.search_task_learnings(
             "deployment", "Find recent binder pipeline executions", state
@@ -77,7 +81,86 @@ class AgentTeamLearningTests(unittest.TestCase):
 
         self.assertNotIn("Request result", result)
         self.assertIn("Use bounded pages.", result)
-        self.assertEqual(state["known_learnings"]["task-2"], "Deployment pattern")
+        self.assertEqual(
+            state["_agent_known_learnings"]["deployment"]["task-2"],
+            "Deployment pattern",
+        )
+        self.assertNotIn("task-2", state["known_learnings"])
+
+    def test_task_learning_from_one_agent_is_not_hidden_from_another_agent(self):
+        team = AgentTeam.__new__(AgentTeam)
+        team._memory_enabled = True
+        team._memory_db = object()
+        team._llm = object()
+        team._config = SimpleNamespace(knowledge_search_mode="vector")
+        task_result = "## Shared pattern\nlearning_id: task-1\n\nReuse this pattern."
+
+        def search(_queries, *, limit, vector_only):
+            self.assertEqual(limit, 10)
+            self.assertTrue(vector_only)
+            return task_result
+
+        team._search_approved_learnings = search
+        state = {"known_learnings": {}}
+
+        deployment_result = team.search_task_learnings(
+            "deployment", "Check deployment history", state
+        )
+        coralogix_result = team.search_task_learnings(
+            "coralogix", "Check memory trend", state
+        )
+
+        self.assertIn("Reuse this pattern.", deployment_result)
+        self.assertIn("Reuse this pattern.", coralogix_result)
+        self.assertIn("task-1", state["_agent_known_learnings"]["deployment"])
+        self.assertIn("task-1", state["_agent_known_learnings"]["coralogix"])
+
+    def test_task_learning_search_uses_one_vector_lookup_and_caches_result(self):
+        team = AgentTeam.__new__(AgentTeam)
+        team._memory_enabled = True
+        team._memory_db = object()
+        team._llm = object()
+        team._config = SimpleNamespace(
+            knowledge_search_mode="agentic",
+            llm=SimpleNamespace(knowledge_model_id="knowledge-model"),
+        )
+        state = {"known_learnings": {}}
+        result = "## Deployment pattern\nlearning_id: learn-1\n\nUse page cursors."
+
+        with (
+            patch("src.agents.agent_team.search_vector", return_value=result) as vector,
+            patch("src.agents.agent_team.search_agentic") as agentic,
+        ):
+            first = team.search_task_learnings("deployment", "Find deployments", state)
+            second = team.search_task_learnings("deployment", "Find deployments", state)
+
+        self.assertEqual(first, result)
+        self.assertEqual(second, result)
+        vector.assert_called_once()
+        self.assertEqual(vector.call_args.args[1], ["deployment: Find deployments"])
+        self.assertEqual(vector.call_args.args[2:], (10, None))
+        agentic.assert_not_called()
+
+    def test_task_search_keeps_full_content_for_up_to_five_relevant_learnings(self):
+        team = AgentTeam.__new__(AgentTeam)
+        team._memory_enabled = True
+        team._memory_db = object()
+        team._llm = object()
+        team._config = SimpleNamespace(knowledge_search_mode="vector")
+        result = "\n\n---\n\n".join(
+            f"## Learning {index}\nlearning_id: learn-{index}\n\n" + ("x" * 5_000)
+            for index in range(6)
+        )
+        team._search_approved_learnings = Mock(return_value=result)
+        state = {"known_learnings": {}}
+
+        context = team.search_task_learnings("deployment", "Find a deployment", state)
+
+        self.assertGreater(len(context), 12_000)
+        self.assertEqual(context.count("learning_id: "), 5)
+        self.assertIn("learn-1", state["_agent_known_learnings"]["deployment"])
+        self.assertIn("learn-4", state["_agent_known_learnings"]["deployment"])
+        self.assertNotIn("learn-5", state["_agent_known_learnings"]["deployment"])
 
     def test_automatic_search_skips_when_memory_is_disabled(self):
         team = AgentTeam.__new__(AgentTeam)

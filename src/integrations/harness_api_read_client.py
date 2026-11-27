@@ -16,6 +16,7 @@ from src.settings import setting
 _MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 _MAX_OUTPUT_CHARS = 28_000
 _MAX_EXECUTION_ROWS = 100
+_MAX_AUTO_PAGES = 5
 _MAX_DETAIL_BATCH = 10
 _EXECUTION_FIELDS = {
     "pipelineIdentifier": ("pipelineidentifier",),
@@ -531,7 +532,10 @@ class ReadOnlyHarnessApiClient:
             last_page: int | None = None
             response_status = None
             page = first_page
-            page_limit = max_pages if all_pages else 1
+            # Keep broad project/time fallback queries bounded even if a caller
+            # supplies an unexpectedly large page count. The returned cursor lets
+            # an agent continue deliberately after inspecting the first window.
+            page_limit = min(max_pages, _MAX_AUTO_PAGES) if all_pages else 1
             while pages_fetched < page_limit:
                 raw = self.list_executions(**{**query, "page": page, "size": page_size})
                 page_meta, content = _pagination_data(raw)
@@ -629,9 +633,10 @@ class ReadOnlyHarnessApiClient:
                 or query["environment_identifiers"]
             ):
                 warnings.append(
-                    "The scoped query matched no executions. Retry with the exact pipeline display name "
-                    "from the repository mapping, then remove pipeline/service/environment filters and "
-                    "select matching runs from their returned deployment stages before concluding none exist."
+                    "The scoped query matched no executions. If a pipeline identifier was supplied, retry once "
+                    "with the exact display name from the repository mapping while keeping the time scope. "
+                    "Do not automatically remove pipeline filters; use a bounded project/time scan only when "
+                    "the requested scope explicitly includes unknown or all pipelines."
                 )
             if warnings:
                 result["warnings"] = warnings

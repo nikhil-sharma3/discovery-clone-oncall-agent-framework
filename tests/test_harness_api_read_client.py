@@ -325,7 +325,7 @@ def test_execution_list_omits_unreliable_cd_module_filter():
     ]
 
 
-def test_zero_pipeline_matches_warns_to_check_display_name_and_unfiltered_history():
+def test_zero_pipeline_matches_warns_to_try_name_without_broadening_scope():
     client = PaginatedHarnessClient({0: _page(0, 0, [], size=5)})
 
     result = client.read(
@@ -351,7 +351,45 @@ def test_zero_pipeline_matches_warns_to_check_display_name_and_unfiltered_histor
     assert result["pagination"]["complete"] is True
     assert result["data"]["numberOfElements"] == 0
     assert "display name" in result["warnings"][0]
-    assert "remove pipeline/service/environment filters" in result["warnings"][0]
+    assert "Do not automatically remove pipeline filters" in result["warnings"][0]
+
+
+def test_execution_list_caps_automatic_pages_and_returns_cursor():
+    client = PaginatedHarnessClient(
+        {
+            page: _page(
+                page,
+                10,
+                [_execution(page, include_stages=False)],
+                size=1,
+            )
+            for page in range(10)
+        }
+    )
+
+    result = client.read(
+        operation="executions",
+        org_id="hotstar",
+        project_id="bff",
+        account_id="",
+        pipeline_identifier="",
+        pipeline_name="",
+        search_term="",
+        start_time=1,
+        end_time=10,
+        statuses=[],
+        service_identifiers=[],
+        environment_identifiers=[],
+        page=0,
+        size=1,
+        module="",
+        all_pages=True,
+        max_pages=20,
+    )
+
+    assert client.requested_pages == [0, 1, 2, 3, 4]
+    assert result["pagination"]["complete"] is False
+    assert result["pagination"]["nextPage"] == 5
 
 
 def test_batch_details_reads_compact_stage_graphs_without_full_execution_bodies():

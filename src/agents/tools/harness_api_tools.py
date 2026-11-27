@@ -85,7 +85,10 @@ class HarnessExecutionListInput(HarnessScopeInput):
         description="Fetch consecutive pages automatically for a bounded query. Results report complete and nextPage.",
     )
     max_pages: int = Field(
-        default=2, ge=1, le=20, description="Maximum pages to fetch in this call."
+        default=2,
+        ge=1,
+        le=5,
+        description="Maximum pages to fetch in this call; continue from nextPage when needed.",
     )
 
 
@@ -168,10 +171,11 @@ def create_harness_api_tools(  # noqa: C901
                 "Deployment summaries include the stages actually executed, with target environment, infrastructure, "
                 "status, timestamps, service, and primary artifact; these are distinct from pipeline target options. "
                 "For CD deployment history, leave module unset: module=CD returned zero despite matching runs. "
-                "Exact service/environment filters can narrow results; if they return zero, retry unfiltered before "
-                "concluding there were no executions. If a pipeline-identifier query returns zero, retry with the "
-                "exact display name from the repository mapping, then with neither pipeline filter; select final "
-                "matches from actual pipeline identifiers and deploymentStages before concluding there were no runs. "
+                "Exact service/environment filters can narrow results; if they return zero, retry without those "
+                "filters while keeping the exact pipeline and time scope. If a pipeline-identifier query returns "
+                "zero, retry with the exact display name from the repository mapping. Do not automatically remove "
+                "both pipeline filters; project/time scans are only for requests that explicitly cover unknown or "
+                "all pipelines. Select matches from actual pipeline identifiers and deploymentStages. "
                 "all_pages defaults to true and fetches consecutive bounded pages; "
                 "pagination reports the fetched page range, returnedCount, and nextPage; check pagination.complete and "
                 "continue from nextPage when false. Leave statuses empty for deployment history so failed, expired, "
