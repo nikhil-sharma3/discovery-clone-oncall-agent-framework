@@ -40,17 +40,33 @@ def _render_learning(
     )
 
 
-def format_approved_learning_context(request_state: dict[str, Any]) -> str:
-    """Render start-of-investigation knowledge as guidance, never live evidence."""
+def format_approved_learning_context(
+    request_state: dict[str, Any], agent_role: str | None = None
+) -> str:
+    """Render request-wide and agent-task knowledge as guidance, not live evidence."""
     context = request_state.get("_approved_learning_context")
-    if not isinstance(context, str) or not context.strip():
+    if not isinstance(context, str):
+        context = ""
+    task_context = ""
+    if agent_role:
+        by_agent = request_state.get("_agent_approved_learning_context") or {}
+        task_context = by_agent.get(agent_role, "")
+    sections = []
+    if context.strip():
+        sections.append(
+            "Relevant approved reusable knowledge retrieved at request start "
+            "(use as leads; verify revision-sensitive code and live state):\n"
+            + context.strip()
+        )
+    if isinstance(task_context, str) and task_context.strip():
+        sections.append(
+            "Additional approved reusable knowledge searched for this agent task "
+            "(use as leads; verify revision-sensitive code and live state):\n"
+            + task_context.strip()
+        )
+    if not sections:
         return ""
-    return (
-        "Approved reusable knowledge retrieved at investigation start "
-        "(use as leads; do not repeat the same memory search; verify "
-        "revision-sensitive code and live state against current sources):\n"
-        + context.strip()
-    )
+    return "\n\n".join(sections)
 
 
 def search_vector(

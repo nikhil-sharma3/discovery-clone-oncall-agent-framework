@@ -76,6 +76,35 @@ class PlannerTests(unittest.TestCase):
         self.assertEqual(kwargs["tools"], ["github reader"])
         self.assertEqual(kwargs["maximum_tasks"], router._config.core_max_tasks)
 
+    def test_each_planned_agent_searches_learning_before_its_task_runs(self):
+        async def run_core(task_ctx, *, active_agents=None):
+            self.assertEqual(
+                task_ctx.request_state["_agent_approved_learning_context"]["core"],
+                "## Relevant learning\nlearning_id: learning-1\n\nUse the known query pattern.",
+            )
+            return "Task completed"
+
+        search_calls = []
+
+        def learning_search(role, question, state):
+            search_calls.append((role, question, state))
+            return "## Relevant learning\nlearning_id: learning-1\n\nUse the known query pattern."
+
+        ctx = AgentContext(query="Investigate this", agent_role="core")
+        result = asyncio.run(
+            _execute_plan(
+                ctx,
+                TaskPlan((AgentTask("t1", "core", "Check the focused issue"),)),
+                agents={"core": SimpleNamespace(run_in_event_loop=run_core)},
+                config=SimpleNamespace(core_max_parallel_agents=1),
+                learning_search=learning_search,
+            )
+        )
+
+        self.assertIn("Task completed", result)
+        self.assertEqual(len(search_calls), 1)
+        self.assertEqual(search_calls[0][:2], ("core", "Check the focused issue"))
+
     def test_coralogix_preload_respects_production_scope(self):
         self.assertTrue(
             _tool_matches_task_environment(

@@ -72,7 +72,7 @@ class ServiceAgent:
         """CORE reconciles team evidence, closes material gaps, and writes the answer."""
         message = (
             f"Original user question:\n{ctx.query}\n\n"
-            + format_approved_learning_context(ctx.request_state)
+            + format_approved_learning_context(ctx.request_state, self._agent_key)
             + "\n\n"
             + completed_investigation_findings(ctx.request_state)
             + f"\n\nTeam findings:\n{draft}\n\n"
@@ -203,7 +203,9 @@ class ServiceAgent:
                 )
             )
         parts.append(f"Original user question:\n{ctx.query}")
-        if learning_context := format_approved_learning_context(ctx.request_state):
+        if learning_context := format_approved_learning_context(
+            ctx.request_state, self._agent_key
+        ):
             parts.append(learning_context)
         parts.append(format_shared_findings(ctx.request_state))
         parts.append(

@@ -4,6 +4,7 @@ from unittest.mock import Mock, patch
 
 from src.agents.agent_context import AgentContext
 from src.agents.agent_team import AgentTeam
+from src.agents.core_coordinator import CoreCoordinator
 from src.agents.service_agent import ServiceAgent
 from src.agents.tools.knowledge_search import (
     format_approved_learning_context,
@@ -52,6 +53,32 @@ class AgentTeamLearningTests(unittest.TestCase):
         self.assertEqual(search.call_args.args[2:5], (["question"], 5, None))
         self.assertEqual(search.call_args.kwargs["picker_model_id"], "knowledge-model")
 
+    def test_task_search_adds_relevant_results_without_repeating_request_results(self):
+        team = AgentTeam.__new__(AgentTeam)
+        team._memory_enabled = True
+        team._memory_db = object()
+        team._llm = object()
+        team._config = SimpleNamespace(knowledge_search_mode="vector")
+
+        def search(_queries, *, limit):
+            self.assertEqual(limit, 10)
+            return (
+                "## Request result\nlearning_id: known-1\n\nAlready in context."
+                "\n\n---\n\n"
+                "## Deployment pattern\nlearning_id: task-2\n\nUse bounded pages."
+            )
+
+        team._search_approved_learnings = search
+        state = {"known_learnings": {"known-1": "Request result"}}
+
+        result = team.search_task_learnings(
+            "deployment", "Find recent binder pipeline executions", state
+        )
+
+        self.assertNotIn("Request result", result)
+        self.assertIn("Use bounded pages.", result)
+        self.assertEqual(state["known_learnings"]["task-2"], "Deployment pattern")
+
     def test_automatic_search_skips_when_memory_is_disabled(self):
         team = AgentTeam.__new__(AgentTeam)
         team._memory_enabled = False
@@ -90,17 +117,51 @@ class AgentTeamLearningTests(unittest.TestCase):
             },
         )
         agent = ServiceAgent.__new__(ServiceAgent)
+        agent._agent_key = "deployment"
 
         message = agent.build_user_message(ctx)
 
         self.assertIn(
-            "Approved reusable knowledge retrieved at investigation start", message
+            "Relevant approved reusable knowledge retrieved at request start", message
         )
         self.assertIn(
             "verify revision-sensitive code",
             format_approved_learning_context(ctx.request_state),
         )
         self.assertIn("Use app labels.", message)
+
+    def test_task_specific_learning_context_is_only_added_to_matching_agent(self):
+        state = {
+            "_approved_learning_context": "## General\nlearning_id: general-1\n\nGeneral method.",
+            "_agent_approved_learning_context": {
+                "deployment": "## Harness\nlearning_id: harness-1\n\nPage deployments by time."
+            },
+        }
+
+        deployment_context = format_approved_learning_context(state, "deployment")
+        coralogix_context = format_approved_learning_context(state, "coralogix")
+
+        self.assertIn("Page deployments by time.", deployment_context)
+        self.assertNotIn("Page deployments by time.", coralogix_context)
+
+    def test_core_collation_searches_knowledge_for_the_synthesis_task(self):
+        team = SimpleNamespace(search_task_learnings=Mock(return_value=""))
+        core = CoreCoordinator.__new__(CoreCoordinator)
+        core._team = team
+        core._agents = {"core": SimpleNamespace(collate=Mock(return_value="answer"))}
+        ctx = AgentContext(
+            query="Why did memory increase?",
+            agent_role="core",
+            request_state={},
+        )
+
+        self.assertEqual(core.collate(ctx, "findings"), "answer")
+
+        team.search_task_learnings.assert_called_once_with(
+            "core",
+            "Synthesize the evidence and resolve material gaps for: Why did memory increase?",
+            ctx.request_state,
+        )
 
     def test_learning_evidence_tools_include_collaborating_agents(self):
         team = AgentTeam.__new__(AgentTeam)

@@ -6,7 +6,7 @@ import asyncio
 import json
 import logging
 from dataclasses import asdict, dataclass, replace
-from typing import Any, cast
+from typing import Any, Callable, cast
 
 from src.agents.agent_context import AgentContext, AgentRole
 from src.agents.collaboration import evidence_fingerprint, normalized_question
@@ -82,14 +82,32 @@ def _parse_task(entry: Any, ids: set, roles: set, allowed: tuple) -> AgentTask:
 
 
 def execute_plan(
-    ctx: AgentContext, plan: TaskPlan, *, agents: dict, config: Any
+    ctx: AgentContext,
+    plan: TaskPlan,
+    *,
+    agents: dict,
+    config: Any,
+    learning_search: Callable[[str, str, dict[str, Any]], str] | None = None,
 ) -> str:
     """Use the existing SDK agent tools and collaboration guards on the shared loop."""
-    return run_async(_execute_plan(ctx, plan, agents=agents, config=config))
+    return run_async(
+        _execute_plan(
+            ctx,
+            plan,
+            agents=agents,
+            config=config,
+            learning_search=learning_search,
+        )
+    )
 
 
 async def _execute_plan(
-    ctx: AgentContext, plan: TaskPlan, *, agents: dict, config: Any
+    ctx: AgentContext,
+    plan: TaskPlan,
+    *,
+    agents: dict,
+    config: Any,
+    learning_search: Callable[[str, str, dict[str, Any]], str] | None = None,
 ) -> str:
     state = ctx.request_state
     pending = list(plan.tasks)
@@ -107,7 +125,14 @@ async def _execute_plan(
             capacity = config.core_max_parallel_agents - len(running)
             for task in ready[:capacity]:
                 state.setdefault("_active_agent_roles", set()).add(task.agent)
-                future = asyncio.create_task(_run_task(ctx, task, agents=agents))
+                future = asyncio.create_task(
+                    _run_task(
+                        ctx,
+                        task,
+                        agents=agents,
+                        learning_search=learning_search,
+                    )
+                )
                 running[future] = task
                 pending.remove(task)
             if not running:
@@ -143,7 +168,13 @@ async def _execute_plan(
     )
 
 
-async def _run_task(ctx: AgentContext, task: AgentTask, *, agents: dict) -> str:
+async def _run_task(
+    ctx: AgentContext,
+    task: AgentTask,
+    *,
+    agents: dict,
+    learning_search: Callable[[str, str, dict[str, Any]], str] | None = None,
+) -> str:
     state = ctx.request_state
     if state.get("_research_budget_exhausted"):
         return f"Partial findings: {task.agent} task was not run because the shared research budget was reached."
@@ -160,6 +191,11 @@ async def _run_task(ctx: AgentContext, task: AgentTask, *, agents: dict) -> str:
             "depends_on": list(task.depends_on),
         }
     )
+    if learning_search:
+        task_context = learning_search(task.agent, task.task, state)
+        state.setdefault("_agent_approved_learning_context", {})[task.agent] = (
+            task_context
+        )
     dependencies = {dep: state["_task_results"][dep] for dep in task.depends_on}
     required_providers = required_evidence_providers(task.task, task.agent)
     preloaded = _preload_task_provider_tools(

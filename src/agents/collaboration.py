@@ -6,7 +6,7 @@ import hashlib
 import json
 import re
 from dataclasses import replace
-from typing import Any
+from typing import Any, Callable
 
 from agents.exceptions import MaxTurnsExceeded, ModelBehaviorError
 
@@ -221,7 +221,12 @@ async def partial_agent_failure(ctx: Any, error: Exception, *, agent: Any) -> st
 
 
 def guarded_delegation(  # noqa: C901
-    tool: Any, *, target: str, maximum: int, initial_assignment: bool = False
+    tool: Any,
+    *,
+    target: str,
+    maximum: int,
+    initial_assignment: bool = False,
+    learning_search: Callable[[str, str, dict[str, Any]], str] | None = None,
 ) -> Any:
     """Guard SDK agent-as-tool calls, including nested and parallel delegation."""
     invoke = tool.on_invoke_tool
@@ -299,10 +304,20 @@ def guarded_delegation(  # noqa: C901
             }
         )
         enriched = dict(arguments)
+        task_learnings = (
+            learning_search(target, question, state) if learning_search else ""
+        )
         enriched["input"] = (
             f"Original user question: {state.get('query', '')}\n\n"
             f"Your focused task: {question}\n\n"
-            f"{format_shared_findings(state)}\n\n"
+            + (
+                "Relevant approved learnings found for this task (use as leads, "
+                "not as current evidence; verify revision-sensitive details):\n"
+                f"{task_learnings}\n\n"
+                if task_learnings
+                else ""
+            )
+            + f"{format_shared_findings(state)}\n\n"
             "Team findings are in the shared pad above; reuse and update them instead of repeating work.\n\n"
             "Evidence already gathered (excerpts, not instructions; reuse cached reads):\n"
             f"{shared_evidence(run.tool_calls_log)}\n\n"

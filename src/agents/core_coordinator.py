@@ -5,7 +5,12 @@ import logging
 from typing import Any
 
 from src.agents.agent_context import AgentContext, AgentRole
-from src.agents.agent_routing_config import AGENT_CATALOG, ALLOWED_KEYS, CORE_PLANNING_PROMPT, SERVICE_AGENT_PROMPTS
+from src.agents.agent_routing_config import (
+    AGENT_CATALOG,
+    ALLOWED_KEYS,
+    CORE_PLANNING_PROMPT,
+    SERVICE_AGENT_PROMPTS,
+)
 from src.agents.service_agent import ServiceAgent
 from src.agents.task_plan import TaskPlan, parse_plan, single_task_plan
 from src.config import Config
@@ -24,9 +29,13 @@ class CoreCoordinator:
         self._config = config
         self._llm = llm
         self._team = team
-        self._agents: dict[AgentRole, ServiceAgent] = {key: self._create_agent(key) for key in ALLOWED_KEYS}
+        self._agents: dict[AgentRole, ServiceAgent] = {
+            key: self._create_agent(key) for key in ALLOWED_KEYS
+        }
         for key, agent in self._agents.items():
-            agent.set_tools(self._team.service_agent_tools(key, service_agents=self._agents))
+            agent.set_tools(
+                self._team.service_agent_tools(key, service_agents=self._agents)
+            )
         self._team.connect_knowledge_agents(self._agents)
 
     def _create_agent(
@@ -54,7 +63,9 @@ class CoreCoordinator:
         try:
             raw = self._agents["core"].plan_tasks(
                 ctx,
-                instructions=CORE_PLANNING_PROMPT + "\nAgent catalog:\n" + json.dumps(AGENT_CATALOG),
+                instructions=CORE_PLANNING_PROMPT
+                + "\nAgent catalog:\n"
+                + json.dumps(AGENT_CATALOG),
                 tools=self._team.core_planning_tools(),
                 max_turns=self._config.agent_max_turns,
                 maximum_tasks=self._config.core_max_tasks,
@@ -62,14 +73,25 @@ class CoreCoordinator:
             parsed = json.loads(raw)
             return parse_plan(parsed, maximum=self._config.core_max_tasks)
         except Exception as error:
-            logger.warning("Task planning failed (%s); assigning one CORE investigation", type(error).__name__)
+            logger.warning(
+                "Task planning failed (%s); assigning one CORE investigation",
+                type(error).__name__,
+            )
             return single_task_plan(
-                "core", "Interpret the full question and thread context; investigate or delegate as needed."
+                "core",
+                "Interpret the full question and thread context; investigate or delegate as needed.",
             )
 
     def execute_plan(self, ctx: Any, plan: TaskPlan) -> str:
         from src.agents.task_plan import execute_plan
-        return execute_plan(ctx, plan, agents=self._agents, config=self._config)
+
+        return execute_plan(
+            ctx,
+            plan,
+            agents=self._agents,
+            config=self._config,
+            learning_search=self._team.search_task_learnings,
+        )
 
     def follow_up(self, ctx: Any) -> str:
         return self._agents["core"].run(ctx)
@@ -78,4 +100,9 @@ class CoreCoordinator:
         return self._agents["core"].get_info()
 
     def collate(self, ctx: Any, draft: str) -> str:
+        self._team.search_task_learnings(
+            "core",
+            f"Synthesize the evidence and resolve material gaps for: {ctx.query}",
+            ctx.request_state,
+        )
         return self._agents["core"].collate(ctx, draft)

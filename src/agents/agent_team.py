@@ -105,6 +105,21 @@ def _learning_ids_from_context(result: str) -> dict[str, str]:
     return known
 
 
+def _exclude_known_learnings(result: str, known_ids: set[str]) -> str:
+    if not result or not known_ids:
+        return result
+    blocks = []
+    for block in result.split("\n\n---\n\n"):
+        learning_ids = _learning_ids_from_context(block)
+        if not learning_ids or not set(learning_ids).issubset(known_ids):
+            blocks.append(block)
+    return "\n\n---\n\n".join(blocks)
+
+
+def _limit_learning_context(result: str, limit: int) -> str:
+    return "\n\n---\n\n".join(result.split("\n\n---\n\n")[:limit])
+
+
 class AgentTeam:
     def __init__(
         self,
@@ -277,16 +292,18 @@ class AgentTeam:
         )
 
     def search_approved_learnings(
-        self, queries: list[str]
+        self, queries: list[str], *, exclude_ids: set[str] | None = None
     ) -> tuple[str, dict[str, str]]:
-        """Retrieve approved reusable knowledge once for the whole investigation."""
+        """Retrieve approved reusable knowledge for an investigation or agent task."""
         if not self._memory_enabled or not self._memory_db:
             return "", {}
         normalized = _normalize_knowledge_queries(queries)
         if not normalized:
             return "", {}
         try:
-            result = self._search_approved_learnings(normalized)
+            result = self._search_approved_learnings(
+                normalized, limit=10 if exclude_ids else 5
+            )
         except Exception as exc:
             logger.warning(
                 "[agent_team] automatic approved-knowledge search failed: %s", exc
@@ -296,19 +313,42 @@ class AgentTeam:
             ("No approved knowledge", "No relevant learnings")
         ):
             return "", {}
+        result = _exclude_known_learnings(result, exclude_ids or set())
+        if exclude_ids:
+            result = _limit_learning_context(result, 5)
+        if not result.strip():
+            return "", {}
         return result, _learning_ids_from_context(result)
 
-    def _search_approved_learnings(self, queries: list[str]) -> str:
+    def search_task_learnings(
+        self, agent_role: str, question: str, request_state: dict[str, Any]
+    ) -> str:
+        """Find task-specific approved knowledge not already returned at request start."""
+        role_query = f"{agent_role.replace('_', ' ')}: {question}"
+        known = request_state.setdefault("known_learnings", {})
+        context, new_learnings = self.search_approved_learnings(
+            [question, role_query], exclude_ids=set(known)
+        )
+        if context:
+            known.update(new_learnings)
+            logger.info(
+                "[learning] task search role=%s new_results=%d",
+                agent_role,
+                len(new_learnings),
+            )
+        return context
+
+    def _search_approved_learnings(self, queries: list[str], *, limit: int = 5) -> str:
         if self._config.knowledge_search_mode == "agentic":
             return search_agentic(
                 self._memory_db,
                 self._llm,
                 queries,
-                5,
+                limit,
                 None,
                 picker_model_id=self._config.llm.knowledge_model_id,
             )
-        return search_vector(self._memory_db, queries, 5, None)
+        return search_vector(self._memory_db, queries, limit, None)
 
     def prepare_tool_selection(self, query: str) -> dict[str, set[str]]:
         """Initialize a small surface; discover_tools can activate any other permitted tool."""
@@ -394,8 +434,8 @@ class AgentTeam:
             ),
             tool_description=(
                 "Approved learnings are searched automatically at investigation "
-                "start and shared in context; do not delegate just to repeat that "
-                "search. Use Knowledge for documentation, runbooks, or ownership. "
+                "and task start, with relevant results shared in context; do not "
+                "delegate just to repeat that search. Use Knowledge for documentation, runbooks, or ownership. "
                 "Do not use it for code, configuration, "
                 "flag-key, or deployment lookups; use Sourcebot/GitHub/Harness. "
                 "If those direct tools are unavailable, report that instead of "
@@ -409,6 +449,7 @@ class AgentTeam:
                 knowledge_tool,
                 target="knowledge",
                 maximum=self._config.collaboration_max_rounds,
+                learning_search=self.search_task_learnings,
             ),
             *self._direct_tools[agent_role],
         ]
@@ -427,6 +468,7 @@ class AgentTeam:
                     ),
                     target=key,
                     maximum=self._config.collaboration_max_rounds,
+                    learning_search=self.search_task_learnings,
                 )
                 for key, agent in service_agents.items()
                 if key != agent_role
@@ -454,6 +496,7 @@ class AgentTeam:
                     ),
                     target=role,
                     maximum=self._config.collaboration_max_rounds,
+                    learning_search=self.search_task_learnings,
                 )
             )
 

@@ -49,6 +49,36 @@ def evidence(output="image:v1"):
 
 
 class DelegationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_task_learning_search_runs_before_agent_work(self):
+        ctx = context()
+        captured = {}
+
+        async def investigate(_ctx, arguments_json):
+            captured.update(json.loads(arguments_json))
+            return "task finding"
+
+        def search(role, question, state):
+            self.assertEqual(role, "deployment")
+            self.assertEqual(question, "Check binder deployment stages")
+            self.assertIs(state, ctx.context.request_state)
+            return "## Harness history pattern\nUse bounded pagination."
+
+        delegate = guarded_delegation(
+            SimpleNamespace(name="delegate_to_deployment", on_invoke_tool=investigate),
+            target="deployment",
+            maximum=3,
+            learning_search=search,
+        )
+
+        await delegate.on_invoke_tool(
+            ctx, json.dumps({"input": "Check binder deployment stages"})
+        )
+
+        self.assertIn(
+            "Relevant approved learnings found for this task", captured["input"]
+        )
+        self.assertIn("Use bounded pagination.", captured["input"])
+
     async def test_differently_worded_back_delegation_to_root_is_blocked(self):
         ctx = context()
         ctx.context.active_agents = ("auth_services",)
@@ -485,6 +515,7 @@ class CollaborationDecisionTests(unittest.IsolatedAsyncioTestCase):
     def test_core_collates_with_its_registered_tools(self):
         core = ServiceAgent.__new__(ServiceAgent)
         core.config = SimpleNamespace(agent_max_turns=6)
+        core._agent_key = "core"
         core._agent = SimpleNamespace(tools=["repository_search", "eks_list_clusters"])
         ctx = AgentContext(
             query="question",
