@@ -24,12 +24,91 @@ class SlackFormattingMixin:
 
     def _format_response(self, result: dict) -> str:
         if result.get("status") == "needs_clarification":
-            return result.get("question") or result.get("response") or "Which agent should handle this?"
+            return (
+                result.get("question")
+                or result.get("response")
+                or "Which agent should handle this?"
+            )
         return self._markdown_to_mrkdwn(result.get("response", "No response"))
 
     @staticmethod
+    def _split_markdown_table_row(line: str) -> list[str]:
+        line = line.strip()
+        if line.startswith(r"\|"):
+            line = line[2:]
+        elif line.startswith("|"):
+            line = line[1:]
+        if line.endswith("|"):
+            line = line[:-1]
+        escaped_pipe = "\x00"
+        line = line.replace(r"\|", escaped_pipe)
+        return [cell.replace(escaped_pipe, "|").strip() for cell in line.split("|")]
+
+    @classmethod
+    def _markdown_tables_to_slack_text(cls, text: str) -> str:  # noqa: C901 - converts arbitrary Markdown table layouts
+        lines: list[str] = []
+        for source_line in text.split("\n"):
+            if re.search(r"\|\s*:?-{3,}", source_line):
+                source_line = re.sub(r"\|\s+\|", "|\n|", source_line)
+            lines.extend(source_line.split("\n"))
+        output: list[str] = []
+        index = 0
+        in_code_block = False
+        while index < len(lines):
+            line = lines[index]
+            if line.lstrip().startswith("```"):
+                in_code_block = not in_code_block
+                output.append(line)
+                index += 1
+                continue
+
+            if (
+                not in_code_block
+                and index + 1 < len(lines)
+                and "|" in line
+                and re.fullmatch(
+                    r"\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*",
+                    lines[index + 1],
+                )
+            ):
+                headers = cls._split_markdown_table_row(line)
+                index += 2  # Skip the Markdown separator row.
+                rows: list[list[str]] = []
+                while (
+                    index < len(lines) and "|" in lines[index] and lines[index].strip()
+                ):
+                    rows.append(cls._split_markdown_table_row(lines[index]))
+                    index += 1
+
+                for row in rows:
+                    title = row[0] if row else ""
+                    fields = []
+                    for column, value in enumerate(row[1:], start=1):
+                        if not value:
+                            continue
+                        label = (
+                            headers[column]
+                            if column < len(headers)
+                            else f"Column {column + 1}"
+                        )
+                        fields.append(f"  • *{label}:* {value}")
+                    if fields:
+                        output.append("\n".join([f"• *{title}*", *fields]))
+                    elif title:
+                        output.append(f"• {title}")
+                continue
+
+            output.append(line)
+            index += 1
+        return "\n".join(output)
+
+    @staticmethod
     def _clarification_blocks(result: dict, clarification_id: str) -> list[dict]:
-        question = result.get("question") or result.get("response") or "Which agent should handle this?"
+        question = (
+            result.get("question")
+            or result.get("response")
+            or "Which agent should handle this?"
+        )
         options = result.get("options") or [
             {"key": "core", "label": "CORE"},
         ]
@@ -64,6 +143,8 @@ class SlackFormattingMixin:
         if not text:
             return text
 
+        text = SlackFormattingMixin._markdown_tables_to_slack_text(text)
+
         lines = text.split("\n")
         out: list[str] = []
         in_code_block = False
@@ -94,9 +175,15 @@ class SlackFormattingMixin:
             links.append(f"<{url}|{match.group(1)}>")
             return f"@@SLACKLINK{len(links) - 1}@@"
 
-        text = re.sub(r"\[([^\]]+)\]\((?:<(https?://[^>\s]+)>|(https?://[^)\s]+))\)", protect_link, text)
+        text = re.sub(
+            r"\[([^\]]+)\]\((?:<(https?://[^>\s]+)>|(https?://[^)\s]+))\)",
+            protect_link,
+            text,
+        )
         text = re.sub(r"\*\*(.+?)\*\*", r"*\1*", text)
         text = re.sub(r"(?<!_)__(.+?)__(?!_)", r"*\1*", text)
-        text = re.sub(r"@@SLACKLINK(\d+)@@", lambda match: links[int(match.group(1))], text)
+        text = re.sub(
+            r"@@SLACKLINK(\d+)@@", lambda match: links[int(match.group(1))], text
+        )
 
         return text

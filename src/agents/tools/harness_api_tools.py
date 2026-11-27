@@ -1,0 +1,212 @@
+"""Expose read-only Harness REST execution history to every investigation agent."""
+
+from __future__ import annotations
+
+import json
+import logging
+from typing import get_args
+
+from pydantic import BaseModel, Field
+
+from src.agents.agent_context import AgentRole
+from src.agents.tools.tool_def import ToolDef
+from src.integrations.harness_api_read_client import ReadOnlyHarnessApiClient
+
+logger = logging.getLogger(__name__)
+
+
+class HarnessScopeInput(BaseModel):
+    org_id: str = Field(
+        default="",
+        max_length=128,
+        description="Required Harness organization identifier, for example hotstar.",
+    )
+    project_id: str = Field(
+        default="",
+        max_length=128,
+        description="Required Harness project identifier, for example bff.",
+    )
+    account_id: str = Field(
+        default="",
+        max_length=128,
+        description="Optional account ID override; normally derived from the PAT.",
+    )
+
+
+class HarnessExecutionListInput(HarnessScopeInput):
+    pipeline_identifier: str = Field(default="", max_length=128)
+    pipeline_name: str = Field(
+        default="", max_length=200, description="Optional partial pipeline-name filter."
+    )
+    search_term: str = Field(
+        default="",
+        max_length=200,
+        description="Search pipeline name, identifier, or tags.",
+    )
+    start_time: int | None = Field(
+        default=None, ge=0, description="Inclusive search start in epoch milliseconds."
+    )
+    end_time: int | None = Field(
+        default=None, ge=0, description="Search end in epoch milliseconds."
+    )
+    statuses: list[str] = Field(
+        default_factory=list,
+        max_length=40,
+        description="Optional Harness statuses. Leave empty to include every status.",
+    )
+    service_identifiers: list[str] = Field(
+        default_factory=list,
+        max_length=40,
+        description="Optional CD service identifier filters.",
+    )
+    environment_identifiers: list[str] = Field(
+        default_factory=list,
+        max_length=40,
+        description="Optional CD environment identifier filters.",
+    )
+    page: int = Field(
+        default=0,
+        ge=0,
+        description="Zero-based starting page, used when a previous result reports nextPage.",
+    )
+    size: int = Field(
+        default=5,
+        ge=1,
+        le=20,
+        description="Page size; compact results are fetched in bounded pages, maximum 20.",
+    )
+    module: str = Field(
+        default="",
+        max_length=32,
+        description="Optional Harness module filter, such as CD or CI.",
+    )
+    all_pages: bool = Field(
+        default=True,
+        description="Fetch consecutive pages automatically for a bounded query. Results report complete and nextPage.",
+    )
+    max_pages: int = Field(
+        default=2, ge=1, le=20, description="Maximum pages to fetch in this call."
+    )
+
+
+class HarnessExecutionDetailsInput(HarnessScopeInput):
+    execution_id: str = Field(
+        min_length=1, max_length=256, description="Harness planExecutionId."
+    )
+
+
+class HarnessExecutionDetailsBatchInput(HarnessScopeInput):
+    execution_ids: list[str] = Field(
+        min_length=1,
+        max_length=10,
+        description="1–10 exact Harness planExecutionIds. Returns compact stage outcomes for each.",
+    )
+
+
+def create_harness_api_tools(  # noqa: C901
+    client: ReadOnlyHarnessApiClient | None,
+) -> list[ToolDef]:  # noqa: C901
+    if client is None:
+        return []
+
+    def read_executions(**arguments) -> str:
+        try:
+            return json.dumps(
+                client.read(operation="executions", **arguments), ensure_ascii=False
+            )
+        except ValueError as error:
+            return f"Error: {error}"
+        except (KeyError, TypeError) as error:
+            logger.warning("Harness API read failed (%s)", type(error).__name__)
+            return (
+                f"Error: Harness API read failed ({type(error).__name__}); "
+                "check connectivity and scoped read permissions."
+            )
+
+    def read_execution_details(**arguments) -> str:
+        try:
+            return json.dumps(
+                client.read(operation="execution_details", **arguments),
+                ensure_ascii=False,
+            )
+        except ValueError as error:
+            return f"Error: {error}"
+        except (KeyError, TypeError) as error:
+            logger.warning(
+                "Harness API execution read failed (%s)", type(error).__name__
+            )
+            return (
+                f"Error: Harness API execution read failed ({type(error).__name__}); "
+                "check connectivity and scoped read permissions."
+            )
+
+    def read_execution_details_batch(**arguments) -> str:
+        try:
+            return json.dumps(
+                client.read(operation="execution_details_batch", **arguments),
+                ensure_ascii=False,
+            )
+        except ValueError as error:
+            return f"Error: {error}"
+        except (KeyError, TypeError) as error:
+            logger.warning(
+                "Harness API batch execution read failed (%s)", type(error).__name__
+            )
+            return (
+                f"Error: Harness API batch execution read failed ({type(error).__name__}); "
+                "check connectivity and scoped read permissions."
+            )
+
+    return [
+        ToolDef(
+            name="local_harness_list_executions",
+            description=(
+                "Read Harness pipeline execution history directly with HARNESS_API_KEY, independent of Harness MCP. "
+                "Uses Harness's paginated execution-summary API with start_time/end_time epoch-ms filters, "
+                "pipeline identifier/name, status, module, page, and size. Output is projected to compact "
+                "execution fields and CD service/environment identifiers; sensitive inputs, YAML, and logs are omitted. "
+                "Deployment summaries include the stages actually executed, with target environment, infrastructure, "
+                "status, timestamps, service, and primary artifact; these are distinct from pipeline target options. "
+                "For CD deployment history, leave module unset: module=CD returned zero despite matching runs. "
+                "Exact service/environment filters can narrow results; if they return zero, retry unfiltered before "
+                "concluding there were no executions. Select final targets from actual deploymentStages. "
+                "all_pages defaults to true and fetches consecutive bounded pages; "
+                "check pagination.complete and "
+                "continue from nextPage when false. Leave statuses empty for deployment history so failed, expired, "
+                "and rolled-back executions remain included. Provide exact org_id and project_id; "
+                "account_id is normally derived from the PAT. "
+                "This is a read-only query; it cannot execute, rerun, retry, approve, abort, or modify pipelines."
+            ),
+            func=read_executions,
+            args_schema=HarnessExecutionListInput,
+            agent_roles=list(get_args(AgentRole)),
+        ),
+        ToolDef(
+            name="local_harness_get_execution_details",
+            description=(
+                "Read one Harness planExecutionId directly with HARNESS_API_KEY, independent of Harness MCP. "
+                "Returns compact execution metadata and stage outcomes from the execution graph. Provide exact org_id, "
+                "project_id, and execution_id; account_id is normally derived from the PAT. Sensitive fields, "
+                "inputs, scripts, YAML, and logs are omitted. This is read-only and cannot mutate pipeline state."
+            ),
+            func=read_execution_details,
+            args_schema=HarnessExecutionDetailsInput,
+            agent_roles=list(get_args(AgentRole)),
+        ),
+        ToolDef(
+            name="local_harness_get_execution_details_batch",
+            description=(
+                "Read compact stage outcomes for 1–10 exact Harness planExecutionIds in parallel. "
+                "Use this after filtering compact execution summaries to the requested time, service, and environment; "
+                "the summaries already contain run metadata, so this reads only stage graphs "
+                "and avoids large input/log bodies. "
+                "Each execution is reported separately, including per-execution read errors. If complete is false, "
+                "resume with the original ID list starting at nextExecutionIndex. Use the single-execution tool "
+                "when investigating one run. "
+                "This is read-only and cannot mutate pipeline state."
+            ),
+            func=read_execution_details_batch,
+            args_schema=HarnessExecutionDetailsBatchInput,
+            agent_roles=list(get_args(AgentRole)),
+        ),
+    ]

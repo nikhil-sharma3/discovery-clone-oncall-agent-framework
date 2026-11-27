@@ -255,6 +255,15 @@ class ChecklistTests(unittest.TestCase):
             ),
         )
 
+    def test_user_scope_is_not_a_tool_evidence_source(self):
+        result = self.update(
+            status="checked",
+            evidence_tools=["user"],
+            finding="The user requested November deployment history.",
+        )
+        self.assertIn("cannot cite the user as a tool", result)
+        self.assertIn("Treat user-provided scope as an input", result)
+
     def test_unattempted_available_source_is_not_a_blocker(self):
         self.assertIn(
             "unattempted",

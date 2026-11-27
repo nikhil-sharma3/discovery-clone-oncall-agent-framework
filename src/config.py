@@ -195,6 +195,9 @@ class Config:
     launchdarkly_sdk_key: str = ""
     launchdarkly_service_token: str = field(default="", repr=False)
     github_pat: str = field(default="", repr=False)
+    harness_api_key: str = field(default="", repr=False)
+    harness_base_url: str = "https://app.harness.io"
+    harness_account_id: str = ""
     repository_cache_enabled: bool = False
     repository_cache_dir: str = "/tmp/core-oncall-repositories"
     repository_cache_refresh_seconds: int = 300
@@ -340,6 +343,9 @@ class Config:
             databases=_load_databases(get) if database_enabled else [],
             database_enabled=database_enabled,
             github_pat=get("GITHUB_PAT"),
+            harness_api_key=get("HARNESS_API_KEY"),
+            harness_base_url=get("HARNESS_BASE_URL", "https://app.harness.io"),
+            harness_account_id=get("HARNESS_ACCOUNT_ID"),
             repository_cache_enabled=get(
                 "REPOSITORY_CACHE_ENABLED", "true" if get("GITHUB_PAT") else "false"
             ).lower()

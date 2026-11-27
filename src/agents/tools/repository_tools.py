@@ -360,15 +360,7 @@ def create_repository_tools(  # noqa: C901
                         "path": item.path,
                         "ref": fallback_ref,
                         "offset": item.start_line,
-                        "limit": min(
-                            REPOSITORY_READ_MAX_LINES,
-                            max(
-                                1,
-                                (item.end_line or item.start_line + REPOSITORY_READ_MAX_LINES - 1)
-                                - item.start_line
-                                + 1,
-                            ),
-                        ),
+                        "limit": min(120, max(1, (item.end_line or item.start_line + 119) - item.start_line + 1)),
                     },
                 )
                 _diagnostic(
@@ -380,7 +372,7 @@ def create_repository_tools(  # noqa: C901
                 )
                 results.append(
                     f"{repo}/{item.path}: GitHub unavailable: {error}\nSourcebot fallback (partial):\n"
-                    f"{fallback[:REPOSITORY_READ_MAX_CHARS]}"
+                    f"{fallback[:7000]}"
                 )
                 continue
             lines = body.splitlines()
@@ -645,7 +637,8 @@ def create_repository_tools(  # noqa: C901
                 "use GitHub MCP/Sourcebot only; never local cache or PAT. HEAD "
                 "pins the default-branch commit per "
                 "investigation; historical refs never switch "
-                "a shared checkout. Returns up to 480 selected lines and 28,000 excerpt characters per file, "
+                "a shared checkout. Local-cache reads return up to 480 selected lines and "
+                "28,000 excerpt characters per file, "
                 "with numbered excerpts "
                 "and immutable commit URLs. Ranges reuse "
                 "full-file request cache."

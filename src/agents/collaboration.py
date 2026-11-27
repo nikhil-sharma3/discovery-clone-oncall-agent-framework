@@ -75,7 +75,9 @@ def record_stop(state: dict, reason: str, detail: str) -> None:
     )
 
 
-def shared_evidence(calls: list[dict], budget: int = 14_000) -> str:
+def shared_evidence(  # noqa: C901
+    calls: list[dict], budget: int = 14_000
+) -> str:  # noqa: C901
     """Bounded, provider-diverse excerpts, with pointers back to cached source."""
     groups: dict[str, list[str]] = {}
     seen = set()
@@ -92,7 +94,6 @@ def shared_evidence(calls: list[dict], budget: int = 14_000) -> str:
                 "time_to_epoch",
                 "resolve_runtime_scope",
                 "update_investigation",
-                "read_investigation_evidence",
                 "read_shared_findings",
                 "update_shared_findings",
             }
@@ -105,6 +106,39 @@ def shared_evidence(calls: list[dict], budget: int = 14_000) -> str:
         seen.add(identity)
         group = str(args.get("repo") or args.get("repository") or name)
         output = str(call.get("output", ""))
+        if name == "read_investigation_evidence":
+            # Evidence-reader results are the slices that let CORE inspect a
+            # truncated tool response without repeating the provider request.
+            # Unwrap the audit envelope(s) and keep the slice identity visible.
+            decoded: object = output
+            for _ in range(4):
+                if not isinstance(decoded, str):
+                    break
+                try:
+                    decoded = json.loads(decoded)
+                except (TypeError, ValueError):
+                    break
+            if isinstance(decoded, dict):
+                content = decoded.get("content") or decoded.get("excerpt") or ""
+                if isinstance(content, str):
+                    for _ in range(3):
+                        try:
+                            nested = json.loads(content)
+                        except (TypeError, ValueError):
+                            break
+                        if isinstance(nested, dict) and nested.get("content"):
+                            content = str(nested["content"])
+                        elif isinstance(nested, str):
+                            content = nested
+                        else:
+                            break
+                output = (
+                    f"Evidence ID: {decoded.get('evidence_id', args.get('evidence_id', 'unknown'))}; "
+                    f"offset: {decoded.get('offset', args.get('offset', 0))}; "
+                    f"next offset: {decoded.get('next_offset', 'none')}\n"
+                    f"Matching excerpt: {args.get('pattern') or '(unfiltered)'}\n"
+                    f"{content}"
+                )
         if len(output) > 1000:
             output = (
                 output[:650]

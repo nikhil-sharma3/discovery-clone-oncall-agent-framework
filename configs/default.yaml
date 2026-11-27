@@ -35,6 +35,8 @@ BIFROST_REMOTE_MCP_BASE_URL: https://bifrost-llm-proxy-alb-0.cmd.hotstar-prod.co
 BIFROST_GITHUB_MCP_API_KEY_HEADER: x-bf-vk
 BIFROST_SOURCEBOT_MCP_API_KEY_HEADER: x-bf-vk
 BIFROST_HARNESS_MCP_API_KEY_HEADER: x-bf-vk
+HARNESS_BASE_URL: https://app.harness.io
+HARNESS_ACCOUNT_ID: ''
 BIFROST_EKS_MCP_API_KEY_HEADER: x-bf-vk
 BIFROST_SLACK_MCP_BASE_URL: https://bifrost-llm-proxy-alb-0.cmd.hotstar-prod.com/mcp
 BIFROST_SLACK_MCP_API_KEY_HEADER: x-bf-vk

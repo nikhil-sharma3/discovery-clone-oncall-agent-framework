@@ -348,6 +348,31 @@ class CollaborationDecisionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("repository_read_files", packet)
         self.assertLess(len(packet), 14_100)
 
+    def test_evidence_packet_includes_cached_evidence_reader_slices(self):
+        packet = shared_evidence(
+            [
+                {
+                    "tool": "read_investigation_evidence",
+                    "input": {
+                        "evidence_id": "harness-page-1",
+                        "pattern": "planExecutionId",
+                        "offset": 0,
+                    },
+                    "output": json.dumps(
+                        {
+                            "evidence_id": "harness-page-1",
+                            "offset": 0,
+                            "next_offset": 480,
+                            "content": "execution planExecutionId=run-123 deployment succeeded",
+                        }
+                    ),
+                }
+            ]
+        )
+        self.assertIn("read_investigation_evidence", packet)
+        self.assertIn("run-123", packet)
+        self.assertIn("next offset: 480", packet)
+
     def verifier(self):
         verifier = VerificationAgent.__new__(VerificationAgent)
         verifier._maximum = 3

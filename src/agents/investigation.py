@@ -37,7 +37,14 @@ class EvidenceCheck(BaseModel):
     id: str = Field(min_length=1, max_length=60)
     question: str = Field(min_length=1, max_length=300)
     status: Literal["open", "checked", "blocked", "needs_clarification"]
-    evidence_tools: list[str] = Field(default_factory=list, max_length=8)
+    evidence_tools: list[str] = Field(
+        default_factory=list,
+        max_length=8,
+        description=(
+            "Successful tool names supporting a checked finding. User-provided service, "
+            "environment, and date constraints are task inputs, not evidence tool names."
+        ),
+    )
     finding: str = Field(default="", max_length=700)
     next_check: str = Field(default="", max_length=400)
     missing_capability: (
@@ -226,6 +233,15 @@ def create_investigation_tools() -> list[ToolDef]:  # noqa: C901
         if len(ids) != len(set(ids)):
             return "Error: check IDs must be unique."
         for item in checks:
+            if item["status"] == "checked" and any(
+                name.casefold() in {"user", "user_request"}
+                for name in item["evidence_tools"]
+            ):
+                return (
+                    f"Error: checked item {item['id']} cannot cite the user as a tool. "
+                    "Treat user-provided scope as an input; cite only successful tools "
+                    "for source-backed findings."
+                )
             if item["status"] == "checked" and (
                 not item["evidence_tools"] or not set(item["evidence_tools"]) <= names
             ):
@@ -329,7 +345,9 @@ def create_investigation_tools() -> list[ToolDef]:  # noqa: C901
                 "same IDs as evidence arrives or a "
                 "dependency/override is discovered. Do not "
                 "drop an unresolved check. Checked items cite "
-                "successful tool names; "
+                "successful tool names. User-provided timeframe, service, and "
+                "environment define the task scope; do not create a checked "
+                "evidence item for them or list the user as an evidence tool. "
                 "blocked/needs_clarification explain the "
                 "precise gap. This is shared state, not "
                 "another research step."

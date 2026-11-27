@@ -25,6 +25,7 @@ from src.agents.tools.auth_context import create_auth_context_tools
 from src.agents.tools.coralogix_context import create_coralogix_context_tools
 from src.agents.tools.coralogix_tools import create_coralogix_tools
 from src.agents.tools.github_actions_tools import create_github_actions_tools
+from src.agents.tools.harness_api_tools import create_harness_api_tools
 from src.agents.tools.github_read_tools import (
     create_github_read_tools,
     pat_first_github_tools,
@@ -48,6 +49,7 @@ from src.config import Config
 from src.integrations.coralogix_mcp_client import CoralogixMcpClient
 from src.integrations.github_actions_read_client import GitHubActionsReadClient
 from src.integrations.github_read_client import GitHubReadClient
+from src.integrations.harness_api_read_client import ReadOnlyHarnessApiClient
 from src.integrations.hive_schema_client import HiveSchemaClient
 from src.integrations.launchdarkly_read_client import ReadOnlyLaunchDarklyClient
 from src.integrations.read_only_mcp_client import ReadOnlyMcpClient
@@ -145,6 +147,15 @@ class AgentTeam:
         self._ld_tools = create_launchdarkly_tools(
             ReadOnlyLaunchDarklyClient(config.launchdarkly_service_token)
         )
+        self._harness_api_tools = create_harness_api_tools(
+            ReadOnlyHarnessApiClient(
+                config.harness_api_key,
+                config.harness_base_url,
+                config.harness_account_id,
+            )
+            if config.harness_api_key
+            else None
+        )
         nonprod_coralogix_config = config.coralogix_nonprod_mcp or config.coralogix_mcp
         client_factories = {}
         if config.rovo_mcp:
@@ -228,7 +239,12 @@ class AgentTeam:
                 llm=llm,
                 memory_db=memory_db,
                 agent_role=agent_role,
-                mcp_tools=[*self._mcp_tool_defs, *self._ld_tools, *self._hive_tools],
+                mcp_tools=[
+                    *self._mcp_tool_defs,
+                    *self._ld_tools,
+                    *self._hive_tools,
+                    *self._harness_api_tools,
+                ],
             )
             for agent_role in AGENT_ROLES
         }
@@ -242,6 +258,7 @@ class AgentTeam:
                 self._mcp_tool_defs,
                 hive_tools=self._hive_tools,
                 launchdarkly_tools=self._ld_tools,
+                harness_api_tools=self._harness_api_tools,
             )
             for agent_role in AGENT_ROLES
         }
@@ -300,7 +317,13 @@ class AgentTeam:
             selection[role] = select_mcp_tool_names(
                 query, [tool.name for tool in tool_defs]
             )
-            knowledge_names = [tool.name for tool in self._mcp_tool_defs]
+            knowledge_names = [
+                tool.name
+                for tool in (
+                    *self._mcp_tool_defs,
+                    *getattr(self, "_harness_api_tools", []),
+                )
+            ]
             selection[f"knowledge:{role}"] = select_mcp_tool_names(
                 query, knowledge_names
             )
@@ -324,6 +347,7 @@ class AgentTeam:
         mcp_tool_defs: list[ToolDef],
         hive_tools: list[ToolDef] | None = None,
         launchdarkly_tools: list[ToolDef] | None = None,
+        harness_api_tools: list[ToolDef] | None = None,
     ) -> list[ToolDef]:
         # CORE is the investigation owner and needs the complete registered
         # surface to reconcile cross-agent findings and close material gaps.
@@ -338,6 +362,7 @@ class AgentTeam:
             *create_coralogix_context_tools(),
             *(hive_tools or []),
             *(launchdarkly_tools or []),
+            *(harness_api_tools or []),
             *create_native_sql_tools(
                 registry,
                 llm,

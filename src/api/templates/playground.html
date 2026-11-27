@@ -130,6 +130,11 @@
       .answer ul, .answer ol { margin: 5px 0 15px; padding-left: 24px; }
       .answer li { margin: 4px 0; padding-left: 3px; }
       .answer blockquote { margin: 10px 0 15px; padding: 2px 0 2px 14px; border-left: 3px solid #a8c8b5; color: #617168; }
+      .answer .table-wrap { max-width: 100%; overflow-x: auto; margin: 12px 0 16px; border: 1px solid var(--line); border-radius: 9px; }
+      .answer table { width: 100%; border-collapse: collapse; font-size: 13px; }
+      .answer th, .answer td { min-width: 110px; padding: 9px 11px; border-bottom: 1px solid #e8ece8; text-align: left; vertical-align: top; }
+      .answer th { background: #f5f8f4; color: #44534a; font-weight: 700; }
+      .answer tr:last-child td { border-bottom: 0; }
       .answer code { padding: 2px 5px; border-radius: 5px; background: #eff3ef; color: #245641; font: .9em ui-monospace, SFMono-Regular, Menlo, monospace; }
       .answer pre { overflow: auto; margin: 12px 0 16px; padding: 14px; border-radius: 10px; background: #17211c; color: #d7e4db; font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre; }
       .answer pre code { padding: 0; background: transparent; color: inherit; font: inherit; }
@@ -564,13 +569,27 @@
       }
 
       function renderMarkdown(markdown) {
-        const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
+        const sourceLines = markdown.replace(/\r\n?/g, "\n").split("\n");
+        const lines = sourceLines.flatMap((line) => {
+          if (!/\|\s*:?-{3,}/.test(line)) return [line];
+          return line.replace(/\|\s+\|/g, "|\n|").split("\n");
+        });
         const blocks = [];
         let paragraph = [];
         let listItems = [];
         let listTag = "";
         let codeLines = null;
         let quoteLines = [];
+
+        const splitTableRow = (line) => {
+          let value = line.trim().replace(/^\\?\|/, "").replace(/\|$/, "");
+          const escapedPipe = "\u0000";
+          value = value.replace(/\\\|/g, escapedPipe);
+          return value.split("|").map((cell) => cell.replaceAll(escapedPipe, "|").trim());
+        };
+        const isTableSeparator = (line) =>
+          /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(line);
+        const isTableRow = (line) => line.includes("|");
 
         const flushParagraph = () => {
           if (paragraph.length) {
@@ -592,7 +611,8 @@
           }
         };
 
-        for (const line of lines) {
+        for (let index = 0; index < lines.length; index += 1) {
+          const line = lines[index];
           if (codeLines !== null) {
             if (/^\s*```/.test(line)) {
               blocks.push(`<pre><code>${escapeHtml(codeLines.join("\n"))}</code></pre>`);
@@ -605,6 +625,21 @@
           if (/^\s*```/.test(line)) {
             flushParagraph(); flushList(); flushQuote();
             codeLines = [];
+            continue;
+          }
+          if (isTableRow(line) && index + 1 < lines.length && isTableSeparator(lines[index + 1])) {
+            flushParagraph(); flushList(); flushQuote();
+            const headers = splitTableRow(line);
+            const rows = [];
+            index += 2;
+            while (index < lines.length && lines[index].trim() && isTableRow(lines[index])) {
+              rows.push(splitTableRow(lines[index]));
+              index += 1;
+            }
+            index -= 1;
+            const headerHtml = headers.map((cell) => `<th scope="col">${renderInlineMarkdown(cell)}</th>`).join("");
+            const rowHtml = rows.map((row) => `<tr>${headers.map((_header, column) => `<td>${renderInlineMarkdown(row[column] || "")}</td>`).join("")}</tr>`).join("");
+            blocks.push(`<div class="table-wrap"><table><thead><tr>${headerHtml}</tr></thead><tbody>${rowHtml}</tbody></table></div>`);
             continue;
           }
           const heading = line.match(/^\s{0,3}(#{1,4})\s+(.+?)\s*#*\s*$/);

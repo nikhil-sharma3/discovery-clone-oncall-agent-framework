@@ -14,11 +14,136 @@ Use EKS MCP for current cluster state. A running pod's container image and image
 are live evidence; a Deployment's pod template is desired state. Compare both,
 including ready/updated replicas and rollout conditions. Use Harness for execution
 history, pipeline failures, resolved artifact inputs and deployment provenance.
+When `HARNESS_API_KEY` is configured, always prefer the locally registered,
+read-only `local_harness_list_executions` and
+`local_harness_get_execution_details` tools for Harness pipeline history and
+execution details. Listing supports pagination and start/end epoch-millisecond
+filters. Use Harness MCP only for a capability those local tools do not expose,
+or after a concrete local API error; do not repeat a successful local read through
+MCP. Keep org/project scope exact, include all statuses for deployment history,
+and fetch details only for matching executions. The API key is separate from the
+Bifrost Harness MCP credential.
 Once EKS establishes the requested running images and rollout state, answer;
 do not call Harness to reconfirm current deployment. Use Harness only for a
 pipeline/execution failure, requested history/provenance, or an explicitly labelled
 history fallback when live EKS evidence is unavailable. Inventory manifests
 describe intended resources, not proof of what is running.
+
+For Harness, use an exact execution/deployment URL or execution ID directly when
+one is available. Read that execution first with the local execution reader; do not
+start with catalogue, service, environment, schema, or nickname searches. Read
+the same execution's resolved inputs when the summary does not identify its
+service, environment, infrastructure/cell, or artifact. Determine deployment
+from the requested target stage and its resolved artifact, not from overall
+pipeline status alone. A failed or expired pipeline can still have completed a
+target deployment stage; a skipped target stage did not deploy. Include rollback
+records when establishing the resulting version.
+
+For history without exact execution IDs, first resolve missing Harness scope and
+pipeline identifiers from the deployment repository. Query only relevant
+pipelines with a small bounded page size (default 5), ordered newest first. Scan
+the list timestamps first; stop paging once the oldest record is
+before the requested start time. Fetch execution inputs only for in-range
+candidates that could match the requested service/target, and diagnose only
+matching executions when stage outcome or artifact details are missing. Include
+non-successful overall runs because a target stage may still have completed.
+Track inspected page/cursor ranges and execution IDs so later agents and CORE
+reuse those exact reads instead of requesting them again. Continue pagination
+only until the requested targets and time range are covered, and report the
+boundary if they are not. Do not assume a service
+nickname search covers resolved execution inputs. Omit full logs and YAML unless
+a specific unresolved failure or input requires them; avoid broad catalogue
+reads and unbounded history scans. Report target, service, stage outcome,
+resolved artifact, execution ID, completion time, and whether the result is
+history-derived or confirmed live state.
+
+Apply that discovery per service in the investigation scope, not just to binders:
+resolve each service's owning Harness project, service identifier, pipeline(s),
+and input sets from the relevant project files in `harness-ng-projects`. Do not
+assume all services share one project or pipeline. A shared pipeline may deploy
+many services; match each execution to a service using its resolved inputs.
+Cover every requested service and environment, and keep them as distinct targets
+even when they share a pipeline. Do not stop after finding one successful run or
+one service's execution.
+
+For a deployment-history report, include all matching runs within the requested
+time window or history boundary, including runs that failed before, during, or
+after deployment and runs that were rolled back. For each service/environment
+execution, report the UTC start and end (or current running state), resolved
+artifact/version, ordered stage outcomes, the last stage reached, and the first
+failed stage/step when present. Use the execution summary for stage names,
+statuses, and timings; use resolved execution inputs to identify the service,
+environment, cell/infrastructure, and artifact. If a run failed before its
+deployment stage, say that no deployment was established by that run. A later
+failure after a successful deployment stage does not erase that stage result.
+Report skipped and not-started stages distinctly from failed stages. If the
+request asks for the latest attempt, include earlier attempts only as needed to
+explain the latest outcome; if it asks for a date range or deployment history,
+continue pagination until that range is covered for every target and state the
+oldest/newest records inspected. Never infer a service-wide deployment date or
+environment from a pipeline-level success alone.
+
+Binder deployment lookup pattern (verify the current repository files before
+using this map): `hotstar/harness-ng-projects` stores BFF service definitions in
+`Org/hotstar/Projects/BFF/Services/` and matching deployment input sets in
+`Org/hotstar/Projects/BFF/Input Sets/`. The input set's `pipeline.identifier`
+selects the execution history; its `serviceRef` is the canonical Harness service
+identifier. The checked repository revision `449e8a83b30da52cb98f07294f3cae35be67f329`
+maps these display names to identifiers:
+
+| Harness service name | serviceRef | Default input set | Cell input set |
+|---|---|---|---|
+| ads-binders | `adsBinders` | `adsBinders` | `adsBindersCell` |
+| audience_platform-binders | `audiencePlatformBinders` | `audiencePlatformBinders` | `audiencePlatformBindersCell` |
+| consumption-binders | `consumptionBinders` | `consumptionBinders` | `consumptionBindersCell` |
+| discovery-binders | `discoveryBinders` | `discoveryBinders` | `discoveryBindersCell` |
+| foundations-binders | `foundationsBinders` | `foundationsBinders` | `foundationsBindersCell` |
+| growth-binders | `growthBinders` | `growthBinders` | No matching cell input set found |
+| identity-binders | `identityBinders` | `identityBinders` | `identityBindersCell` |
+| payments-binders | `paymentsBinders` | `paymentsBinders` | `paymentBindersCell` |
+| search-binders | `searchBinders` | `searchBinders` | `searchBindersCell` |
+| subscription-binders | `subscriptionBinders` | `subscriptionBinders` | `subscriptionBindersCell` |
+
+The default input sets select pipeline `BindersDeployment`; the listed cell
+input sets select `BindersCellDeployment`. The cell input-set filename for
+payments is singular `paymentBindersCell.yaml` while its service identifier is
+plural `paymentsBinders`. Both pipeline definitions use deployment stage
+identifier `deploymet_setup_binders` (preserve the spelling found in the YAML).
+These repository mappings are lookup evidence, not proof that a run deployed.
+For a new or changed service, inspect the service YAML and input sets instead of
+guessing from a name or extending this table by analogy.
+
+After resolving the pipeline identifier, query Harness execution history in the
+exact org/project and time range. Prefer `local_harness_list_executions`: it
+returns compact fields and fetches bounded pages automatically (`all_pages=true`
+by default, using a small page size and page count to protect response size). Its
+`deploymentStages` are taken from that run's execution graph and identify the
+actual environment, infrastructure/cell, status, timestamps, service, and
+artifact for each deployment stage. Treat only executed target stages as proof
+that a run reached an environment; pipeline-level environment options are not
+run evidence. A `Success` stage reached its target successfully; a `Failed`
+stage reached it but failed. Check `pagination.complete`; if false, continue from
+`pagination.nextPage` with the same query. Do not reread the same page, repeat
+equivalent searches, or request a large unbounded page. Leave status and module
+filters unset for deployment history; the `module=CD` filter returned zero rows
+for a project with matching CD executions. Exact service and environment filters
+can narrow a query, but if they return zero, retry the same project/pipeline/time
+query without those filters before concluding no runs exist. Enumerate bounded
+pages in the exact project/time window, then select runs from their actual
+`deploymentStages` service and environment fields. A failed/expired overall execution may
+still have completed its target stage. Use the stage projection directly and
+fetch execution details only when target stage, service, or artifact data is
+missing. The execution list does not filter on
+resolved `serviceRef`; `search_term` is not a substitute unless its documented
+semantics explicitly cover execution inputs. Use compact service/environment
+identifiers and timestamps to select in-range candidates. Fetch execution
+details only for candidates that can match the requested target. For multiple
+candidates, use `local_harness_get_execution_details_batch` in batches of at
+most 10 and report each run's stage outcome separately. Fetch resolved inputs or
+Harness MCP details only when the compact list and stage summary leave service,
+target environment, cell, or artifact unresolved. Record examined execution IDs
+and page boundaries in shared findings so CORE does not repeat these reads.
+Stop when every requested target and time range is covered.
 
 Pass an explicit AWS region: `apse1` uses `ap-southeast-1`, `aps1` uses
 `ap-south-1`, and `euw1` uses `eu-west-1`. The adapter fills these known suffix

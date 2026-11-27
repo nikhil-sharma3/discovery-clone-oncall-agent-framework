@@ -174,6 +174,33 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(state["_mcp_tool_selection"]["deployment"], selected)
 
+    async def test_launchdarkly_tools_under_harness_namespace_do_not_evict_history_reader(
+        self,
+    ):
+        names = [
+            "harness_describe",
+            "harness_diagnose",
+            "harness_get",
+            "harness_list",
+            "harness_launchdarkly_get_context_instances",
+            "harness_launchdarkly_get_doc",
+            "harness_launchdarkly_get_environment",
+        ]
+        agent = SimpleNamespace(
+            _agent=SimpleNamespace(tools=[SimpleNamespace(name=name) for name in names])
+        )
+        selected = _preload_task_provider_tools(
+            agent,
+            "deployment",
+            {},
+            {"harness"},
+            "Find deployment history and rollout dates",
+        )
+        self.assertIn("harness_list", selected)
+        self.assertNotIn("harness_launchdarkly_get_context_instances", selected)
+        self.assertNotIn("harness_launchdarkly_get_doc", selected)
+        self.assertNotIn("harness_launchdarkly_get_environment", selected)
+
     async def test_chronology_task_gets_harness_instruction_and_preloaded_schema(self):
         ctx = self.context()
 

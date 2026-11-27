@@ -14,8 +14,6 @@ from src.agents.tools.slack_links import create_slack_link_tools
 from src.integrations.read_only_mcp_client import ReadOnlyMcpClient
 
 _MAX_REMOTE_DESCRIPTION_CHARS = 500
-_SOURCEBOT_READ_MAX_LINES = 480
-_SOURCEBOT_READ_MAX_CHARS = 28_000
 
 
 def _slack_read_arguments(arguments: dict, fields: frozenset) -> dict:
@@ -31,7 +29,9 @@ def _slack_read_arguments(arguments: dict, fields: frozenset) -> dict:
 def _eks_region_for_cluster(cluster_name: str) -> str | None:
     """Known cluster suffix conventions; an explicit caller region takes precedence."""
     suffix = cluster_name.rsplit("-", 1)[-1]
-    return {"apse1": "ap-southeast-1", "aps1": "ap-south-1", "euw1": "eu-west-1"}.get(suffix)
+    return {"apse1": "ap-southeast-1", "aps1": "ap-south-1", "euw1": "eu-west-1"}.get(
+        suffix
+    )
 
 
 SERVICE_REPOSITORIES: dict[AgentRole, tuple[str, ...]] = {
@@ -123,7 +123,10 @@ def _compact_harness_schema(schema: dict) -> dict:
         field = schema.get("properties", {}).get(key)
         if isinstance(field, dict):
             strip_catalogue(field)
-            field["description"] = "Harness resource type/toolset; use harness_describe to discover supported values."
+            field["description"] = (
+                "Harness resource type/toolset. For known resource types or exact execution URLs, call the "
+                "corresponding reader directly; use harness_describe only when the type or supported operation is unknown."
+            )
     return schema
 
 
@@ -151,7 +154,9 @@ def _read_only_eks_schema(canonical_name: str, schema: dict) -> dict:
             "description": "Only read is allowed by this agent.",
         }
         properties.pop("body", None)
-        schema["required"] = [key for key in schema.get("required", []) if key != "body"]
+        schema["required"] = [
+            key for key in schema.get("required", []) if key != "body"
+        ]
     return schema
 
 
@@ -164,12 +169,20 @@ def create_remote_mcp_tools(  # noqa: C901
 
     has_repository_scope = client.config.server in {"github", "sourcebot"}
     if has_repository_scope and agent_role is None:
-        repos = tuple(dict.fromkeys(repo for values in SERVICE_REPOSITORIES.values() for repo in values))
+        repos = tuple(
+            dict.fromkeys(
+                repo for values in SERVICE_REPOSITORIES.values() for repo in values
+            )
+        )
     elif has_repository_scope:
         repos = SERVICE_REPOSITORIES[agent_role]
     else:
         repos = ()
-    shared_repositories = (*SHARED_OWNED_REPOSITORIES, *OPERATIONAL_REFERENCE_REPOSITORIES) if has_repository_scope else ()
+    shared_repositories = (
+        (*SHARED_OWNED_REPOSITORIES, *OPERATIONAL_REFERENCE_REPOSITORIES)
+        if has_repository_scope
+        else ()
+    )
     allowed = set((*repos, *shared_repositories))
     allowed.update(f"github.com/hotstar/{repo}" for repo in repos)
     allowed.update(f"github.com/hotstar/{repo}" for repo in shared_repositories)
@@ -184,7 +197,9 @@ def create_remote_mcp_tools(  # noqa: C901
                 input_schema = _compact_harness_schema(input_schema)
             if client.config.server == "eks":
                 input_schema = _read_only_eks_schema(canonical_name, input_schema)
-            args_schema = _model_from_json_schema(f"{client.config.server}_{canonical_name}_Args", input_schema)
+            args_schema = _model_from_json_schema(
+                f"{client.config.server}_{canonical_name}_Args", input_schema
+            )
         except (RecursionError, TypeError, ValueError) as exc:
             client.log_unsupported_tool(remote_tool.name, str(exc))
             continue
@@ -194,7 +209,8 @@ def create_remote_mcp_tools(  # noqa: C901
         if client.config.server == "slack":
             description = re.split(r"<mcp_server\b", description, maxsplit=1)[0].strip()
         base = (
-            f"Read-only {client.config.server} MCP tool exposed to the agent as {tool_name}. Call it using that exact name. "
+            f"Read-only {client.config.server} MCP tool exposed to the agent as "
+            f"{tool_name}. Call it using that exact name. "
         )
         if has_repository_scope:
             base += (
@@ -210,19 +226,34 @@ def create_remote_mcp_tools(  # noqa: C901
             )
         if client.config.server == "harness":
             base += (
-                "Resolve missing org/project scope from hotstar/harness-ng-projects pipeline/service YAML "
-                "with repository tools before a project-scoped call. Use exact orgIdentifier/projectIdentifier "
-                "values, not folder capitalization or service nicknames. For all-environment questions enumerate "
-                "the relevant project/service/environment definitions and check live deployment records. "
-                "An empty keyword search is not proof that deployments are absent: list scoped "
-                "services/environments, inspect resource metadata with harness_describe, then get "
-                "records by exact identifiers. Pass a resource_type/search_term to describe instead "
-                "of dumping the entire resource catalogue. "
-                "For target stage outcomes use harness_diagnose with options.execution_id and request the "
-                "available execution details needed to establish stage outcomes, resolved inputs, artifacts, "
-                "and logs. Do not suppress YAML or logs by default; narrow to the relevant execution/stages "
-                "or paginate when the server response limit is reached. The deploy resource is AI-SRE activity, "
-                "not CD instance inventory. "
+                "When local_harness_list_executions, local_harness_get_execution_details, or "
+                "local_harness_get_execution_details_batch is available, always "
+                "prefer those locally registered Harness API tools for execution history and execution details. "
+                "Use this Harness MCP tool only for a capability the local tools do not expose, or as a fallback "
+                "after a concrete local API error; do not repeat a successful local read through MCP. If MCP is "
+                "needed for a supplied execution URL or ID, read that exact execution first and do not start with "
+                "catalogue, service, environment, or keyword discovery. Then read execution_inputs for that same "
+                "execution when needed to resolve "
+                "service, environment, infrastructure, cell, or artifact inputs. Treat each target stage's "
+                "status and resolved artifact as deployment evidence; overall pipeline status alone does not "
+                "establish whether that target deployed. Include failed, expired, and rolled-back executions "
+                "when their target stage may have completed. Request compact stage and input details; omit logs "
+                "and full YAML unless a specific unresolved failure or input requires them. "
+                "For history without exact execution IDs, resolve missing org/project/pipeline identifiers from "
+                "hotstar/harness-ng-projects, then list executions for the exact pipeline with a bounded time filter. "
+                "The local list tool returns compact fields and fetches bounded pages automatically by default; "
+                "check pagination.complete and continue from nextPage when needed. Never reread a completed page. "
+                "Scan timestamps first and stop paging once the oldest record is before the requested time range. "
+                "Fetch resolved inputs only for in-range candidates that could match the requested service/target; "
+                "use local_harness_get_execution_details_batch for multiple candidate IDs (up to 10 per call), "
+                "or the single-run tool for one. Diagnose only matching executions when stage or artifact details "
+                "are still missing. Include non-successful overall runs because a target stage may have "
+                "completed. Record examined page/cursor ranges and execution IDs in shared findings so other "
+                "agents can reuse those reads. Paginate newest-first only until every requested target/time range is covered. "
+                "Do not use service nicknames as execution search terms unless the tool documents that it searches "
+                "resolved inputs; an empty keyword search is not evidence that no deployment exists. Avoid broad "
+                "catalogue dumps and unbounded history scans. The deploy resource is AI-SRE activity, not CD "
+                "instance inventory. "
             )
         if client.config.server == "harness" and canonical_name == "diagnose":
             base += "Use this read-only diagnostic when Harness execution evidence is relevant to the investigation. "
@@ -259,26 +290,21 @@ def create_remote_mcp_tools(  # noqa: C901
             _canonical_name=canonical_name,
             _allowed=allowed,
             _supports_aws_region="aws_region" in input_schema.get("properties", {}),
-            _sourcebot_supports_limit="limit" in input_schema.get("properties", {}),
             _slack_fields=frozenset(input_schema.get("properties", {})),
             **arguments,
         ):
-            arguments = {key: value for key, value in arguments.items() if value is not None}
+            arguments = {
+                key: value for key, value in arguments.items() if value is not None
+            }
             if client.config.server == "slack":
                 arguments = _slack_read_arguments(arguments, _slack_fields)
             if client.config.server == "harness":
                 arguments = _normalize_harness_arguments(_canonical_name, arguments)
             if (
-                client.config.server == "sourcebot"
-                and _canonical_name == "read_file"
-                and _sourcebot_supports_limit
+                client.config.server == "eks"
+                and _supports_aws_region
+                and not arguments.get("aws_region")
             ):
-                try:
-                    requested = int(arguments.get("limit", _SOURCEBOT_READ_MAX_LINES))
-                except (TypeError, ValueError):
-                    requested = _SOURCEBOT_READ_MAX_LINES
-                arguments["limit"] = max(1, min(requested, _SOURCEBOT_READ_MAX_LINES))
-            if client.config.server == "eks" and _supports_aws_region and not arguments.get("aws_region"):
                 region = _eks_region_for_cluster(str(arguments.get("cluster_name", "")))
                 if region:
                     arguments["aws_region"] = region
@@ -300,17 +326,11 @@ def create_remote_mcp_tools(  # noqa: C901
                 except (TypeError, ValueError):
                     requested = 20
                 arguments["max_per_type"] = max(1, min(requested, 20))
-            result = client.call_tool(
+            return client.call_tool(
                 _remote_name,
                 arguments,
                 allowed_repositories=_allowed,
             )
-            if client.config.server == "sourcebot" and _canonical_name == "read_file":
-                if len(result) > _SOURCEBOT_READ_MAX_CHARS:
-                    result = result[:_SOURCEBOT_READ_MAX_CHARS] + (
-                        "\n[Sourcebot read shortened at 28,000 characters; request another range for the remainder.]"
-                    )
-            return result
 
         result.append(
             ToolDef(
@@ -319,7 +339,9 @@ def create_remote_mcp_tools(  # noqa: C901
                 func=invoke,
                 args_schema=args_schema,
                 strict_json_schema=not _contains_open_objects(input_schema),
-                agent_roles=(list(SERVICE_REPOSITORIES) if agent_role is None else [agent_role]),
+                agent_roles=(
+                    list(SERVICE_REPOSITORIES) if agent_role is None else [agent_role]
+                ),
             )
         )
     if client.config.server == "slack":
@@ -362,7 +384,11 @@ def _model_from_json_schema(
         )
         description = field_schema.get("description")
         default = ... if field_name in required else field_schema.get("default")
-        if field_name not in required and default is None and type(None) not in _union_members(field_type):
+        if (
+            field_name not in required
+            and default is None
+            and type(None) not in _union_members(field_type)
+        ):
             field_type = Union[field_type, None]
         constraints: dict[str, Any] = {}
         for source, target in (
@@ -385,7 +411,9 @@ def _union_members(value: Any) -> set[Any]:
     return set(getattr(value, "__args__", ()))
 
 
-def _json_schema_type(schema: dict[str, Any], name: str, definitions: dict[str, Any]) -> Any:  # noqa: C901
+def _json_schema_type(  # noqa: C901
+    schema: dict[str, Any], name: str, definitions: dict[str, Any]
+) -> Any:
     reference = schema.get("$ref")
     if reference:
         definition_name = reference.rsplit("/", 1)[-1]
@@ -412,7 +440,9 @@ def _json_schema_type(schema: dict[str, Any], name: str, definitions: dict[str, 
         non_null = [kind for kind in schema_type if kind != "null"]
         nullable = "null" in schema_type
         if len(non_null) == 1:
-            resolved = _json_schema_type({**schema, "type": non_null[0]}, name, definitions)
+            resolved = _json_schema_type(
+                {**schema, "type": non_null[0]}, name, definitions
+            )
             return Union[resolved, None] if nullable else resolved
         raise ValueError(f"unsupported union schema for {name}")
 
@@ -430,7 +460,10 @@ def _json_schema_type(schema: dict[str, Any], name: str, definitions: dict[str, 
         if not isinstance(properties, dict):
             additional = schema.get("additionalProperties", True)
             if isinstance(additional, dict):
-                if not any(key in additional for key in ("type", "$ref", "anyOf", "oneOf", "properties")):
+                if not any(
+                    key in additional
+                    for key in ("type", "$ref", "anyOf", "oneOf", "properties")
+                ):
                     return dict[str, Any]
                 value_type = _json_schema_type(additional, f"{name}_Value", definitions)
                 return dict[str, value_type]
@@ -453,10 +486,14 @@ def _contains_open_objects(schema: Any) -> bool:
     if schema.get("type") == "object":
         properties = schema.get("properties")
         additional = schema.get("additionalProperties", True)
-        if not isinstance(properties, dict) or (not properties and additional is not False):
+        if not isinstance(properties, dict) or (
+            not properties and additional is not False
+        ):
             return True
         if _contains_open_objects(properties) or _contains_open_objects(additional):
             return True
     return any(
-        _contains_open_objects(value) for key, value in schema.items() if key not in {"description", "title", "default"}
+        _contains_open_objects(value)
+        for key, value in schema.items()
+        if key not in {"description", "title", "default"}
     )
