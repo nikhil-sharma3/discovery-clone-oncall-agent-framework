@@ -1,0 +1,35 @@
+src/api/playground_conversations.py
+  s_d64d842862b242::t_a4196cfdf7d8ae 91-93,103,147-150
+  s_d64d842862b242::t_2b63b0ecf2083f 8,77-90,94-102,104-128
+  s_d64d842862b242::t_ab49ad4a66d9da 129
+src/api/query_routes.py
+  s_d64d842862b242::t_a6904518950c7b 299,336,350-351,354-369,373-386,388-392
+  s_d64d842862b242::t_99cac7d1357c18 114-115,120-137
+  s_d64d842862b242::t_dbce17ff32af1c 116-119
+  s_d64d842862b242::t_9835d0fc86c9b0 240-242,250
+  s_d64d842862b242::t_3f0b4dfb115adc 352-353
+  s_d64d842862b242::t_a4196cfdf7d8ae 370-372,469-471,479-482
+src/api/templates/playground.html
+  s_d64d842862b242::t_8f72a8209b7459 936-937
+  s_d64d842862b242::t_29ec61377c29fe 789,797
+tests/test_query_job_conversation_history.py
+  s_d64d842862b242::t_7bc3f5aef3ec73 1-73
+tests/test_playground_conversations.py
+  s_d64d842862b242::t_96a17184e35c4e 55-77
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "754aa1099dcd83a172bcdacac05baac9f4d8f55a",
+  "prompts": {},
+  "sessions": {
+    "s_d64d842862b242": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1e91c-299b-7211-8163-1c56254bbfb0",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
