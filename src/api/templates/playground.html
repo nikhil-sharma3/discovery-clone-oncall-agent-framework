@@ -191,7 +191,7 @@
               <div class="attachment-actions">
                 <input id="file-input" type="file" multiple hidden>
                 <button class="attachment-button" id="attach-files-button" type="button">Attach files</button>
-                <span class="hint" id="attachment-hint">Paste or drop files here · up to 5 files, 10 MB each</span>
+                <span class="hint" id="attachment-hint">Paste or drop up to 5 files · 250 MB total</span>
               </div>
               <ul class="attachment-list" id="attachment-list" aria-live="polite"></ul>
             </div>
@@ -250,8 +250,8 @@
       const attachmentHint = document.getElementById("attachment-hint");
       const attachmentsDropzone = document.getElementById("attachments-dropzone");
       const MAX_FILES = 5;
-      const MAX_FILE_BYTES = 10 * 1024 * 1024;
-      const MAX_TOTAL_BYTES = 20 * 1024 * 1024;
+      const MAX_TOTAL_BYTES = 250 * 1024 * 1024;
+      const MAX_FILE_BYTES = MAX_TOTAL_BYTES;
       let selectedFiles = [];
       const submitButton = document.getElementById("submit-button");
       const statusBadge = document.getElementById("status");
@@ -372,8 +372,8 @@
           attachmentList.append(row);
         });
         attachmentHint.textContent = selectedFiles.length
-          ? `${selectedFiles.length}/5 files · ${(selectedFiles.reduce((sum, file) => sum + file.size, 0) / 1024 / 1024).toFixed(2)}/20 MB · not saved in browser storage`
-          : "Paste or drop files here · up to 5 files, 10 MB each";
+          ? `${selectedFiles.length}/5 files · ${(selectedFiles.reduce((sum, file) => sum + file.size, 0) / 1024 / 1024).toFixed(2)}/250 MB · not saved in browser storage`
+          : "Paste or drop up to 5 files · 250 MB total";
       }
 
       function addFiles(files) {
@@ -383,14 +383,16 @@
           return new File([file], `pasted-file-${Date.now()}-${index}${extension}`, { type: file.type, lastModified: file.lastModified });
         });
         const combined = [...selectedFiles];
+        let validationMessage = "";
         for (const file of incoming) {
-          if (combined.length >= MAX_FILES) { attachmentHint.textContent = "Attach at most 5 files."; break; }
-          if (file.size > MAX_FILE_BYTES) { attachmentHint.textContent = `${file.name} is larger than 10 MB.`; continue; }
-          if (combined.reduce((sum, item) => sum + item.size, 0) + file.size > MAX_TOTAL_BYTES) { attachmentHint.textContent = "Files must total 20 MB or less."; break; }
+          if (combined.length >= MAX_FILES) { validationMessage = "Attach at most 5 files."; break; }
+          if (file.size > MAX_FILE_BYTES) { validationMessage = `${file.name} is larger than 250 MB.`; continue; }
+          if (combined.reduce((sum, item) => sum + item.size, 0) + file.size > MAX_TOTAL_BYTES) { validationMessage = "Files must total 250 MB or less."; break; }
           if (!combined.some(item => item.name === file.name && item.size === file.size && item.lastModified === file.lastModified)) combined.push(file);
         }
         selectedFiles = combined;
         renderAttachments();
+        if (validationMessage) attachmentHint.textContent = validationMessage;
       }
 
       attachFilesButton.addEventListener("click", () => fileInput.click());
@@ -746,9 +748,25 @@
           questionField.focus();
           return;
         }
-        if (!resuming && (threadHistory.length >= 40 || threadHistory.reduce((total, message) => total + message.content.length, question.length) > 60000)) {
+        if (!resuming && (threadHistory.length >= 80 || threadHistory.reduce((total, message) => total + message.content.length, question.length) > 120000)) {
           setStatus("Start a new thread to keep context bounded", "error");
           return;
+        }
+        if (!resuming) {
+          const totalUploadBytes = selectedFiles.reduce((total, file) => total + file.size, 0);
+          const invalidFile = selectedFiles.find(file => file.size > MAX_FILE_BYTES);
+          const uploadError = selectedFiles.length > MAX_FILES
+            ? "Attach at most 5 files."
+            : invalidFile
+              ? `${invalidFile.name} is larger than 250 MB.`
+              : totalUploadBytes > MAX_TOTAL_BYTES
+                ? "Files must total 250 MB or less."
+                : "";
+          if (uploadError) {
+            attachmentHint.textContent = uploadError;
+            setStatus("Upload rejected", "error");
+            return;
+          }
         }
 
         submitButton.disabled = true;
@@ -801,6 +819,7 @@
                 break;
               }
               lastSubmissionError = new Error(responseData.error || `Request failed (${response.status})`);
+              lastSubmissionError.status = response.status;
               if (![502, 503, 504].includes(response.status) || attempt === 7) {
                 if (response.status < 500) savePending(null);
                 throw lastSubmissionError;
@@ -832,6 +851,17 @@
           renderResult(data);
           if (data.error) throw new Error(text || "Investigation failed. Your message was not added to the thread.");
         } catch (error) {
+          if (error.status === 413 && /Uploads must total 250 MB or less/i.test(error.message || "")) {
+            savePending(null);
+            renderThread();
+            activity.hidden = true;
+            activityEvents.replaceChildren();
+            if (timerId) window.clearInterval(timerId);
+            timerId = null;
+            attachmentHint.textContent = error.message;
+            setStatus("Upload rejected", "error");
+            return;
+          }
           renderThread(question, selectedFiles.map(file => file.name));
           const notice = document.createElement("div");
           notice.className = "thread-error";

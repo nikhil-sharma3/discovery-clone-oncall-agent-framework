@@ -41,8 +41,8 @@ class ThreadContextTests(unittest.TestCase):
             [{"role": ["user"], "content": "invalid role type"}],
             [{"role": "user", "content": 12}],
             [{"role": "user", "content": " "}],
-            [{"role": "user", "content": "x"}] * 41,
-            [{"role": "user", "content": "x" * 60000}],
+            [{"role": "user", "content": "x"}] * 81,
+            [{"role": "user", "content": "x" * 120000}],
         ]
         for history in invalid:
             with self.subTest(history_type=type(history).__name__):

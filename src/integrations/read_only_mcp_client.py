@@ -463,7 +463,7 @@ def _validate_scope(  # noqa: C901
 
 _MCP_CONTENT_REF_PREFIX = "\n[mcp-content-for-model:"
 _MAX_MCP_ATTACHMENT_BYTES = 10 * 1024 * 1024
-_MAX_REQUEST_ATTACHMENT_BYTES = 40 * 1024 * 1024
+_MAX_REQUEST_ATTACHMENT_BYTES = 250 * 1024 * 1024
 _PIL_FORMAT_MIME_TYPES = {
     "PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp", "GIF": "image/gif",
 }
@@ -704,7 +704,7 @@ def _store_mcp_content(
     image_id = hashlib.sha256(raw).hexdigest()[:24]
     current_size = sum((len(item["data"]) * 3) // 4 for item in store.values())
     if image_id not in store and current_size + len(raw) > _MAX_REQUEST_ATTACHMENT_BYTES:
-        return "[MCP attachment omitted: this request has reached its 40 MB attachment-data limit]"
+        return "[MCP attachment omitted: this request has reached its 250 MB attachment-data limit]"
     mime_type = mime_type or "application/octet-stream"
     suffix = mimetypes.guess_extension(mime_type) or ".bin"
     store[image_id] = {
