@@ -1,0 +1,25 @@
+src/agents/agent_team.py
+  s_e5670bf4314610::t_730ff420a4f977 440
+src/agents/tools/url_tools.py
+  s_e5670bf4314610::t_223fe5699b2039 3,5,21,106-108,110-111,115-123
+  s_e5670bf4314610::t_e304ebdfbfc5b7 221
+  s_e5670bf4314610::t_2870407bf85c47 109,112-114,132,195,219-220
+  s_e5670bf4314610::t_3acfbb3c43503f 44-45
+  s_e5670bf4314610::t_b2106f58c79462 43,218
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "573eef83e6a85ee2f2597f3892c4640d889cc271",
+  "prompts": {},
+  "sessions": {
+    "s_e5670bf4314610": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22797-e0b4-7c51-bfe8-c0730dd225d0",
+        "model": "gpt-6-luna"
+      },
+      "human_author": null
+    }
+  }
+}
