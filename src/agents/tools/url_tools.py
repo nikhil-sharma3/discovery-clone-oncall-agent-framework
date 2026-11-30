@@ -16,6 +16,7 @@ _BATCH_TOTAL_MAX_CHARS = 60_000
 _FETCH_TIMEOUT_S = 10
 _MAX_PARALLEL = 4
 _API_RETURNED_URLS_KEY = "_api_returned_urls"
+_ALLOWED_HOST_SUFFIXES = ("hotstar-labs.com",)
 _REDACT_PARAMS = {
     "request_id",
     "user_id",
@@ -39,8 +40,9 @@ class FetchUrlsInput(BaseModel):
         description=(
             "List of fully-qualified URLs to fetch. Every URL must exactly match "
             "a URL returned by a successful mapped API-tool call earlier in the "
-            "same request. Model-generated, documentation-derived, hardcoded, and "
-            "cross-request URLs are rejected. Maximum 10 URLs per call."
+            "same request or be on hotstar-labs.com or one of its subdomains. "
+            "Model-generated, documentation-derived, hardcoded, and cross-request "
+            "URLs outside that domain are rejected. Maximum 10 URLs per call."
         ),
     )
     max_chars_per_url: int = Field(
@@ -102,9 +104,17 @@ def _validate_url(url: str, authorized_urls: set[str]) -> str | None:
     canonical = _canonical_http_url(url)
     if canonical is None:
         return f"invalid HTTP(S) URL: {url}"
-    if canonical not in authorized_urls:
+    parts = urlsplit(canonical)
+    hostname = (parts.hostname or "").lower().rstrip(".")
+    is_hotstar_labs = any(
+        hostname == suffix or hostname.endswith(f".{suffix}")
+        for suffix in _ALLOWED_HOST_SUFFIXES
+    )
+    if canonical not in authorized_urls and not is_hotstar_labs:
         return (
-            f"URL is not authorized for this request because it was not returned by a successful mapped API-tool call: {url}"
+            "URL is not authorized for this request because it was not returned "
+            "by a successful mapped API-tool call or is outside hotstar-labs.com: "
+            f"{url}"
         )
     return None
 
@@ -202,10 +212,12 @@ def create_url_tools() -> list:
             name="fetch_urls",
             description=(
                 "Fetch a list of fully-qualified HTTP(S) URLs in parallel and "
-                "return the responses. A URL is accepted only when the exact URL "
+                "return the responses. A URL is accepted when the exact URL "
                 "was returned by a successful mapped API-tool call earlier in "
-                "this request. Documentation-derived, model-generated, hardcoded, "
-                "and cross-request URLs are rejected. Redirects are not followed. "
+                "this request or it is on hotstar-labs.com or its subdomains. "
+                "Documentation-derived, model-generated, hardcoded, and "
+                "cross-request URLs outside that domain are rejected. "
+                "Redirects are not followed. "
                 "For decision-filter analysis, prefer diagnosApiUrls rather than "
                 "decisionUrls. Constraints: max 10 URLs per call, max 20 000 chars "
                 "per response, max 60 000 chars total. Sensitive query parameters "

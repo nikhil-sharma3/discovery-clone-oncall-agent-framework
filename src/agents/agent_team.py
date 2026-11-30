@@ -437,7 +437,7 @@ class AgentTeam:
             *api_tools,
             *mcp_tool_defs,
             *create_time_tools(),
-            *(create_url_tools() if api_tools else []),
+            *create_url_tools(),
         ]
         return (
             tools
