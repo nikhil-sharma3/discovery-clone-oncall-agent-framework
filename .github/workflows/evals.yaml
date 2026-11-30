@@ -14,7 +14,7 @@ permissions:
 jobs:
   golden-queries:
     if: github.event_name != 'pull_request' || github.event.pull_request.merged == true
-    runs-on: ubuntu-latest
+    runs-on: hs-releng-action-runner-ci
     timeout-minutes: 60
     env:
       CORE_EVAL_BASE_URL: https://origin-core-oncall-agent-framework.preprod.hotstar-labs.com
@@ -28,8 +28,9 @@ jobs:
           python-version: '3.13'
       - name: Wait for merged commit in preprod
         if: github.event_name == 'pull_request'
+        timeout-minutes: 18
         run: >-
-          python evals/wait_for_deployment.py
+          python -u evals/wait_for_deployment.py
           --base-url "$CORE_EVAL_BASE_URL"
           --expected-commit "$EXPECTED_COMMIT_SHA"
           --attempts 15
