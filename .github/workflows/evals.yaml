@@ -32,7 +32,7 @@ jobs:
           python evals/wait_for_deployment.py
           --base-url "$CORE_EVAL_BASE_URL"
           --expected-commit "$EXPECTED_COMMIT_SHA"
-          --attempts 10
+          --attempts 15
           --interval 60
       - name: Wait for preprod readiness
         run: |

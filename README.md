@@ -99,9 +99,9 @@ Read-only tool responses are capped at 500,000 characters. Responses over 100,00
 The golden-query runner checks live `/query` responses against expected phrases in
 `evals/cases.jsonl`. GitHub Actions runs it daily at 02:00 UTC and after each PR merge to
 `master`. Production images expose their baked source SHA at `/version`. After a merge, the
-workflow checks preprod once per minute, up to 10 times, and only runs evals after the merged
-commit is reported and `/readyz` succeeds. Scheduled and manual runs check readiness before
-querying preprod. Run the runner locally against a local or deployed instance with:
+workflow checks preprod once per minute for up to 15 checks (15 minutes), and only runs evals
+after the merged commit is reported and `/readyz` succeeds. Scheduled and manual runs check
+readiness before querying preprod. Run the runner locally against a local or deployed instance with:
 
 ```bash
 python evals/run.py --base-url http://localhost:8080

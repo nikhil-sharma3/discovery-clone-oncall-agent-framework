@@ -18,6 +18,7 @@ def wait_for_commit(
 ) -> bool:
     url = f"{base_url.rstrip('/')}/version"
     for attempt in range(1, attempts + 1):
+        time.sleep(interval)
         try:
             with urlopen(url, timeout=15) as response:
                 payload = json.loads(response.read())
@@ -30,8 +31,6 @@ def wait_for_commit(
             detail = str(error)
 
         print(f"Deployment not updated yet: {detail} (check {attempt}/{attempts}).")
-        if attempt < attempts:
-            time.sleep(interval)
     return False
 
 
@@ -39,7 +38,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-url", required=True)
     parser.add_argument("--expected-commit", required=True)
-    parser.add_argument("--attempts", type=int, default=10)
+    parser.add_argument("--attempts", type=int, default=15)
     parser.add_argument("--interval", type=int, default=60)
     args = parser.parse_args()
     if args.attempts < 1 or args.interval < 0:

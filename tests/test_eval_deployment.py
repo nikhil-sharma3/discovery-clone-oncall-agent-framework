@@ -34,7 +34,8 @@ class DeploymentCommitPollTests(unittest.TestCase):
             )
         )
         self.assertEqual(urlopen.call_count, 2)
-        sleep.assert_called_once_with(60)
+        self.assertEqual(sleep.call_count, 2)
+        sleep.assert_called_with(60)
 
     @patch("evals.wait_for_deployment.time.sleep")
     @patch("evals.wait_for_deployment.urlopen")
@@ -61,4 +62,4 @@ class DeploymentCommitPollTests(unittest.TestCase):
             )
         )
         self.assertEqual(urlopen.call_count, 3)
-        self.assertEqual(sleep.call_count, 2)
+        self.assertEqual(sleep.call_count, 3)
