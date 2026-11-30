@@ -1,0 +1,20 @@
+src/integrations/slack/formatting.py
+  s_e5670bf4314610::t_c0614d2217d3b7 6-7,28,32-33,37,40
+  s_e5670bf4314610::t_6d0a667c46a00b 29-31
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "20cbba25b365ac7f342b49d13f22b501fefcbfcc",
+  "prompts": {},
+  "sessions": {
+    "s_e5670bf4314610": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22797-e0b4-7c51-bfe8-c0730dd225d0",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
