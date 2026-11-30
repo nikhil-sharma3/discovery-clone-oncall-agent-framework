@@ -264,6 +264,12 @@ def _evidence_page(evidence_id: str, output: str, offset: int = 0) -> str:
     )
 
 
+def cache_large_tool_output(state: dict, evidence_id: str, output: str) -> str:
+    """Keep an oversized tool result request-scoped and return its first page."""
+    state.setdefault("_evidence_outputs", {})[evidence_id] = output
+    return _evidence_page(evidence_id, output)
+
+
 def compact_model_input(data):  # noqa: C901
     run = data.context
     if hasattr(run, "context"):

@@ -1,13 +1,17 @@
 FROM python:3.13-slim
 
+ARG SERVICE_COMMIT_SHA=unknown
+
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
-    HOME=/tmp
+    HOME=/tmp \
+    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
+    SERVICE_COMMIT_SHA=${SERVICE_COMMIT_SHA}
 
 WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    git ripgrep jq grep sed findutils coreutils ca-certificates curl util-linux \
+    git ripgrep jq grep sed findutils coreutils ca-certificates curl util-linux libatomic1 \
     && mkdir -p /etc/apt/keyrings \
     && curl -fsSL https://www.charlesproxy.com/packages/apt/charles-repo.asc -o /etc/apt/keyrings/charles-repo.asc \
     && echo 'deb [signed-by=/etc/apt/keyrings/charles-repo.asc] https://www.charlesproxy.com/packages/apt/ charles-proxy main' \
@@ -25,6 +29,8 @@ ENV CHARLES_CLI_PATH=/usr/bin/charles \
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
+RUN python -m playwright install --with-deps chromium \
+    && chmod -R a+rX /ms-playwright
 RUN mkdir -p /app/repository-cache && chown -R 1000:1000 /app
 
 COPY --chown=1000:1000 src/ src/

@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 import mimetypes
+import os
 import queue
 import re
 import threading
@@ -161,6 +162,10 @@ def _record_rate_limit(app: AgentFlask, token_usage: dict) -> None:
 
 
 def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
+    @app.get("/version")
+    def version():
+        return jsonify({"commit": os.environ.get("SERVICE_COMMIT_SHA", "unknown")})
+
     app.config["MAX_CONTENT_LENGTH"] = MAX_PLAYGROUND_UPLOAD_BYTES
 
     @app.errorhandler(413)

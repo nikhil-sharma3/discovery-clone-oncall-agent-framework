@@ -7,7 +7,10 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
-from src.agents.shared_findings import format_shared_findings, upsert_shared_findings
+from src.agents.shared_findings import (
+    shared_findings,
+    upsert_shared_findings,
+)
 from src.agents.tools.tool_def import ToolDef
 from src.llm.evidence_compaction import evidence_slice
 from src.llm.run_context import current_request_context
@@ -121,7 +124,13 @@ class UpdateSharedFindingsInput(BaseModel):
 
 
 class ReadSharedFindingsInput(BaseModel):
-    pass
+    offset: int = Field(default=0, ge=0)
+    limit: int = Field(
+        default=8,
+        ge=1,
+        le=32,
+        description="Number of findings to read in this page, up to 32.",
+    )
 
 
 def successful_calls(calls: list[dict]) -> list[dict]:
@@ -322,8 +331,28 @@ def create_investigation_tools() -> list[ToolDef]:  # noqa: C901
             updated_by=updated_by,
         )
 
-    def read_shared():
-        return format_shared_findings(current_request_context.get().request_state)
+    def read_shared(offset=0, limit=8):
+        findings = sorted(
+            shared_findings(current_request_context.get().request_state),
+            key=lambda item: (item.get("updated_at", ""), item.get("id", "")),
+            reverse=True,
+        )
+        end = min(len(findings), offset + limit)
+        return json.dumps(
+            {
+                "offset": offset,
+                "next_offset": end if end < len(findings) else None,
+                "total_findings": len(findings),
+                "items": [
+                    {
+                        **finding,
+                        "historical": bool(finding.get("carried_forward")),
+                    }
+                    for finding in findings[offset:end]
+                ],
+            },
+            ensure_ascii=False,
+        )
 
     roles = [
         "core",
@@ -382,7 +411,9 @@ def create_investigation_tools() -> list[ToolDef]:  # noqa: C901
             description=(
                 "Read the request-wide findings pad shared by CORE, service agents, "
                 "and Knowledge. It stores concise conclusions, evidence links, sources, "
-                "and unresolved points. No new research call."
+                "and unresolved points. Results are paged in groups of 8 by default; "
+                "use next_offset as offset to read more when a needed finding is not "
+                "on the current page. No new research call."
             ),
             func=read_shared,
             args_schema=ReadSharedFindingsInput,

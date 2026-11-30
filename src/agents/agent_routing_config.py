@@ -34,7 +34,10 @@ AGENT_CATALOG: dict[AgentRole, str] = {
         "and the Auth Gateway diagnostic/test backend (seceng-gateway-dummy-service): "
         "token validation/refresh/expiry, Passport/JWT, Envoy/Ambassador gRPC auth, "
         "proxystate and selective enrichment, cohort/segment/geo enrichers, "
-        "Cuckoo filters, CRL/rate limits, partner validation, and force-block/force-refresh flows."
+        "Cuckoo filters, CRL/rate limits, partner validation, and force-block/force-refresh flows. "
+        "For Gamepad-managed auth workloads, discover an unknown app name from the application list, "
+        "then read pod baselines from the hs-core/auth application configuration and "
+        "concurrency-to-instance thresholds from the scaling ladder/metrics APIs."
     ),
     "deployment": (
         "Deployment agent: current deployed commits/images, Kubernetes workloads, "
@@ -63,7 +66,11 @@ AGENT_CATALOG: dict[AgentRole, str] = {
         "questions across Page Compositor, GQL Router, Layout Service and its Retool workflows, "
         "and the authentication/token services, including Deployment. CORE can delegate to the focused "
         "service agents, assess their evidence, and loop back for targeted follow-up "
-        "until the root cause is clear. During final collation, CORE can continue targeted "
+        "until the root cause is clear. All agents can consult Gamepad's read-only "
+        "application-list, application, scaling-ladder, and scaling-metric APIs for hs-core/auth "
+        "workload baselines and autoscaling thresholds; use EKS for live pod state. "
+        "When an app name is unknown, list apps and match the `team_name` field before "
+        "calling its datacenter/team/name lookup. During final collation, CORE can continue targeted "
         "evidence gathering after investigation budgets are exhausted, up to its normal turn limit."
     ),
 }
@@ -77,6 +84,11 @@ SHARED_FINDINGS_RULES = (
     "stable IDs when updating an existing item. Write checkable evidence links, not private "
     "chain-of-thought. Unreviewed teammate summaries are leads; inspect their source results "
     "before marking them supported. Updates are immediately visible to every teammate and CORE."
+    " Large tool results can be request-cached and paged: use read_investigation_evidence "
+    "with the returned evidence_id and next_offset (or next_batch) to retrieve needed content. "
+    "Continue while another page exists before making completeness or absence claims; do not "
+    "repeat the provider call solely to retrieve omitted pages. read_shared_findings is also "
+    "paginated; use next_offset when relevant findings may be on later pages."
 )
 
 _SERVICE_AGENT_GUIDELINES = (

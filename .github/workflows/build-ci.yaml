@@ -15,7 +15,7 @@ jobs:
       TRIGGER_PIPELINE: 'true'
       SERVICE_NAME: core-oncall-agent-framework
       HARNESS_APP_ID: core
-      DOCKER_ARGUMENTS_STRING: '--ssh github=$HOME/.ssh/id_rsa'
+      DOCKER_ARGUMENTS_STRING: '--ssh github=$HOME/.ssh/id_rsa --build-arg SERVICE_COMMIT_SHA=${{ github.sha }}'
       TRUNK_BRANCH_NAME: 'master'
       HARNESS_WEBHOOK: 'ng'
       HARNESS_PROJECT_IDENTIFIER: 'core'

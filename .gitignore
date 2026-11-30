@@ -42,6 +42,7 @@ docs/*
 !docs/layout-context-evidence.md
 !docs/gql-context-evidence.md
 !docs/core-architecture-sources.md
+!docs/gamepad-read-apis.md
 !docs/slack-setup.md
 .local-certs/
 logs/

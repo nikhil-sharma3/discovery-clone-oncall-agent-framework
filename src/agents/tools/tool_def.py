@@ -8,19 +8,21 @@ directly to the openai-agents SDK by ``to_function_tool``.
 from __future__ import annotations
 
 import logging
+import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from pydantic import BaseModel
 
+from src.llm.evidence_compaction import cache_large_tool_output
+from src.llm.run_context import current_request_context
+
 logger = logging.getLogger(__name__)
 
-# Cap by characters, not words. A word count (str.split()) is blind to
-# minified JSON — a large blob with no whitespace counts as a few "words"
-# while being tens of thousands of tokens, sailing past the guard. Character
-# length tracks true payload size regardless of whitespace. Large results are
-# paged before being sent to an LLM when investigation evidence tools are available.
-MAX_RESPONSE_CHARS = 500_000
+# Page very large results by characters, not words. Minified JSON may have no
+# whitespace while still being large. Ordinary large results are compacted by
+# evidence_compaction before the next model call.
+_PAGE_RESPONSE_CHARS = 500_000
 
 
 @dataclass
@@ -49,15 +51,20 @@ class ToolDef:
         validated = self.args_schema(**args)
         result = str(self.func(**validated.model_dump()))
         char_count = len(result)
-        if char_count > MAX_RESPONSE_CHARS:
-            logger.warning(
-                "Tool %s response discarded: %d chars > %d limit",
-                self.name,
-                char_count,
-                MAX_RESPONSE_CHARS,
-            )
-            return (
-                f"Error: Response too large ({char_count} chars, max {MAX_RESPONSE_CHARS}). "
-                f"Narrow the query (filters/limits/time range) and retry."
+        if char_count > _PAGE_RESPONSE_CHARS:
+            context = current_request_context.get(None)
+            if context is None:
+                logger.warning(
+                    "Tool %s response has no request context for evidence paging: %d chars",
+                    self.name,
+                    char_count,
+                )
+                return (
+                    f"Error: Response too large ({char_count} chars) and no request context "
+                    "is available to page it. Narrow the query and retry."
+                )
+            evidence_id = f"tool-output-{uuid.uuid4().hex}"
+            return cache_large_tool_output(
+                context.request_state, evidence_id, result
             )
         return result

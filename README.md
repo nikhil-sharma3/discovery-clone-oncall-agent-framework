@@ -94,6 +94,23 @@ Read-only tool responses are capped at 500,000 characters. Responses over 100,00
 - **Graphs:** `/learnings/graph` switches between the learning graph and code index graph. The learning graph shows approved, evidence-checked facts with their citations. The code index graph is generated from cached repository source at a resolved commit, with file/symbol relationships and compact summaries from source docstrings and comments; it does not require learning approval. Both views support search, filtering, selection, drag, and zoom.
 - If the review page reports database disabled, enable/configure PostgreSQL and restart the service.
 
+## Agent evaluations
+
+The golden-query runner checks live `/query` responses against expected phrases in
+`evals/cases.jsonl`. GitHub Actions runs it daily at 02:00 UTC and after each PR merge to
+`master`. Production images expose their baked source SHA at `/version`. After a merge, the
+workflow checks preprod once per minute, up to 10 times, and only runs evals after the merged
+commit is reported and `/readyz` succeeds. Scheduled and manual runs check readiness before
+querying preprod. Run the runner locally against a local or deployed instance with:
+
+```bash
+python evals/run.py --base-url http://localhost:8080
+```
+
+Eval requests use the deployment's configured model and tools, so this workflow is separate
+from PR checks and can incur model/API usage. Local image builds report `unknown` unless
+`SERVICE_COMMIT_SHA` is provided as a Docker build argument.
+
 ## Charles session and protobuf support
 
 The read-only MCP attachment reader accepts native `.chls` sessions. It converts them with the Charles CLI included in the application images, then produces a bounded text summary with transaction metadata and readable bodies. Protobuf request and response bodies are decoded from the bundled descriptors for `hs-core-api-go` and `hs-core-ui-models-go`. The decoder uses declared message metadata when present, otherwise resolves types from the request path, method, and API version; ambiguous types are reported instead of guessed.

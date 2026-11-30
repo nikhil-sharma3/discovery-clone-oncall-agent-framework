@@ -1,0 +1,63 @@
+name: Agent evals
+
+on:
+  schedule:
+    - cron: '0 2 * * *'
+  pull_request:
+    types: [closed]
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  golden-queries:
+    if: github.event_name != 'pull_request' || github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CORE_EVAL_BASE_URL: https://origin-core-oncall-agent-framework.preprod.hotstar-labs.com
+      EXPECTED_COMMIT_SHA: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.13'
+      - name: Wait for merged commit in preprod
+        if: github.event_name == 'pull_request'
+        run: >-
+          python evals/wait_for_deployment.py
+          --base-url "$CORE_EVAL_BASE_URL"
+          --expected-commit "$EXPECTED_COMMIT_SHA"
+          --attempts 10
+          --interval 60
+      - name: Wait for preprod readiness
+        run: |
+          python - <<'PY'
+          import json
+          import time
+          from urllib.request import urlopen
+
+          url = f"{__import__('os').environ['CORE_EVAL_BASE_URL'].rstrip('/')}/readyz"
+          deadline = time.monotonic() + 900
+          last_error = "no response"
+          while time.monotonic() < deadline:
+              try:
+                  with urlopen(url, timeout=10) as response:
+                      payload = json.loads(response.read())
+                  if response.status == 200 and payload.get("status") == "ready":
+                      print(f"Preprod is ready: {payload}")
+                      break
+                  last_error = f"unexpected readiness payload: {payload}"
+              except Exception as error:
+                  last_error = str(error)
+              print(f"Preprod is not ready yet: {last_error}")
+              time.sleep(15)
+          else:
+              raise SystemExit(f"Preprod did not become ready within 15 minutes: {last_error}")
+          PY
+      - name: Run golden query evaluations
+        run: python evals/run.py --base-url "$CORE_EVAL_BASE_URL"

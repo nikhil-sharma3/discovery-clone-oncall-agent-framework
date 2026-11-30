@@ -1,2 +1,213 @@
 version: 1
-tools: []
+tools:
+  - name: gamepad_nonprod_get_hs_core_application
+    description: >-
+      Read a named hs-core Kubernetes app from non-production Gamepad. Returns
+      the configured pod baseline and application settings. Supply the Gamepad
+      environment/datacenter and exact app name; read-only. Discover unknown
+      names with the matching Gamepad application-list tool first.
+    agent_roles: [pcomp, gql_router, layout_service, auth_services, deployment, launchdarkly, atlassian, coralogix, core]
+    client:
+      base_url_config: GAMEPAD_NONPROD_BASE_URL
+      headers:
+        Accept: application/json
+        TOKEN: "{env.GAMEPAD_NONPROD_API_TOKEN}"
+    endpoint: /api/v1/applications/{environment}/hs-core/{name}
+    params:
+      environment:
+        type: string
+        required: true
+        description: "Gamepad environment: develop, qa, preprod, or load."
+      name:
+        type: string
+        required: true
+        description: Exact Gamepad application name.
+
+  - name: gamepad_prod_get_hs_core_application
+    description: >-
+      Read a named hs-core Kubernetes app from production Gamepad. Returns the
+      configured pod baseline and application settings. Supply the Gamepad
+      environment/datacenter and exact app name; read-only. Discover unknown
+      names with the matching Gamepad application-list tool first.
+    agent_roles: [pcomp, gql_router, layout_service, auth_services, deployment, launchdarkly, atlassian, coralogix, core]
+    client:
+      base_url_config: GAMEPAD_PROD_BASE_URL
+      headers:
+        Accept: application/json
+        TOKEN: "{env.GAMEPAD_PROD_API_TOKEN}"
+    endpoint: /api/v1/applications/{environment}/hs-core/{name}
+    params:
+      environment:
+        type: string
+        required: true
+        description: "Gamepad environment: sgp, eu, or mum."
+      name:
+        type: string
+        required: true
+        description: Exact Gamepad application name.
+
+  - name: gamepad_nonprod_get_auth_application
+    description: >-
+      Read a named auth Kubernetes app from non-production Gamepad. Returns the
+      configured pod baseline and application settings. Supply the Gamepad
+      environment/datacenter and exact app name; read-only. Discover unknown
+      names with the matching Gamepad application-list tool first.
+    agent_roles: [pcomp, gql_router, layout_service, auth_services, deployment, launchdarkly, atlassian, coralogix, core]
+    client:
+      base_url_config: GAMEPAD_NONPROD_BASE_URL
+      headers:
+        Accept: application/json
+        TOKEN: "{env.GAMEPAD_NONPROD_API_TOKEN}"
+    endpoint: /api/v1/applications/{environment}/auth/{name}
+    params:
+      environment:
+        type: string
+        required: true
+        description: "Gamepad environment: develop, qa, preprod, or load."
+      name:
+        type: string
+        required: true
+        description: Exact Gamepad application name.
+
+  - name: gamepad_prod_get_auth_application
+    description: >-
+      Read a named auth Kubernetes app from production Gamepad. Returns the
+      configured pod baseline and application settings. Supply the Gamepad
+      environment/datacenter and exact app name; read-only. Discover unknown
+      names with the matching Gamepad application-list tool first.
+    agent_roles: [pcomp, gql_router, layout_service, auth_services, deployment, launchdarkly, atlassian, coralogix, core]
+    client:
+      base_url_config: GAMEPAD_PROD_BASE_URL
+      headers:
+        Accept: application/json
+        TOKEN: "{env.GAMEPAD_PROD_API_TOKEN}"
+    endpoint: /api/v1/applications/{environment}/auth/{name}
+    params:
+      environment:
+        type: string
+        required: true
+        description: "Gamepad environment: sgp, eu, or mum."
+      name:
+        type: string
+        required: true
+        description: Exact Gamepad application name.
+
+  - name: gamepad_nonprod_list_applications
+    description: >-
+      Discover application names and IDs visible to the non-production Gamepad
+      token. Filter team_name to hs-core or auth, then use the exact name with
+      the matching environment-specific application read. The API returns all
+      visible apps; this tool limits output to identifying fields. Read-only.
+    agent_roles: [pcomp, gql_router, layout_service, auth_services, deployment, launchdarkly, atlassian, coralogix, core]
+    client:
+      base_url_config: GAMEPAD_NONPROD_BASE_URL
+      headers:
+        Accept: application/json
+        TOKEN: "{env.GAMEPAD_NONPROD_API_TOKEN}"
+    endpoint: /api/v1/applications/
+    response_fields: [id, datacenter_id, team_name, name]
+
+  - name: gamepad_prod_list_applications
+    description: >-
+      Discover application names and IDs visible to the production Gamepad
+      token. Filter team_name to hs-core or auth, then use the exact name with
+      the matching datacenter-specific application read. The API returns all
+      visible apps; this tool limits output to identifying fields. Read-only.
+    agent_roles: [pcomp, gql_router, layout_service, auth_services, deployment, launchdarkly, atlassian, coralogix, core]
+    client:
+      base_url_config: GAMEPAD_PROD_BASE_URL
+      headers:
+        Accept: application/json
+        TOKEN: "{env.GAMEPAD_PROD_API_TOKEN}"
+    endpoint: /api/v1/applications/
+    response_fields: [id, datacenter_id, team_name, name]
+
+  - name: gamepad_nonprod_get_k8s_scaling_ladder
+    description: >-
+      Read a Kubernetes app's scaling ladder from non-production Gamepad. Use
+      the application ID from a team-scoped hs-core or auth app read. The ladder
+      contains concurrency thresholds and target instance counts. Read-only.
+    agent_roles: [pcomp, gql_router, layout_service, auth_services, deployment, launchdarkly, atlassian, coralogix, core]
+    client:
+      base_url_config: GAMEPAD_NONPROD_BASE_URL
+      headers:
+        Accept: application/json
+        TOKEN: "{env.GAMEPAD_NONPROD_API_TOKEN}"
+    endpoint: /api/v1/applications/{id}/scaling_ladder/
+    params:
+      id:
+        type: string
+        required: true
+        description: Gamepad application ID returned by a team-scoped app read.
+
+  - name: gamepad_prod_get_k8s_scaling_ladder
+    description: >-
+      Read a Kubernetes app's scaling ladder from production Gamepad. Use the
+      application ID from a team-scoped hs-core or auth app read. The ladder
+      contains concurrency thresholds and target instance counts. Read-only.
+    agent_roles: [pcomp, gql_router, layout_service, auth_services, deployment, launchdarkly, atlassian, coralogix, core]
+    client:
+      base_url_config: GAMEPAD_PROD_BASE_URL
+      headers:
+        Accept: application/json
+        TOKEN: "{env.GAMEPAD_PROD_API_TOKEN}"
+    endpoint: /api/v1/applications/{id}/scaling_ladder/
+    params:
+      id:
+        type: string
+        required: true
+        description: Gamepad application ID returned by a team-scoped app read.
+
+  - name: gamepad_nonprod_list_scaling_metrics
+    description: >-
+      Read scaling metrics configured in non-production Gamepad. Use this to
+      interpret the scaling configuration of hs-core/auth applications. Read-only.
+    agent_roles: [pcomp, gql_router, layout_service, auth_services, deployment, launchdarkly, atlassian, coralogix, core]
+    client:
+      base_url_config: GAMEPAD_NONPROD_BASE_URL
+      headers:
+        Accept: application/json
+        TOKEN: "{env.GAMEPAD_NONPROD_API_TOKEN}"
+    endpoint: /api/v1/scaling_metrics/
+
+  - name: gamepad_prod_list_scaling_metrics
+    description: >-
+      Read scaling metrics configured in production Gamepad. Use this to
+      interpret the scaling configuration of hs-core/auth applications. Read-only.
+    agent_roles: [pcomp, gql_router, layout_service, auth_services, deployment, launchdarkly, atlassian, coralogix, core]
+    client:
+      base_url_config: GAMEPAD_PROD_BASE_URL
+      headers:
+        Accept: application/json
+        TOKEN: "{env.GAMEPAD_PROD_API_TOKEN}"
+    endpoint: /api/v1/scaling_metrics/
+
+  - name: gamepad_nonprod_get_scaling_metric
+    description: Read one non-production Gamepad scaling metric by ID. Read-only.
+    agent_roles: [pcomp, gql_router, layout_service, auth_services, deployment, launchdarkly, atlassian, coralogix, core]
+    client:
+      base_url_config: GAMEPAD_NONPROD_BASE_URL
+      headers:
+        Accept: application/json
+        TOKEN: "{env.GAMEPAD_NONPROD_API_TOKEN}"
+    endpoint: /api/v1/scaling_metrics/{id}/
+    params:
+      id:
+        type: string
+        required: true
+        description: Gamepad scaling metric ID.
+
+  - name: gamepad_prod_get_scaling_metric
+    description: Read one production Gamepad scaling metric by ID. Read-only.
+    agent_roles: [pcomp, gql_router, layout_service, auth_services, deployment, launchdarkly, atlassian, coralogix, core]
+    client:
+      base_url_config: GAMEPAD_PROD_BASE_URL
+      headers:
+        Accept: application/json
+        TOKEN: "{env.GAMEPAD_PROD_API_TOKEN}"
+    endpoint: /api/v1/scaling_metrics/{id}/
+    params:
+      id:
+        type: string
+        required: true
+        description: Gamepad scaling metric ID.

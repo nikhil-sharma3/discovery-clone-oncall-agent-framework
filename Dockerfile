@@ -1,10 +1,12 @@
 FROM 084690408984.dkr.ecr.us-east-1.amazonaws.com/python-3.13:2026.02.26-16.36.00-38e382b
 
+ARG SERVICE_COMMIT_SHA=unknown
+
 USER root
 WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    git ripgrep jq grep sed findutils coreutils ca-certificates curl util-linux \
+    git ripgrep jq grep sed findutils coreutils ca-certificates curl util-linux libatomic1 \
     && mkdir -p /etc/apt/keyrings \
     && curl -fsSL https://www.charlesproxy.com/packages/apt/charles-repo.asc -o /etc/apt/keyrings/charles-repo.asc \
     && echo 'deb [signed-by=/etc/apt/keyrings/charles-repo.asc] https://www.charlesproxy.com/packages/apt/ charles-proxy main' \
@@ -20,11 +22,15 @@ ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     CHARLES_CLI_PATH=/usr/bin/charles \
     HOME=/tmp \
+    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
+    SERVICE_COMMIT_SHA=${SERVICE_COMMIT_SHA} \
     PYTHON_WORKER_ENABLED=true \
     PYTHON_WORKER_URL=http://127.0.0.1:8081/execute
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
+RUN python -m playwright install --with-deps chromium \
+    && chmod -R a+rX /ms-playwright
 RUN mkdir -p /app/repository-cache && chown -R 1000:1000 /app
 
 COPY --chown=1000:1000 src/ src/

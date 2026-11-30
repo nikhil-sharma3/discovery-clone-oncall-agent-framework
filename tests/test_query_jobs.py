@@ -4,7 +4,7 @@ import time
 import unittest
 import uuid
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from src.agents.query_result import QueryResult
 from src.api.middleware import setup_middleware
@@ -48,6 +48,12 @@ class QueryJobRouteTests(unittest.TestCase):
         setup_middleware(self.app)
         register_query_routes(self.app)
         self.client = self.app.test_client()
+
+    def test_version_endpoint_reports_baked_commit_sha(self):
+        with patch.dict("os.environ", {"SERVICE_COMMIT_SHA": "deadbeef"}):
+            response = self.client.get("/version")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json(), {"commit": "deadbeef"})
 
     def test_long_running_work_returns_accepted_and_polls_without_rerunning(self):
         body = {"question": "PP", "agent_role": "deployment", "thread_history": [{"role": "user", "content": "Which image?"}]}

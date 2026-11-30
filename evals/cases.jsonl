@@ -1,0 +1,2 @@
+{"id":"readiness-vs-liveness","question":"Which endpoint should Kubernetes use for readiness, and what is the difference from the health endpoint?","expected_phrases":["/readyz","/healthz","readiness"],"forbidden_phrases":[]}
+{"id":"source-grounding-limits","question":"When evidence only shows a shared container memory increase, can we attribute it to one binder?","expected_phrases":["cannot attribute","shared container"],"forbidden_phrases":[]}
