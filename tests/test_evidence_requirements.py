@@ -1,6 +1,7 @@
 import unittest
 
 from src.agents.evidence_requirements import (
+    failed_evidence_providers,
     missing_evidence_providers,
     required_evidence_providers,
 )
@@ -39,6 +40,44 @@ class EvidenceRequirementTests(unittest.TestCase):
                 task,
             ),
             set(),
+        )
+
+    def test_live_deployed_version_requires_eks_but_not_harness(self):
+        task = (
+            'For the user\'s "auth gateway in pp" request, use inventory evidence to '
+            "resolve the exact preprod EKS cluster/namespace/workload, then report the "
+            "live deployed image/version and rollout/readiness state from EKS. "
+            "Include workload/pod coverage and image-to-commit identity if available."
+        )
+        self.assertEqual(required_evidence_providers(task, "deployment"), {"eks"})
+
+    def test_current_deployed_version_wording_does_not_imply_harness(self):
+        task = "What is the current deployed version and readiness of this workload?"
+        self.assertEqual(required_evidence_providers(task, "deployment"), {"eks"})
+
+    def test_live_state_and_explicit_history_require_both_sources(self):
+        task = "Check the live deployed version and compare it with deployment history."
+        self.assertEqual(
+            required_evidence_providers(task, "deployment"), {"eks", "harness"}
+        )
+
+    def test_a_concrete_provider_error_is_reported_as_blocked_not_missing_to_retry(
+        self,
+    ):
+        calls = [
+            {
+                "tool": "local_harness_list_executions",
+                "output": "Error: Harness API TLS certificate verification failed.",
+            },
+            {
+                "tool": "harness_describe",
+                "output": "MCP tool reported an error. Authentication required for harness.",
+            },
+        ]
+        self.assertEqual(failed_evidence_providers(calls, {"harness"}), {"harness"})
+        self.assertEqual(
+            missing_evidence_providers(calls, {"harness"}, "deployment history"),
+            {"harness"},
         )
 
     def test_deployment_chronology_requires_harness_even_without_history_keyword(self):

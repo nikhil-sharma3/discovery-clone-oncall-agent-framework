@@ -6,7 +6,7 @@ import json
 import logging
 from typing import get_args
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from src.agents.agent_context import AgentRole
 from src.agents.tools.tool_def import ToolDef
@@ -44,10 +44,17 @@ class HarnessExecutionListInput(HarnessScopeInput):
         description="Search pipeline name, identifier, or tags.",
     )
     start_time: int | None = Field(
-        default=None, ge=0, description="Inclusive search start in epoch milliseconds."
+        default=None,
+        ge=0,
+        description=(
+            "Inclusive search start in epoch milliseconds. Provide together with end_time, "
+            "or omit both for an unbounded time filter."
+        ),
     )
     end_time: int | None = Field(
-        default=None, ge=0, description="Search end in epoch milliseconds."
+        default=None,
+        ge=0,
+        description="Search end in epoch milliseconds; must be later than start_time.",
     )
     statuses: list[str] = Field(
         default_factory=list,
@@ -90,6 +97,21 @@ class HarnessExecutionListInput(HarnessScopeInput):
         le=5,
         description="Maximum pages to fetch in this call; continue from nextPage when needed.",
     )
+
+    @model_validator(mode="after")
+    def validate_time_range(self):
+        if (self.start_time is None) != (self.end_time is None):
+            raise ValueError(
+                "Provide both start_time and end_time in epoch milliseconds, or omit both. "
+                "If the request is bounded, derive the missing boundary from the requested time range before retrying."
+            )
+        if (
+            self.start_time is not None
+            and self.end_time is not None
+            and self.end_time <= self.start_time
+        ):
+            raise ValueError("end_time must be after start_time.")
+        return self
 
 
 class HarnessExecutionDetailsInput(HarnessScopeInput):

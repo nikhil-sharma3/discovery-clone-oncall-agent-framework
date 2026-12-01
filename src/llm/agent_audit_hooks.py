@@ -45,11 +45,16 @@ class LLMUsageAuditHooks(RunHooks):
             run_context = _run_context(context)
             if run_context is not None:
                 name = str(getattr(agent, "name", "Agent")).replace("_", " ").title()
-                report_progress(
-                    run_context.progress_callback,
-                    "thinking",
-                    f"{name} is working through the current step",
+                started_agents = run_context.request_state.setdefault(
+                    "_progress_agents_started", []
                 )
+                if name not in started_agents:
+                    started_agents.append(name)
+                    report_progress(
+                        run_context.progress_callback,
+                        "thinking",
+                        f"{name} is working through the current step",
+                    )
         except Exception:
             logger.exception("[llm_audit_hook] on_llm_start failed")
 
@@ -62,11 +67,15 @@ class LLMUsageAuditHooks(RunHooks):
         current_offset = len(run_context.tool_calls_log)
         called_tools = [
             entry.get("tool")
-            for entry in run_context.tool_calls_log[run_context.audit_tool_log_offset : current_offset]
+            for entry in run_context.tool_calls_log[
+                run_context.audit_tool_log_offset : current_offset
+            ]
             if isinstance(entry, dict) and not entry.get("internal")
         ]
         if run_context.audit_prev_request is not None:
-            run_context.audit_prev_request["tools_called"] = [name for name in called_tools if isinstance(name, str)]
+            run_context.audit_prev_request["tools_called"] = [
+                name for name in called_tools if isinstance(name, str)
+            ]
             run_context.audit_prev_request = None
         run_context.audit_tool_log_offset = current_offset
 
@@ -89,7 +98,9 @@ class LLMUsageAuditHooks(RunHooks):
             raw_usage=None,
             system_prompt=system_prompt,
             input_items=audit_input,
-            tools_available=await LLMUsageAuditHooks._available_tools(context, agent, run_context),
+            tools_available=await LLMUsageAuditHooks._available_tools(
+                context, agent, run_context
+            ),
             input_items_mode=input_items_mode,
             status="started",
         )
@@ -115,16 +126,24 @@ class LLMUsageAuditHooks(RunHooks):
                     enabled = True
             if enabled is not False:
                 schema = getattr(tool, "params_json_schema", None) or {}
-                properties = schema.get("properties") if isinstance(schema, dict) else {}
+                properties = (
+                    schema.get("properties") if isinstance(schema, dict) else {}
+                )
                 properties = properties if isinstance(properties, dict) else {}
                 description = str(getattr(tool, "description", "") or "")
                 tools.append(
                     {
                         "name": name,
-                        "description": description[:300] if tracker and tracker.capture_mode == "full" else "",
+                        "description": description[:300]
+                        if tracker and tracker.capture_mode == "full"
+                        else "",
                         "parameter_names": list(properties),
-                        "required_parameters": schema.get("required", []) if isinstance(schema, dict) else [],
-                        "schema_chars": len(json.dumps(schema, ensure_ascii=False, default=str)),
+                        "required_parameters": schema.get("required", [])
+                        if isinstance(schema, dict)
+                        else [],
+                        "schema_chars": len(
+                            json.dumps(schema, ensure_ascii=False, default=str)
+                        ),
                     }
                 )
         return tools
@@ -156,7 +175,9 @@ class LLMUsageAuditHooks(RunHooks):
                 "raw_usage": getattr(response, "raw_usage", None),
                 "response_text": tracker.capture(response_text),
                 "status": getattr(response, "status", "completed"),
-                "incomplete_details": capture_debug_value(getattr(response, "incomplete_details", None), 512),
+                "incomplete_details": capture_debug_value(
+                    getattr(response, "incomplete_details", None), 512
+                ),
             }
         )
         run_context.audit_prev_request = pending_entry

@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from agents import Agent
 from src.agents.agent_context import AgentContext
-from src.agents.agent_routing_config import CORE_PLANNING_PROMPT
+from src.agents.agent_routing_config import CORE_PLANNING_PROMPT, SERVICE_AGENT_PROMPTS
 from src.agents.collaboration import guarded_delegation
 from src.agents.core_coordinator import CoreCoordinator
 from src.agents.service_agent import ServiceAgent
@@ -130,6 +130,7 @@ class PlannerTests(unittest.TestCase):
         self.assertIn("Cross-service architecture context", CORE_PLANNING_PROMPT)
         self.assertIn("Every substantive query", CORE_PLANNING_PROMPT)
         self.assertIn("Resolve material environment ambiguity", CORE_PLANNING_PROMPT)
+        self.assertIn("do not load unrelated context", SERVICE_AGENT_PROMPTS["core"])
         self.assertIn(
             "plan the evidence checks needed to test plausible causes",
             CORE_PLANNING_PROMPT,
@@ -249,6 +250,9 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
                     "Use Harness for the requested deployment history/provenance"
                     in self_check
                 )
+                assert (
+                    "shared evidence excerpts include successful context" in self_check
+                )
                 assert "harness_list_executions" in self_outer
                 task_ctx.tool_calls_log.append(
                     {
@@ -274,6 +278,52 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
             ),
         )
         self.assertIn("Harness history checked", result)
+        self.assertFalse(
+            any(
+                item.get("event") == "planned_task_evidence_retry"
+                for item in ctx.request_state["trace"]
+            )
+        )
+
+    async def test_failed_required_provider_is_reported_without_repeating_the_read(
+        self,
+    ):
+        ctx = self.context()
+        calls = []
+
+        class DeploymentAgent:
+            _agent = SimpleNamespace(
+                tools=[SimpleNamespace(name="harness_list_executions")]
+            )
+
+            async def run_in_event_loop(self, task_ctx, *, active_agents=None):
+                calls.append(task_ctx)
+                task_ctx.tool_calls_log.append(
+                    {
+                        "tool": "local_harness_list_executions",
+                        "output": "Error: Harness API TLS certificate verification failed.",
+                    }
+                )
+                return "Harness history remains unavailable due to TLS verification failure."
+
+        result = await _execute_plan(
+            ctx,
+            TaskPlan((AgentTask("d", "deployment", "Check deployment history"),)),
+            agents={"deployment": DeploymentAgent()},
+            config=SimpleNamespace(
+                core_max_parallel_agents=1, collaboration_max_rounds=0
+            ),
+        )
+
+        self.assertEqual(len(calls), 1)
+        self.assertIn("remains unavailable", result)
+        self.assertTrue(
+            any(
+                item.get("event") == "planned_task_evidence_unavailable"
+                and item.get("providers") == ["harness"]
+                for item in ctx.request_state["trace"]
+            )
+        )
         self.assertFalse(
             any(
                 item.get("event") == "planned_task_evidence_retry"

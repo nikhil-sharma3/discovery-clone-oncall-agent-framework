@@ -9,6 +9,10 @@ class GoldenQueryEvalTests(unittest.TestCase):
     @patch("evals.run.urlopen")
     def test_expected_phrases_and_verification_are_reported(self, urlopen):
         class Response:
+            def __init__(self, status, payload):
+                self.status = status
+                self.payload = payload
+
             def __enter__(self):
                 return self
 
@@ -16,14 +20,21 @@ class GoldenQueryEvalTests(unittest.TestCase):
                 return None
 
             def read(self):
-                return json.dumps(
-                    {
+                return json.dumps(self.payload).encode()
+
+        urlopen.side_effect = [
+            Response(202, {"query_id": "job-1", "status_url": "/query/jobs/job-1"}),
+            Response(
+                200,
+                {
+                    "status": "complete",
+                    "result": {
                         "response": "Use /readyz for readiness; /healthz is liveness.",
                         "verifications": [{"is_correct": True}],
-                    }
-                ).encode()
-
-        urlopen.return_value = Response()
+                    },
+                },
+            ),
+        ]
         result = evaluate_case(
             "http://localhost:8080",
             {
@@ -36,13 +47,24 @@ class GoldenQueryEvalTests(unittest.TestCase):
 
         self.assertTrue(result["passed"])
         self.assertTrue(result["has_verification"])
-        request = urlopen.call_args.args[0]
-        self.assertEqual(request.full_url, "http://localhost:8080/query")
-        self.assertEqual(json.loads(request.data), {"question": "Which probe endpoint?"})
+        request = urlopen.call_args_list[0].args[0]
+        self.assertEqual(request.full_url, "http://localhost:8080/query/jobs")
+        self.assertEqual(
+            json.loads(request.data), {"question": "Which probe endpoint?"}
+        )
+        self.assertTrue(request.get_header("Idempotency-key"))
+        self.assertEqual(
+            urlopen.call_args_list[1].args[0].full_url,
+            "http://localhost:8080/query/jobs/job-1?after=0",
+        )
 
     @patch("evals.run.urlopen")
     def test_missing_expected_phrase_fails_case(self, urlopen):
         class Response:
+            def __init__(self, status, payload):
+                self.status = status
+                self.payload = payload
+
             def __enter__(self):
                 return self
 
@@ -50,9 +72,18 @@ class GoldenQueryEvalTests(unittest.TestCase):
                 return None
 
             def read(self):
-                return b'{"response":"Only /healthz is a liveness check."}'
+                return json.dumps(self.payload).encode()
 
-        urlopen.return_value = Response()
+        urlopen.side_effect = [
+            Response(202, {"query_id": "job-1", "status_url": "/query/jobs/job-1"}),
+            Response(
+                200,
+                {
+                    "status": "complete",
+                    "result": {"response": "Only /healthz is a liveness check."},
+                },
+            ),
+        ]
         result = evaluate_case(
             "http://localhost:8080",
             {

@@ -11,6 +11,7 @@ from typing import Any, Callable, cast
 from src.agents.agent_context import AgentContext, AgentRole
 from src.agents.collaboration import evidence_fingerprint, normalized_question
 from src.agents.evidence_requirements import (
+    failed_evidence_providers,
     missing_evidence_providers,
     required_evidence_providers,
 )
@@ -213,7 +214,10 @@ async def _run_task(
     question = (
         task.task
         + "\nTask boundary: complete this assigned evidence check only. Reuse the shared findings and cached reads; "
-        "do not repeat another planned task's primary source investigation. Search tools once when a needed "
+        "do not repeat another planned task's primary source investigation. The shared evidence excerpts include "
+        "successful context, inventory, repository, and provider reads from CORE's initial pass; reuse them. "
+        "Repeat or expand a read only for a specific unresolved fact or when the prior result is truncated. "
+        "Search tools once when a needed "
         "capability is unknown, then use the matching source tool. Batch independent scoped reads and stop "
         "once this task's evidence question is answered or a concrete source limitation is established."
         + (
@@ -269,9 +273,18 @@ async def _run_task(
                 task_ctx, active_agents=("core", task.agent)
             )
         )
-        missing = missing_evidence_providers(
-            ctx.tool_calls_log[start_call:], providers, task.task
-        )
+        task_calls = ctx.tool_calls_log[start_call:]
+        failed = failed_evidence_providers(task_calls, providers)
+        missing = missing_evidence_providers(task_calls, providers, task.task) - failed
+        if failed:
+            state.setdefault("trace", []).append(
+                {
+                    "event": "planned_task_evidence_unavailable",
+                    "id": task.id,
+                    "agent": task.agent,
+                    "providers": sorted(failed),
+                }
+            )
         if missing:
             state.setdefault("trace", []).append(
                 {

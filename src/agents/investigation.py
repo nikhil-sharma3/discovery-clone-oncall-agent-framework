@@ -251,10 +251,23 @@ def create_investigation_tools() -> list[ToolDef]:  # noqa: C901
                     "Treat user-provided scope as an input; cite only successful tools "
                     "for source-backed findings."
                 )
+            invalid_evidence = sorted(set(item["evidence_tools"]) - names)
             if item["status"] == "checked" and (
-                not item["evidence_tools"] or not set(item["evidence_tools"]) <= names
+                not item["evidence_tools"] or invalid_evidence
             ):
-                return f"Error: checked item {item['id']} must cite successful tools already used in this investigation."
+                successful_names = ", ".join(sorted(names)) or "none yet"
+                if invalid_evidence:
+                    return (
+                        f"Error: check {item['id']} is not recorded yet; these citations have no "
+                        f"successful source result: {', '.join(invalid_evidence)}. "
+                        f"Successful evidence tools available now: {successful_names}. "
+                        "Keep the check open or cite only successful reads; retry the source "
+                        "if the missing evidence is still needed."
+                    )
+                return (
+                    f"Error: check {item['id']} is not recorded yet; checked findings need at least "
+                    "one successful source tool. Keep it open until a source read succeeds."
+                )
             if (
                 item["status"] in {"blocked", "needs_clarification"}
                 and not item["finding"]
@@ -307,7 +320,14 @@ def create_investigation_tools() -> list[ToolDef]:  # noqa: C901
             "question_type": question_type,
             "checks": list(previous.values()),
         }
-        return json.dumps(ledger[role], ensure_ascii=False)
+        return json.dumps(
+            {
+                "updated_checks": [item["id"] for item in checks],
+                "total_checks": len(previous),
+                "question_type": question_type,
+            },
+            ensure_ascii=False,
+        )
 
     def update_shared(findings):
         run = current_request_context.get()
@@ -319,16 +339,32 @@ def create_investigation_tools() -> list[ToolDef]:  # noqa: C901
         for finding in validated:
             missing = sorted(set(finding.evidence_tools) - successful)
             if missing:
-                return f"Error: finding {finding.id} cites tools without successful results in this request: {missing}."
+                successful_names = ", ".join(sorted(successful)) or "none yet"
+                return (
+                    f"Error: finding {finding.id} was not saved; these citations have no successful "
+                    f"source result in this request: {', '.join(missing)}. Successful evidence "
+                    f"tools available now: {successful_names}. Keep it open/unreviewed or cite "
+                    "only successful reads."
+                )
         updated_by = (
             run.active_agents[-1]
             if run.active_agents
             else run.request_state.get("agent_role", "core")
         )
-        return upsert_shared_findings(
+        result = upsert_shared_findings(
             run.request_state,
             [finding.model_dump() for finding in validated],
             updated_by=updated_by,
+        )
+        if result.lstrip().startswith("Error:"):
+            return result
+        return json.dumps(
+            {
+                "updated_findings": identifiers,
+                "total_findings": len(shared_findings(run.request_state)),
+                "updated_by": updated_by,
+            },
+            ensure_ascii=False,
         )
 
     def read_shared(offset=0, limit=8):

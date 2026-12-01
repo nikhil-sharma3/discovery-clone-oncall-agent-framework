@@ -1,7 +1,8 @@
 """Focused coverage for bounded Harness execution pagination and projection."""
 
-import src.integrations.harness_api_read_client as harness_client
+import pytest
 
+import src.integrations.harness_api_read_client as harness_client
 from src.integrations.harness_api_read_client import (
     ReadOnlyHarnessApiClient,
     _compact_execution,
@@ -96,6 +97,49 @@ def _execution(index, *, include_stages=True):
         ),
         "irrelevantLargeField": "x" * 20_000,
     }
+
+
+def test_requests_ca_bundle_environment_setting_is_used(monkeypatch):
+    seen = {}
+
+    class Response:
+        status_code = 200
+
+        def __init__(self):
+            self.headers = {}
+
+        def iter_content(self, _chunk_size):
+            yield b"{}"
+
+        def close(self):
+            pass
+
+    def request(_method, _url, **kwargs):
+        seen.update(kwargs)
+        return Response()
+
+    monkeypatch.setenv("HARNESS_CA_BUNDLE", "/tmp/corporate-ca.pem")
+    monkeypatch.setattr(harness_client.requests, "request", request)
+    client = ReadOnlyHarnessApiClient("test-key", "https://app.harness.io")
+
+    client._request("GET", "/api/test", params={})
+
+    assert seen["verify"] == "/tmp/corporate-ca.pem"
+
+
+def test_certificate_verification_error_names_ca_configuration(monkeypatch):
+    def request(*_args, **_kwargs):
+        raise harness_client.requests.exceptions.SSLError(
+            "CERTIFICATE_VERIFY_FAILED: unable to get local issuer certificate"
+        )
+
+    monkeypatch.setattr(harness_client.requests, "request", request)
+    client = ReadOnlyHarnessApiClient("test-key", "https://app.harness.io")
+
+    with pytest.raises(
+        ValueError, match="TLS certificate verification failed.*CA bundle"
+    ):
+        client._request("GET", "/api/test", params={})
 
 
 def test_execution_list_auto_paginates_and_returns_compact_complete_history():

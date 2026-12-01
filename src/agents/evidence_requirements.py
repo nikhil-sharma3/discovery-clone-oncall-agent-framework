@@ -7,6 +7,30 @@ import re
 from src.agents.investigation import failed_call
 from src.agents.tool_selection import mcp_provider_for_tool
 
+_HARNESS_HISTORY_PATTERNS = (
+    r"\bchronolog(?:y|ical)\b",
+    r"\btimeline\b",
+    r"\bdeployment history\b",
+    r"\bhistory of (?:the )?deployment\b",
+    r"\bexecution history\b",
+    r"\bpipeline (?:history|execution|failure|failures|status)\b",
+    r"\bdeployment (?:chronology|timeline|execution|failure|failures)\b",
+    r"\b(?:historical|chronological) deployment\b",
+    r"\blast successful deployment\b",
+    r"\brollback history\b",
+    r"\bdeployment provenance\b",
+)
+
+_LIVE_DEPLOYMENT_PATTERNS = (
+    r"\blive\b",
+    r"\bcurrent(?:ly)?\b",
+    r"\brunning\b",
+    r"\bdeployment status\b",
+    r"\bdeployed (?:image|version)\b",
+    r"\b(?:pod|workload|replica|readiness)\b",
+    r"\brollout status\b",
+)
+
 
 def required_evidence_providers(query: str, agent_role: str | None = None) -> set[str]:
     text = query.casefold()
@@ -21,20 +45,13 @@ def required_evidence_providers(query: str, agent_role: str | None = None) -> se
     if agent_role == "coralogix":
         providers.add("coralogix")
     if agent_role == "deployment" and any(
-        term in text
-        for term in (
-            "history",
-            "historical",
-            "chronolog",
-            "timeline",
-            "rollout",
-            "rollback",
-            "deployed revision",
-            "deployed version",
-            "last successful deployment",
-        )
+        re.search(pattern, text) for pattern in _HARNESS_HISTORY_PATTERNS
     ):
         providers.add("harness")
+    if agent_role == "deployment" and any(
+        re.search(pattern, text) for pattern in _LIVE_DEPLOYMENT_PATTERNS
+    ):
+        providers.add("eks")
     if "kubernetes" in text or "live workload" in text:
         providers.add("eks")
     return providers
@@ -54,6 +71,16 @@ def missing_evidence_providers(
         )
     }
     return required - observed
+
+
+def failed_evidence_providers(calls: list[dict], required: set[str]) -> set[str]:
+    """Return required providers already attempted but blocked by a concrete tool error."""
+    return {
+        provider
+        for call in calls
+        if not call.get("internal") and failed_call(call)
+        if (provider := mcp_provider_for_tool(str(call.get("tool", "")))) in required
+    }
 
 
 def _call_matches_task_evidence(call: dict, provider: str, query: str) -> bool:

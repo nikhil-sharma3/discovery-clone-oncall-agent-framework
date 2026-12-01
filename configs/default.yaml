@@ -70,6 +70,7 @@ BIFROST_HARNESS_MCP_BASE_URL: https://bifrost-llm-proxy-alb-0.cmd.hotstar-prod.c
 BIFROST_EKS_MCP_BASE_URL: https://bifrost-llm-proxy-alb-0.cmd.hotstar-prod.com/mcp
 HIVE_CDN_CA_BUNDLE: ''
 REQUESTS_CA_BUNDLE: ''
+HARNESS_CA_BUNDLE: ''
 POSTGRES_PORT: '5432'
 POSTGRES_HOST: core-oncall-agent-framework-pp-postgres-aurora.cluster-cn2w2llmy7rq.ap-south-1.rds.amazonaws.com
 POSTGRES_DB: agent

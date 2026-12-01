@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from urllib.parse import quote, urlsplit
@@ -387,8 +388,23 @@ class ReadOnlyHarnessApiClient:
                 timeout=30,
                 allow_redirects=False,
                 stream=True,
-                verify=setting("REQUESTS_CA_BUNDLE") or True,
+                verify=(
+                    os.environ.get("HARNESS_CA_BUNDLE")
+                    or setting("HARNESS_CA_BUNDLE")
+                    or os.environ.get("REQUESTS_CA_BUNDLE")
+                    or setting("REQUESTS_CA_BUNDLE")
+                    or True
+                ),
             )
+        except requests.exceptions.SSLError as error:
+            message = (
+                "TLS certificate verification failed"
+                if "CERTIFICATE_VERIFY_FAILED" in str(error).upper()
+                else "TLS handshake failed"
+            )
+            raise ValueError(
+                f"Harness API {message}; check the trusted CA bundle, connectivity, and base URL."
+            ) from None
         except requests.RequestException as error:
             raise ValueError(
                 f"Harness API connection failed ({type(error).__name__}); "
