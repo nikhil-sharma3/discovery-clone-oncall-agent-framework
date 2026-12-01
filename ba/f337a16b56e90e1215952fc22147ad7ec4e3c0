@@ -1,0 +1,20 @@
+.github/workflows/evals.yaml
+  s_e5670bf4314610::t_587b24753a703e 31,33
+  s_e5670bf4314610::t_b4ed2851b04f86 17
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "baf337a16b56e90e1215952fc22147ad7ec4e3c0",
+  "prompts": {},
+  "sessions": {
+    "s_e5670bf4314610": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22797-e0b4-7c51-bfe8-c0730dd225d0",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
