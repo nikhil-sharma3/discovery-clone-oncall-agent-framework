@@ -728,6 +728,18 @@ class LearningRepository(PostgresMemoryRepository):
             title = row.question or "(untitled learning)"
             created_at = row.created_at.isoformat() if row.created_at else None
             memory_id = str(row.memory_id)
+            learning_key = f"learning:{memory_id}"
+            learning_node = nodes.setdefault(
+                learning_key,
+                {
+                    "id": learning_key,
+                    "name": title,
+                    "kind": "learning",
+                    "count": 0,
+                    "created_at": created_at,
+                    "facts": [],
+                },
+            )
             for fact in raw_facts:
                 if not isinstance(fact, dict):
                     continue
@@ -767,6 +779,7 @@ class LearningRepository(PostgresMemoryRepository):
                     "created_at": created_at,
                     "sources": sources[:3],
                 }
+                add_reference(learning_node, reference)
                 fact_entities = fact.get("entities", [])
                 if not isinstance(fact_entities, list):
                     fact_entities = []
@@ -794,6 +807,18 @@ class LearningRepository(PostgresMemoryRepository):
                         },
                     )
                     add_reference(node, reference)
+                    edge_key = (learning_key, "includes", entity_key)
+                    edge = edges.setdefault(
+                        edge_key,
+                        {
+                            "source": learning_key,
+                            "target": entity_key,
+                            "predicate": "includes",
+                            "count": 0,
+                            "facts": [],
+                        },
+                    )
+                    add_reference(edge, reference)
                 for relation in fact.get("relations", []):
                     if not isinstance(relation, dict):
                         continue
@@ -819,10 +844,24 @@ class LearningRepository(PostgresMemoryRepository):
                     )
                     add_reference(edge, reference)
 
-        ranked_nodes = sorted(
-            nodes.values(), key=lambda item: (-item["count"], item["name"].casefold())
+        learning_nodes = sorted(
+            (item for item in nodes.values() if item["kind"] == "learning"),
+            key=lambda item: item.get("created_at") or "",
+            reverse=True,
         )
-        selected_nodes = ranked_nodes[:max_nodes]
+        other_nodes = sorted(
+            (item for item in nodes.values() if item["kind"] != "learning"),
+            key=lambda item: (-item["count"], item["name"].casefold()),
+        )
+        learning_quota = min(len(learning_nodes), max(1, max_nodes // 3))
+        selected_nodes = learning_nodes[:learning_quota]
+        selected_nodes.extend(other_nodes[: max_nodes - len(selected_nodes)])
+        if len(selected_nodes) < max_nodes:
+            selected_nodes.extend(
+                learning_nodes[
+                    learning_quota : learning_quota + max_nodes - len(selected_nodes)
+                ]
+            )
         selected_node_ids = {node["id"] for node in selected_nodes}
         ranked_edges = sorted(
             edges.values(), key=lambda item: (-item["count"], item["predicate"])

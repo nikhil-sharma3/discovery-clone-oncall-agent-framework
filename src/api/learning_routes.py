@@ -181,15 +181,156 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
 
     @app.post("/learnings")
     def create_learning():
-        return jsonify(
-            {
-                "error": (
-                    "Free-form learning creation is disabled. Propose cited reusable knowledge through an "
-                    "investigation; user-provided statements may be submitted as pending inferences. Use this API "
-                    "to review and approve them."
-                )
-            }
-        ), 400
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify({"error": "A JSON object is required"}), 400
+        statement = body.get("statement")
+        if not isinstance(statement, str) or not 15 <= len(statement.strip()) <= 480:
+            return jsonify({"error": "statement must contain 15–480 characters"}), 400
+        statement = statement.strip()
+        title = body.get("title")
+        if title is None or (isinstance(title, str) and not title.strip()):
+            title = statement[:157].rstrip() + ("…" if len(statement) > 160 else "")
+        if not isinstance(title, str) or len(title.strip()) > 160:
+            return jsonify({"error": "title must contain at most 160 characters"}), 400
+        title = title.strip()
+        category = body.get("category", "general")
+        when_to_use = body.get("when_to_use", "")
+        if not isinstance(category, str) or not 1 <= len(category.strip()) <= 50:
+            return jsonify({"error": "category must contain 1–50 characters"}), 400
+        if not isinstance(when_to_use, str) or len(when_to_use) > 300:
+            return jsonify(
+                {"error": "when_to_use must contain at most 300 characters"}
+            ), 400
+        if jobs is None:
+            return jsonify(
+                {"error": "Background refinement service is unavailable."}
+            ), 503
+        can_proceed, usage = app.services.rate_limiter.can_accept_request(
+            max(50, len(statement) // 4)
+        )
+        if not can_proceed:
+            return jsonify(
+                {
+                    "error": "Token budget reached. Try again later.",
+                    "rate_limited": True,
+                    "tokens_used_this_hour": usage.get("tokens_used_this_hour"),
+                    "hourly_limit": usage.get("hourly_limit"),
+                }
+            ), 429
+        try:
+            request_id = request.headers.get("Idempotency-Key")
+            if request_id:
+                request_id = str(uuid.UUID(request_id))
+        except ValueError:
+            return jsonify({"error": "Idempotency-Key must be a UUID"}), 400
+
+        fact = {
+            "kind": "inference",
+            "statement": "User-reported, unverified: " + statement,
+            "evidence": [
+                {
+                    "tool": "user_query",
+                    "quote": statement,
+                    "location": "user_query",
+                    "source": {
+                        "kind": "user_provided_claim",
+                        "status": "unverified_pending_review",
+                        "message_index": 0,
+                    },
+                }
+            ],
+        }
+        job_payload = {
+            "revision": 0,
+            "message": (
+                "Make a first-pass refinement of this user-submitted learning. Check relevant sources "
+                "where useful, make it concise and reusable, preserve uncertainty, and propose a revision "
+                "only if it is supported and useful. I may refine it further before approval."
+            ),
+            "messages": [],
+        }
+        fingerprint = hashlib.sha256(
+            json.dumps(
+                {
+                    "statement": statement,
+                    "title": title,
+                    "category": category.strip(),
+                    "when_to_use": when_to_use,
+                },
+                sort_keys=True,
+            ).encode()
+        ).hexdigest()
+        learning_id = None
+        existing_status = None
+        try:
+            learning_id = memory_db.save_learning(
+                title,
+                "User-reported, unverified: " + statement,
+                category.strip(),
+                "agent",
+                when_to_use.strip(),
+                facts=[fact],
+            )
+        except ExistingLearning as error:
+            if error.status != "pending":
+                return jsonify(
+                    {
+                        "error": str(error),
+                        "memory_id": error.memory_id,
+                        "status": error.status,
+                    }
+                ), 409
+            # Reuse the existing pending record so a retried POST with the same
+            # idempotency key can return the durable first-pass job.
+            learning_id = error.memory_id
+            existing_status = error.status
+        except ValueError as error:
+            return jsonify({"error": str(error)}), 422
+        except Exception:
+            logger.exception("[learnings] failed to persist user-submitted learning")
+            return jsonify({"error": "Could not create the learning."}), 500
+        try:
+            job_payload["learning_id"] = learning_id
+            query_id = jobs.start(
+                lambda job_id, publish: run_learning_refinement(
+                    job_payload, job_id, publish
+                ),
+                request_id,
+                fingerprint,
+                job_type="learning_refinement",
+                payload=job_payload,
+            )
+        except JobCapacityError as error:
+            if learning_id and not existing_status:
+                memory_db.delete_learning(learning_id)
+            return jsonify({"error": str(error)}), 429, {"Retry-After": "5"}
+        except JobConflictError as error:
+            if learning_id and not existing_status:
+                memory_db.delete_learning(learning_id)
+            return jsonify({"error": str(error)}), 409
+        except ValueError as error:
+            if learning_id and not existing_status:
+                memory_db.delete_learning(learning_id)
+            return jsonify({"error": str(error)}), 422
+        except Exception:
+            if learning_id and not existing_status:
+                memory_db.delete_learning(learning_id)
+            logger.exception("[learnings] failed to create learning")
+            return jsonify({"error": "Could not create the learning."}), 500
+        status_url = f"/learnings/refinement/jobs/{query_id}"
+        return (
+            jsonify(
+                {
+                    "memory_id": learning_id,
+                    "query_id": query_id,
+                    "status_url": status_url,
+                    "status": "pending",
+                }
+            ),
+            202,
+            {"Location": status_url, "Cache-Control": "no-store"},
+        )
 
     @app.get("/learnings")
     def list_learnings():

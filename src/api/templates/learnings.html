@@ -30,7 +30,8 @@
     .toolbar { flex-wrap:wrap; margin-bottom:18px; }
     .field { display:flex; flex-direction:column; gap:5px; }
     label,.label { font-size:12px; font-weight:650; color:var(--muted); }
-    input[type=text],select { min-height:40px; border:1px solid var(--line); border-radius:9px; padding:8px 12px; background:white; color:var(--ink); }
+    input[type=text],select,textarea { min-height:40px; border:1px solid var(--line); border-radius:9px; padding:8px 12px; background:white; color:var(--ink); font:inherit; }
+    #new-statement { width:100%; resize:vertical; }
     input[type=checkbox] { width:17px; height:17px; accent-color:var(--green); cursor:pointer; flex-shrink:0; }
     .toolbar button { align-self:flex-end; }
     button { border:1px solid var(--line); border-radius:9px; background:white; color:var(--ink); padding:9px 13px; font-weight:650; font-size:13px; }
@@ -125,10 +126,21 @@
   <p class="eyebrow">Shared knowledge</p>
   <h1>Review what we learn.</h1>
   <p class="intro">Check the facts and their source evidence. Approve useful findings for future investigations, or reject what should not be retained.</p>
+  <section class="panel" style="padding:18px;margin-bottom:20px" aria-labelledby="create-heading">
+    <h2 id="create-heading" style="font-size:18px;margin:0 0 5px">Create a learning</h2>
+    <p class="refinement-copy">Start with a rough note. CORE will make a first pass and check useful sources. You can refine it, then approve it separately.</p>
+    <form id="create-learning" class="toolbar" style="align-items:flex-end;margin:14px 0 0">
+      <div class="field" style="flex:1 1 100%"><label for="new-statement">Learning or observation</label>
+        <textarea id="new-statement" required minlength="15" maxlength="480" rows="3" placeholder="What should CORE remember? Keep unverified claims clearly attributed."></textarea></div>
+      <div class="field" style="flex:1 1 240px"><label for="new-title">Title (optional)</label><input id="new-title" type="text" maxlength="160" placeholder="CORE can suggest a title"></div>
+      <div class="field" style="flex:1 1 300px"><label for="new-when">When is this useful? (optional)</label><input id="new-when" type="text" maxlength="300" placeholder="CORE can suggest reuse guidance"></div>
+      <button type="submit" id="create-button" class="primary">Create and refine</button>
+    </form>
+  </section>
   <form class="toolbar" id="filters">
     <div class="field"><label for="status-filter">Status</label><select id="status-filter">
-      <option value="pending">Pending review</option><option value="approved">Approved</option>
-      <option value="rejected">Rejected</option><option value="">All statuses</option></select></div>
+      <option value="">All statuses</option><option value="pending">Pending review</option><option value="approved">Approved</option>
+      <option value="rejected">Rejected</option></select></div>
     <div class="field"><label for="scope-filter">Knowledge scope</label><input id="scope-filter" type="text" placeholder="All scopes" maxlength="256"></div>
     <button type="submit" id="refresh">Refresh</button>
   </form>
@@ -331,6 +343,50 @@
       throw new Error(typeof data.error === "string" ? data.error : "Request failed (" + response.status + ").");
     }
     throw new Error("Connection interrupted. Retry when the service is ready.");
+  }
+  async function createLearning(event) {
+    event.preventDefault();
+    if ($("create-button").disabled) return;
+    const submit = $("create-button");
+    submit.disabled = true; submit.textContent = "Creating…"; message("");
+    try {
+      const accepted = await request(api, {
+        method: "POST", headers: {"Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID()},
+        body: JSON.stringify({
+          statement: $("new-statement").value.trim(),
+          title: $("new-title").value.trim(),
+          when_to_use: $("new-when").value.trim()
+        })
+      });
+      active = accepted.memory_id; offset = 0; selected.clear();
+      refinementState = {id: accepted.memory_id, data: null, loading: true, error: "CORE is refining this learning…"};
+      await load(false);
+      if (accepted.status_url) {
+        let cursor = 0;
+        while (true) {
+          const separator = accepted.status_url.includes("?") ? "&" : "?";
+          const job = await request(accepted.status_url + separator + "after=" + cursor);
+          cursor = job.next_cursor ?? cursor;
+          if (job.status === "error") throw new Error(job.error || "First-pass refinement failed.");
+          if (job.status === "complete") {
+            const result = job.result || {};
+            if (result.error) throw new Error(result.error);
+            refinementState = {id: accepted.memory_id, data: result, loading: false, error: ""};
+            break;
+          }
+          await new Promise(resolve => window.setTimeout(resolve, 900));
+        }
+      }
+      $("create-learning").reset();
+      await load(false);
+      message("Learning created as pending. CORE’s first pass is ready; refine it if needed, then approve it separately.");
+    } catch (error) {
+      refinementState = {id: active, data: null, loading: false, error: error.message};
+      message(error.message, true);
+      await load(false);
+    } finally {
+      submit.disabled = false; submit.textContent = "Create and refine";
+    }
   }
   let refinementState = {id: null, data: null, loading: false, error: ""};
   function loadRefinement(id) {
@@ -561,6 +617,7 @@
     message([summary, ...failed, refreshError].filter(Boolean).join("\n"), !!failed.length || !!refreshError);
   }
   $("filters").addEventListener("submit", event => { event.preventDefault(); offset = 0; selected.clear(); load(); });
+  $("create-learning").addEventListener("submit", createLearning);
   $("status-filter").addEventListener("change", () => { offset = 0; selected.clear(); load(); });
   $("select-page").addEventListener("change", event => {
     selected.clear(); if (event.target.checked) for (const row of rows) selected.add(row.memory_id);

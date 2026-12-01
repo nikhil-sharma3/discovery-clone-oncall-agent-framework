@@ -1,4 +1,5 @@
 import unittest
+import uuid
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -8,10 +9,14 @@ from src.api.types import AgentFlask
 
 
 class LearningReviewTests(unittest.TestCase):
-    def make_app(self, memory):
+    def make_app(self, memory, jobs=None):
         app = AgentFlask(__name__, template_folder=str(Path(__file__).resolve().parents[1] / "src/api/templates"))
         app.testing = True
-        app.services = SimpleNamespace(memory_db_manager=SimpleNamespace(get=lambda: memory))
+        app.extensions["core_query_jobs"] = jobs
+        app.services = SimpleNamespace(
+            memory_db_manager=SimpleNamespace(get=lambda: memory),
+            rate_limiter=SimpleNamespace(can_accept_request=lambda _amount: (True, {})),
+        )
         register_learning_routes(app)
         return app.test_client()
 
@@ -22,6 +27,42 @@ class LearningReviewTests(unittest.TestCase):
         self.assertEqual(response.status_code, 503)
         self.assertIn("disabled", response.get_json()["error"])
         self.assertEqual(client.patch("/learnings/example", json={"status": "approved"}).status_code, 503)
+
+    def test_review_page_defaults_to_all_statuses_and_exposes_create_form(self):
+        page = self.make_app(None).get("/learnings/review").get_data(as_text=True)
+        self.assertIn('<option value="">All statuses</option>', page)
+        self.assertIn('id="create-learning"', page)
+
+    def test_direct_creation_saves_pending_user_inference_and_queues_first_pass(self):
+        memory = Mock()
+        memory.save_learning.return_value = "learning-id"
+        jobs = Mock()
+        jobs.start.return_value = str(uuid.uuid4())
+        client = self.make_app(memory, jobs=jobs)
+        statement = "The auth service uses the shared identity gateway for token checks."
+        response = client.post(
+            "/learnings",
+            json={"statement": statement, "title": "Auth identity behavior"},
+            headers={"Idempotency-Key": str(uuid.uuid4())},
+        )
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(response.get_json()["memory_id"], "learning-id")
+        saved = memory.save_learning.call_args
+        self.assertEqual(saved.args[1], "User-reported, unverified: " + statement)
+        fact = saved.kwargs["facts"][0]
+        self.assertEqual(fact["kind"], "inference")
+        self.assertEqual(fact["evidence"][0]["quote"], statement)
+        self.assertEqual(fact["evidence"][0]["source"]["status"], "unverified_pending_review")
+        payload = jobs.start.call_args.kwargs["payload"]
+        self.assertEqual(payload["learning_id"], "learning-id")
+        self.assertIn("first-pass refinement", payload["message"])
+
+    def test_direct_creation_rejects_invalid_statement_without_saving(self):
+        memory = Mock()
+        client = self.make_app(memory, jobs=Mock())
+        response = client.post("/learnings", json={"statement": "too short"})
+        self.assertEqual(response.status_code, 400)
+        memory.save_learning.assert_not_called()
 
     def test_listing_preserves_review_evidence_and_honors_pagination(self):
         fact = {
