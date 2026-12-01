@@ -7,11 +7,11 @@ import json
 import sys
 import time
 import uuid
+from itertools import combinations
 from pathlib import Path
-from urllib.parse import urljoin
 from urllib.error import HTTPError, URLError
+from urllib.parse import urljoin
 from urllib.request import Request, urlopen
-
 
 POLL_INTERVAL_SECONDS = 1
 RETRYABLE_HTTP_STATUSES = {502, 503, 504}
@@ -85,6 +85,86 @@ def _poll_job(base_url: str, status_url: str, timeout: int) -> dict:
         time.sleep(min(POLL_INTERVAL_SECONDS, max(0, deadline - time.monotonic())))
 
 
+def _missing_required_tool_calls(tool_calls: list, requirements: list) -> list:
+    missing = []
+    available_calls = list(enumerate(tool_calls))
+    for requirement in requirements:
+        name_prefix = str(requirement.get("name_prefix", ""))
+        input_contains = [
+            value
+            for value in [requirement.get("input_contains", "")]
+            + requirement.get("input_contains_all", [])
+            if value
+        ]
+        matching_calls = [
+            (index, call)
+            for index, call in available_calls
+            if isinstance(call, dict)
+            and call.get("success", True)
+            and str(call.get("tool", "")).startswith(name_prefix)
+            and all(
+                str(value).casefold()
+                in json.dumps(call.get("input", ""), ensure_ascii=False).casefold()
+                for value in input_contains
+            )
+        ]
+        if not matching_calls:
+            missing.append(requirement)
+        else:
+            matched_index, _ = matching_calls[0]
+            available_calls = [
+                (index, call)
+                for index, call in available_calls
+                if index != matched_index
+            ]
+    return missing
+
+
+def _required_tool_call_group_found(tool_calls: list, requirement: dict) -> bool:
+    name_prefix = str(requirement.get("name_prefix", ""))
+    count = int(requirement.get("count", 1))
+    same_fields = requirement.get("same_input_fields", [])
+    distinct_fields = requirement.get("distinct_input_fields", [])
+    matching_inputs = []
+    for call in tool_calls:
+        if (
+            not isinstance(call, dict)
+            or not call.get("success", True)
+            or not str(call.get("tool", "")).startswith(name_prefix)
+        ):
+            continue
+        tool_input = call.get("input", {})
+        if isinstance(tool_input, str):
+            try:
+                tool_input = json.loads(tool_input)
+            except json.JSONDecodeError:
+                continue
+        if isinstance(tool_input, dict):
+            matching_inputs.append(tool_input)
+    for group in combinations(matching_inputs, count):
+        if any(
+            not group[0].get(field)
+            or any(item.get(field) != group[0].get(field) for item in group[1:])
+            for field in same_fields
+        ):
+            continue
+        if any(
+            len({item.get(field) for item in group if item.get(field)}) != count
+            for field in distinct_fields
+        ):
+            continue
+        return True
+    return False
+
+
+def _missing_required_tool_call_groups(tool_calls: list, requirements: list) -> list:
+    return [
+        requirement
+        for requirement in requirements
+        if not _required_tool_call_group_found(tool_calls, requirement)
+    ]
+
+
 def evaluate_case(base_url: str, case: dict, timeout: int) -> dict:
     started = time.monotonic()
     try:
@@ -120,11 +200,28 @@ def evaluate_case(base_url: str, case: dict, timeout: int) -> dict:
         for phrase in case.get("forbidden_phrases", [])
         if phrase.casefold() in folded
     ]
+    tool_calls = payload.get("tool_calls", [])
+    if not isinstance(tool_calls, list):
+        tool_calls = []
+    missing_tool_calls = _missing_required_tool_calls(
+        tool_calls, case.get("required_tool_calls", [])
+    )
+    missing_tool_call_groups = _missing_required_tool_call_groups(
+        tool_calls, case.get("required_tool_call_groups", [])
+    )
     return {
         "id": case["id"],
-        "passed": bool(answer) and not missing and not present_forbidden,
+        "passed": (
+            bool(answer)
+            and not missing
+            and not present_forbidden
+            and not missing_tool_calls
+            and not missing_tool_call_groups
+        ),
         "missing_expected_phrases": missing,
         "forbidden_phrases_present": present_forbidden,
+        "missing_required_tool_calls": missing_tool_calls,
+        "missing_required_tool_call_groups": missing_tool_call_groups,
         "has_verification": bool(payload.get("verifications")),
         "latency_seconds": round(time.monotonic() - started, 2),
     }

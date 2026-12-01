@@ -9,6 +9,7 @@ from src.agents.agent_context import AgentRole
 from src.agents.agent_team import AGENT_ROLES, AgentTeam
 from src.agents.tools.coralogix_context import create_coralogix_context_tools
 from src.agents.tools.coralogix_tools import create_coralogix_tools
+from src.integrations.coralogix_mcp_client import _build_dataprime_query
 
 
 def telemetry_client(environment):
@@ -19,18 +20,24 @@ def telemetry_client(environment):
         has_promql_range=True,
         discovered_read_tools={},
         query_logs=Mock(return_value=f"{environment} logs"),
+        query_trace_logs=Mock(return_value=f"{environment} trace"),
         query_promql_instant=Mock(return_value=f"{environment} metrics"),
         query_promql_range=Mock(return_value=f"{environment} metric range"),
     )
 
 
 class CoralogixAgentTests(unittest.TestCase):
+    def test_global_log_search_requires_only_exact_diagnostic_filters(self):
+        query = _build_dataprime_query("*", "request-123", "")
+        self.assertNotIn("$l.subsystemname", query)
+        self.assertIn("$d ~~ 'request-123'", query)
+
     def test_both_connections_defer_schemas_without_hiding_tools_by_query(self):
         team = AgentTeam.__new__(AgentTeam)
         query_tools = {
             f"query_coralogix_{env}_{kind}"
             for env in ("prod", "nonprod")
-            for kind in ("logs", "promql_instant", "promql_range")
+            for kind in ("logs", "trace", "promql_instant", "promql_range")
         }
         metadata_tools = {
             f"coralogix_{env}_{operation}"
@@ -85,6 +92,18 @@ class CoralogixAgentTests(unittest.TestCase):
                 {"service": "page-compositor-gql", "query_text": "timeout"}
             ),
             "nonprod logs",
+        )
+        self.assertEqual(
+            tools["query_coralogix_prod_trace"].invoke(
+                {"trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"}
+            ),
+            "prod trace",
+        )
+        self.assertEqual(
+            tools["query_coralogix_nonprod_trace"].invoke(
+                {"trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"}
+            ),
+            "nonprod trace",
         )
         clients["nonprod"].query_promql_instant.assert_not_called()
         clients["prod"].query_logs.assert_not_called()

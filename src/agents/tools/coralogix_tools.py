@@ -28,7 +28,10 @@ logger = logging.getLogger(__name__)
 class CoralogixLogQueryInput(BaseModel):
     service: str = Field(
         min_length=1,
-        description="Exact Coralogix subsystem/service name to search",
+        description=(
+            "Exact Coralogix subsystem/service name to search. Use `*` only for a "
+            "cross-application search with an exact diagnostic ID or text filter."
+        ),
     )
     entity_id: str = Field(
         default="",
@@ -47,6 +50,30 @@ class CoralogixLogQueryInput(BaseModel):
     end_time: str | None = Field(
         default=None,
         description="Optional ISO-8601 UTC end for a historical query; requires start_time",
+    )
+
+
+class CoralogixTraceQueryInput(BaseModel):
+    trace_id: str = Field(
+        min_length=12,
+        max_length=128,
+        description="Exact trace correlation ID; do not search with a partial or guessed ID",
+    )
+    minutes: int = Field(default=5, ge=1, le=60)
+    limit: int = Field(default=50, ge=1, le=100)
+    start_time: str | None = Field(
+        default=None,
+        description="Optional ISO-8601 UTC start for a historical query; requires end_time",
+    )
+    end_time: str | None = Field(
+        default=None,
+        description="Optional ISO-8601 UTC end for a historical query; requires start_time",
+    )
+    padding_hours: int = Field(
+        default=0,
+        ge=0,
+        le=24,
+        description="Optional bounded expansion around the requested trace window",
     )
 
 
@@ -107,13 +134,29 @@ def create_coralogix_tools(client) -> list[ToolDef]:  # noqa: C901
                 name=f"query_coralogix_{env_label}_logs",
                 description=(
                     f"Read {env_label} Coralogix logs. {environment_text} "
-                    "Any nonempty service name is accepted; use an exact Coralogix "
-                    "subsystem name to keep the query scoped. Use a bounded time window and an "
-                    "optional text or diagnostic ID filter. Without either filter, "
-                    "return recent logs for the service."
+                    "Use an exact Coralogix subsystem to scope the query. If the "
+                    "subsystem is unknown but an exact request/diagnostic ID is "
+                    "available, use service `*` for a bounded cross-application "
+                    "search. A cross-application search requires an exact ID or "
+                    "text filter; never run it unfiltered."
                 ),
                 func=client.query_logs,
                 args_schema=CoralogixLogQueryInput,
+                agent_roles=_SERVICE_AGENT_ROLES,
+            )
+        )
+        tools.append(
+            ToolDef(
+                name=f"query_coralogix_{env_label}_trace",
+                description=(
+                    f"Retrieve bounded log/span evidence for one exact trace ID from "
+                    f"{env_label} Coralogix. {environment_text} Use the request ID "
+                    "log query for request IDs; this tool is for exact trace IDs. "
+                    "Report an empty result as no matching trace records, not as a "
+                    "query failure."
+                ),
+                func=client.query_trace_logs,
+                args_schema=CoralogixTraceQueryInput,
                 agent_roles=_SERVICE_AGENT_ROLES,
             )
         )
