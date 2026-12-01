@@ -38,4 +38,8 @@ destination = root / ".local-certs" / "hive-ca-bundle.pem"
 destination.parent.mkdir(exist_ok=True)
 destination.write_bytes(Path(certifi.where()).read_bytes() + b"\n" + certificate)
 print("Created .local-certs/hive-ca-bundle.pem from existing trusted public CAs.")
-print("Set HIVE_CDN_CA_BUNDLE: .local-certs/hive-ca-bundle.pem in configs/default.yaml for local/Compose use.")
+print("For direct local runs, set REQUESTS_CA_BUNDLE=.local-certs/hive-ca-bundle.pem.")
+print(
+    "Set HIVE_CDN_CA_BUNDLE to the same path in configs/default.yaml for Hive requests."
+)
+print("Local Compose points verified requests at this bundle automatically.")

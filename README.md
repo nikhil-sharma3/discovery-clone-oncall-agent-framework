@@ -59,7 +59,7 @@ Use the playground Compose override to run an isolated pgvector database in a na
 podman compose -f compose.yaml -f compose.playground.yaml up -d
 ```
 
-Set `POSTGRES_PASSWORD` in `.env` before starting. The override bind-mounts the current source tree, so code and UI edits are picked up by rebuilding/restarting the agent container without baking local config into the image. If the local agent image does not exist yet, build it once with `podman compose build agent`. Open [http://localhost:8080/playground](http://localhost:8080/playground), review proposals at `/learnings/review`, and explore either graph at `/learnings/graph`. The local database uses the persistent `playground-learning-data` volume. Use `podman compose -f compose.yaml -f compose.playground.yaml down -v` only when you want to delete that volume and its data.
+Set `POSTGRES_PASSWORD` in `.env` before starting. If your network uses Zscaler TLS inspection, create the local trusted CA bundle first with `.venv/bin/python scripts/setup-hive-local-ca.py`; Compose uses it for verified outbound requests. The override bind-mounts the current source tree, so code and UI edits are picked up by rebuilding/restarting the agent container without baking local config into the image. If the local agent image does not exist yet, build it once with `podman compose build agent`. Open [http://localhost:8080/playground](http://localhost:8080/playground), review proposals at `/learnings/review`, and explore either graph at `/learnings/graph`. The local database uses the persistent `playground-learning-data` volume. Use `podman compose -f compose.yaml -f compose.playground.yaml down -v` only when you want to delete that volume and its data.
 
 ## Environment values
 

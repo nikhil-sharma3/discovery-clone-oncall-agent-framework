@@ -5,4 +5,6 @@ POSTGRES_PORT: 5432
 POSTGRES_DB: agent
 POSTGRES_USER: agent
 POSTGRES_SSL_MODE: disable
+HIVE_CDN_CA_BUNDLE: .local-certs/hive-ca-bundle.pem
+REQUESTS_CA_BUNDLE: .local-certs/hive-ca-bundle.pem
 HARNESS_CA_BUNDLE: .local-certs/hive-ca-bundle.pem
