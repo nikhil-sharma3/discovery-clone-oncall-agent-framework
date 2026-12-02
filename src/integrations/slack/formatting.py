@@ -3,6 +3,8 @@
 import re
 from datetime import datetime, timezone
 
+from src.agents.response_formatter import parse_response_envelope
+
 
 class SlackFormattingMixin:
     @staticmethod
@@ -23,13 +25,19 @@ class SlackFormattingMixin:
         )
 
     def _format_response(self, result: dict) -> str:
+        response = result.get("response", "No response")
+        envelope = (
+            parse_response_envelope(response) if isinstance(response, str) else None
+        )
+        if envelope and envelope["draft"].strip():
+            response = envelope["draft"].strip()
         if result.get("status") == "needs_clarification":
             return (
                 result.get("question")
-                or result.get("response")
+                or response
                 or "Which agent should handle this?"
             )
-        return self._markdown_to_mrkdwn(result.get("response", "No response"))
+        return self._markdown_to_mrkdwn(response)
 
     @staticmethod
     def _split_markdown_table_row(line: str) -> list[str]:
