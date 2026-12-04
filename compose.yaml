@@ -26,6 +26,7 @@ services:
       context: .
       dockerfile: Dockerfile.local
     environment:
+      AGENT_TEAM_CONTEXT_DIR: ${AGENT_TEAM_CONTEXT_DIR:-/app/src/agents/context}
       CORE_ONCALL_AGENT_DB_PASSWORD: ${CORE_ONCALL_AGENT_DB_PASSWORD:-${POSTGRES_PASSWORD:-}}
       BIFROST_LLM_API_KEY: ${BIFROST_LLM_API_KEY:-}
       BIFROST_ROVO_MCP_JIRA_API_KEY: ${BIFROST_ROVO_MCP_JIRA_API_KEY:-${BIFROST_ROVO_MCP_API_KEY:-}}
@@ -73,7 +74,7 @@ services:
     - repository-cache:/app/repository-cache
     - ./configs/default.yaml:/app/configs/default.yaml:ro,z
     tmpfs:
-    - /work:rw,noexec,nosuid,nodev,size=64m,uid=1001,gid=1001
+    - /work:rw,noexec,nosuid,nodev,size=64m,mode=0700
 volumes:
   postgres-data: null
   repository-cache: null

@@ -18,38 +18,122 @@ from prometheus_client import (
 disable_created_metrics()
 
 _SECONDS = (0.01, 0.05, 0.1, 0.5, 1, 5, 15, 30, 60, 180, 600)
-_PROVIDERS = {"github", "sourcebot", "harness", "eks", "rovo_jira", "rovo_confluence", "coralogix_prod", "coralogix_nonprod"}
-_TOKENS = (100, 1000, 5000, 10000, 25000, 50000, 100000, 250000, 500000, 1000000, 2000000)
+_PROVIDERS = {
+    "github",
+    "sourcebot",
+    "harness",
+    "eks",
+    "rovo_jira",
+    "rovo_confluence",
+    "coralogix_prod",
+    "coralogix_nonprod",
+}
+_TOKENS = (
+    100,
+    1000,
+    5000,
+    10000,
+    25000,
+    50000,
+    100000,
+    250000,
+    500000,
+    1000000,
+    2000000,
+)
 
-TOOL_CALLS = Counter("oncall_agent_tool_calls_total", "Executed agent tools", ["tool_name", "status"])
+TOOL_CALLS = Counter(
+    "oncall_agent_tool_calls_total", "Executed agent tools", ["tool_name", "status"]
+)
 TOOL_LATENCY = Histogram(
-    "oncall_agent_tool_latency_seconds", "Agent tool latency by fixed category", ["category"], buckets=_SECONDS
+    "oncall_agent_tool_latency_seconds",
+    "Agent tool latency by fixed category",
+    ["category"],
+    buckets=_SECONDS,
 )
 DB_CALLS = Counter("oncall_agent_db_calls_total", "Database calls", ["status"])
-DB_LATENCY = Histogram("oncall_agent_db_latency_seconds", "Database call latency", buckets=_SECONDS)
-API_CALLS = Counter("oncall_agent_api_calls_total", "Configured external API calls", ["tool_name", "status"])
-API_LATENCY = Histogram("oncall_agent_api_latency_seconds", "Configured external API latency", buckets=_SECONDS)
-QUERY_CALLS = Counter("oncall_agent_queries_total", "Finished investigations", ["status"])
-QUERY_IN_PROGRESS = Gauge("oncall_agent_queries_in_progress", "Currently running investigations")
-QUERY_LATENCY = Histogram("oncall_agent_query_duration_seconds", "Investigation duration", buckets=_SECONDS)
+DB_LATENCY = Histogram(
+    "oncall_agent_db_latency_seconds", "Database call latency", buckets=_SECONDS
+)
+API_CALLS = Counter(
+    "oncall_agent_api_calls_total",
+    "Configured external API calls",
+    ["tool_name", "status"],
+)
+API_LATENCY = Histogram(
+    "oncall_agent_api_latency_seconds",
+    "Configured external API latency",
+    buckets=_SECONDS,
+)
+QUERY_CALLS = Counter(
+    "oncall_agent_queries_total", "Finished investigations", ["status"]
+)
+QUERY_IN_PROGRESS = Gauge(
+    "oncall_agent_queries_in_progress", "Currently running investigations"
+)
+QUERY_LATENCY = Histogram(
+    "oncall_agent_query_duration_seconds", "Investigation duration", buckets=_SECONDS
+)
 QUERY_TOKENS = Histogram(
-    "oncall_agent_query_tokens", "Tokens per query; cache types are input subsets", ["type"], buckets=_TOKENS
+    "oncall_agent_query_tokens",
+    "Tokens per query; cache types are input subsets",
+    ["type"],
+    buckets=_TOKENS,
 )
-TOKENS = Counter("oncall_agent_tokens_total", "Query tokens; cache types are input subsets", ["type"])
-QUERY_ROUNDS = Histogram("oncall_agent_query_collaboration_rounds", "Rounds per query", buckets=(0, 1, 2, 3, 5, 10, 20, 50))
+TOKENS = Counter(
+    "oncall_agent_tokens_total", "Query tokens; cache types are input subsets", ["type"]
+)
+QUERY_ROUNDS = Histogram(
+    "oncall_agent_query_collaboration_rounds",
+    "Rounds per query",
+    buckets=(0, 1, 2, 3, 5, 10, 20, 50),
+)
 MCP_CALLS = Counter(
-    "oncall_agent_mcp_calls_total", "Actual MCP calls counted once at client boundary", ["provider", "tool_name", "status"]
+    "oncall_agent_mcp_calls_total",
+    "Actual MCP calls counted once at client boundary",
+    ["provider", "tool_name", "status"],
 )
-MCP_ERRORS = Counter("oncall_agent_mcp_errors_total", "MCP failure reasons aggregated by provider", ["provider", "reason"])
-MCP_LATENCY = Histogram("oncall_agent_mcp_duration_seconds", "Actual MCP call duration", ["provider"], buckets=_SECONDS)
-MCP_CONNECTED = Gauge("oncall_agent_mcp_connected", "MCP catalog connected; does not prove downstream login", ["provider"])
-MCP_TOOLS = Gauge("oncall_agent_mcp_available_tools", "Discovered approved MCP tool count", ["provider"])
-REPO_COUNT = Gauge("oncall_agent_repository_cache_repositories", "Repositories with/without cached snapshots", ["state"])
+MCP_ERRORS = Counter(
+    "oncall_agent_mcp_errors_total",
+    "MCP failure reasons aggregated by provider",
+    ["provider", "reason"],
+)
+MCP_LATENCY = Histogram(
+    "oncall_agent_mcp_duration_seconds",
+    "Actual MCP call duration",
+    ["provider"],
+    buckets=_SECONDS,
+)
+MCP_CONNECTED = Gauge(
+    "oncall_agent_mcp_connected",
+    "MCP catalog connected; does not prove downstream login",
+    ["provider"],
+)
+MCP_TOOLS = Gauge(
+    "oncall_agent_mcp_available_tools",
+    "Discovered approved MCP tool count",
+    ["provider"],
+)
+REPO_LAST_REFRESH = Gauge(
+    "oncall_agent_repository_cache_last_success_timestamp_seconds",
+    "Last verified refresh",
+    ["repository"],
+)
+REPO_COUNT = Gauge(
+    "oncall_agent_repository_cache_repositories",
+    "Repositories with/without cached snapshots",
+    ["state"],
+)
 REPO_REFRESH = Counter(
-    "oncall_agent_repository_cache_refresh_total", "Initial clone and subsequent fetch attempts", ["operation", "status"]
+    "oncall_agent_repository_cache_refresh_total",
+    "Initial clone and subsequent fetch attempts",
+    ["operation", "status"],
 )
 REPO_LATENCY = Histogram(
-    "oncall_agent_repository_cache_refresh_seconds", "Clone/fetch duration", ["operation"], buckets=_SECONDS
+    "oncall_agent_repository_cache_refresh_seconds",
+    "Clone/fetch duration",
+    ["operation"],
+    buckets=_SECONDS,
 )
 
 for _kind in ("input", "output", "cache_read", "cache_write"):
@@ -76,7 +160,17 @@ def _category(name: str) -> str:
         return "collaboration"
     if name.startswith("repository_"):
         return "repository"
-    if name.startswith(("github_", "sourcebot_", "harness_", "eks_", "rovo_", "coralogix_", "query_coralogix_")) or name in {
+    if name.startswith(
+        (
+            "github_",
+            "sourcebot_",
+            "harness_",
+            "eks_",
+            "rovo_",
+            "coralogix_",
+            "query_coralogix_",
+        )
+    ) or name in {
         "search_atlassian",
         "search_jira",
         "search_confluence",
@@ -126,17 +220,25 @@ def mcp_connection(provider: str, connected: bool, tools: int = 0):
     MCP_TOOLS.labels(provider).set(tools if connected else 0)
 
 
-async def call_mcp(session, name: str, arguments: dict, *, provider: str, timeout: float = 59):
+async def call_mcp(
+    session, name: str, arguments: dict, *, provider: str, timeout: float = 59
+):
     """Count actual calls once, including downstream login responses/timeouts."""
     started, status = time.monotonic(), "error"
     try:
-        result = await asyncio.wait_for(session.call_tool(name=name, arguments=arguments), timeout=timeout)
+        result = await asyncio.wait_for(
+            session.call_tool(name=name, arguments=arguments), timeout=timeout
+        )
         from src.integrations.mcp_auth import capture_authentication_failure
 
         auth_required = capture_authentication_failure(provider, result)
-        text = " ".join(str(getattr(item, "text", "")) for item in getattr(result, "content", [])).lower()
+        text = " ".join(
+            str(getattr(item, "text", "")) for item in getattr(result, "content", [])
+        ).lower()
         is_error = bool(getattr(result, "isError", False))
-        error_response = is_error or text.lstrip().startswith(("authentication required", "unauthorized", "error:"))
+        error_response = is_error or text.lstrip().startswith(
+            ("authentication required", "unauthorized", "error:")
+        )
         if auth_required:
             status = "auth_required"
         elif error_response and "tool has been removed" in text:
@@ -173,8 +275,13 @@ def repository_refresh(operation: str):
         REPO_LATENCY.labels(operation).observe(time.monotonic() - started)
 
 
-def repository_counts(ready: int, total: int):
-    REPO_COUNT.labels("ready").set(ready)
+def repository_last_refresh(repo: str, timestamp: float):
+    REPO_LAST_REFRESH.labels(repo).set(timestamp)
+
+
+def repository_counts(ready: int, total: int, stale: int = 0):
+    REPO_COUNT.labels("ready").set(ready - stale)
+    REPO_COUNT.labels("stale").set(stale)
     REPO_COUNT.labels("missing").set(max(0, total - ready))
 
 

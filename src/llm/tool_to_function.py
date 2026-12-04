@@ -9,7 +9,7 @@ from src.agents.research_policy import (
     knowledge_source_enabled,
 )
 from src.agents.runtime_scope import runtime_scope_error
-from src.agents.tool_selection import is_discovered_mcp_tool, mcp_provider_for_tool, select_mcp_tool_names
+from src.agents.tool_selection import mcp_provider_for_tool, select_mcp_tool_names
 from src.agents.tools.tool_def import ToolDef
 from src.llm.run_context import AgentRunContext
 from src.llm.tool_call_runtime import QuotaMap, invoke_tool
@@ -79,7 +79,7 @@ def to_function_tool(  # noqa: C901
     def is_enabled(ctx: RunContextWrapper[AgentRunContext], _agent) -> bool:
         if not knowledge_source_enabled(tool.name, ctx.context.request_state):
             return False
-        if tool_selection_scope is None or not is_discovered_mcp_tool(tool.name):
+        if tool_selection_scope is None or not tool.needs_discovery(tool_selection_scope):
             return True
         request_state = getattr(ctx.context, "request_state", {})
         if tool.name in request_state.get("_mcp_blocked_tools", set()):
@@ -121,6 +121,6 @@ def bind_tools(tools: list[ToolDef], *, quotas: QuotaMap | None = None, scope: s
     from src.llm.tool_catalog import create_tool_catalog
 
     bound = [to_function_tool(tool, quotas=quotas, tool_selection_scope=scope) for tool in tools]
-    if scope and any(is_discovered_mcp_tool(tool.name) for tool in tools):
+    if scope and any(tool.shared_read or tool.needs_discovery(scope) for tool in tools):
         bound.append(to_function_tool(create_tool_catalog(tools, scope)))
     return bound

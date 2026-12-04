@@ -1,0 +1,17 @@
+{
+  "description": "Read selected bundled PComp flow references without network calls: request_context, page_flow, space_flow, widget_flow, lazy_spaces, dynamic_layout (commons placeholder providers), start_and_actions (state machines/sub-controllers), binders_queries (plugins/mappers/UDFs), caching, resilience, fleets_deployment. Useful to CORE and other agents at PComp boundaries. Use for orientation; read exact known source directly.",
+  "intro": "Bundled PComp reference, reviewed 2026-11-10 against PComp, binders and commons source. This is not current runtime evidence. Verify revision-sensitive facts with the consumer's deployed source/dependency version and operational tools.",
+  "topics": {
+    "binders_queries": "binders_queries.md",
+    "caching": "caching.md",
+    "dynamic_layout": "dynamic_layout.md",
+    "fleets_deployment": "fleets_deployment.md",
+    "lazy_spaces": "lazy_spaces.md",
+    "page_flow": "page_flow.md",
+    "request_context": "request_context.md",
+    "resilience": "resilience.md",
+    "space_flow": "space_flow.md",
+    "start_and_actions": "start_and_actions.md",
+    "widget_flow": "widget_flow.md"
+  }
+}

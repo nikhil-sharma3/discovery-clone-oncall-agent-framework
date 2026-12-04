@@ -11,32 +11,30 @@ from pathlib import Path
 import certifi
 
 root = Path(__file__).resolve().parents[1]
-certificate = subprocess.run(
-    [
-        "security",
-        "find-certificate",
-        "-c",
-        "Zscaler Root CA",
-        "-p",
-        "/Library/Keychains/System.keychain",
-    ],
-    capture_output=True,
-    check=True,
-).stdout
-if not certificate.startswith(b"-----BEGIN CERTIFICATE-----"):
-    raise SystemExit("No installed Zscaler root certificate was found.")
-with tempfile.NamedTemporaryFile(suffix=".pem") as temp:
-    temp.write(certificate)
-    temp.flush()
-    # Verify against the Mac's existing trust settings before copying it.
-    subprocess.run(
-        ["security", "verify-cert", "-c", temp.name, "-p", "basic"],
-        capture_output=True,
-        check=True,
+certificates = []
+for name in ("Zscaler Root CA", "caadmin.netskope.com"):
+    found = subprocess.run(
+        ["security", "find-certificate", "-c", name, "-p"], capture_output=True
     )
+    if found.returncode == 44:  # errSecItemNotFound
+        continue
+    found.check_returncode()
+    with tempfile.NamedTemporaryFile(suffix=".pem") as temp:
+        temp.write(found.stdout)
+        temp.flush()
+        subprocess.run(
+            ["security", "verify-cert", "-c", temp.name, "-p", "basic"],
+            capture_output=True,
+            check=True,
+        )
+    certificates.append(found.stdout)
+if not certificates:
+    raise SystemExit("No trusted corporate proxy CA was found in the Mac keychains.")
 destination = root / ".local-certs" / "hive-ca-bundle.pem"
 destination.parent.mkdir(exist_ok=True)
-destination.write_bytes(Path(certifi.where()).read_bytes() + b"\n" + certificate)
+destination.write_bytes(
+    Path(certifi.where()).read_bytes() + b"\n" + b"\n".join(certificates)
+)
 print("Created .local-certs/hive-ca-bundle.pem from existing trusted public CAs.")
 print("For direct local runs, set REQUESTS_CA_BUNDLE=.local-certs/hive-ca-bundle.pem.")
 print(

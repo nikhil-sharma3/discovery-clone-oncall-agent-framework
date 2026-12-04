@@ -1,0 +1,13 @@
+{
+  "description": "Read selected GQL architecture references: query_flow, hive_schema, configuration, custom_plugins, resilience_metrics, deployment, debugging. Covers PComp/binder boundaries, Hive, file config, custom CB/cache and sidecar/standalone modes without an upstream Rust code tour.",
+  "intro": "Bundled GQL reference reviewed 2026-11-10. Source/customizations and EKS snapshots are version-sensitive; this is not current loaded-schema or runtime proof.",
+  "topics": {
+    "configuration": "configuration.md",
+    "custom_plugins": "custom_plugins.md",
+    "debugging": "debugging.md",
+    "deployment": "deployment.md",
+    "hive_schema": "hive_schema.md",
+    "query_flow": "query_flow.md",
+    "resilience_metrics": "resilience_metrics.md"
+  }
+}

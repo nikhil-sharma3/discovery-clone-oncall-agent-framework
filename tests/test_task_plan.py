@@ -5,7 +5,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 from agents import Agent
-from src.agents.agent_context import AgentContext
+from agents.tool_context import ToolContext
+from src.agents.agent_context import AgentContext, planned_task_id
 from src.agents.agent_routing_config import CORE_PLANNING_PROMPT, SERVICE_AGENT_PROMPTS
 from src.agents.collaboration import guarded_delegation
 from src.agents.core_coordinator import CoreCoordinator
@@ -285,6 +286,31 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
             )
         )
 
+    async def test_redirect_does_not_retry_superseded_provider(self):
+        ctx = self.context()
+        calls = []
+
+        async def investigate(*_):
+            calls.append(True)
+            ctx.request_state["_core_peer_guidance"] = {
+                "d": {"next_check": "Review the configuration file"}
+            }
+            return "Configuration reviewed"
+
+        result = await _execute_plan(
+            ctx,
+            TaskPlan(
+                (AgentTask("d", "deployment", "Check Harness deployment history"),)
+            ),
+            agents={"deployment": fake_agent(investigate)},
+            config=SimpleNamespace(
+                core_max_parallel_agents=1, collaboration_max_rounds=0
+            ),
+        )
+        self.assertIn("Configuration reviewed", result)
+        self.assertEqual(len(calls), 1)
+        self.assertNotIn("Required source evidence was not obtained", result)
+
     async def test_failed_required_provider_is_reported_without_repeating_the_read(
         self,
     ):
@@ -427,6 +453,51 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("SDK findings", result)
         self.assertFalse(ctx.request_state["_active_agent_roles"])
 
+    async def test_concurrent_tasks_cannot_satisfy_each_others_checks(self):
+        ctx = self.context()
+        deployment_started = asyncio.Event()
+        peer_finished = asyncio.Event()
+        attempts = []
+
+        async def deployment(wrapper, args):
+            attempts.append(args)
+            deployment_started.set()
+            await peer_finished.wait()
+            if len(attempts) == 2:
+                wrapper.context.tool_calls_log.append(
+                    {"tool": "eks_filter_resources", "output": "live image"}
+                )
+                wrapper.context.tool_calls_log.append(
+                    {"tool": "eks_filter_resources", "output": "Error: Secret excluded"}
+                )
+            return "deployment result"
+
+        async def peer(wrapper, args):
+            await deployment_started.wait()
+            wrapper.context.tool_calls_log.append(
+                {"tool": "eks_filter_resources", "output": "other workload"}
+            )
+            peer_finished.set()
+            return "other result"
+
+        await _execute_plan(
+            ctx,
+            TaskPlan(
+                (
+                    AgentTask("d", "deployment", "Inspect live workload"),
+                    AgentTask("p", "pcomp", "Inspect config"),
+                )
+            ),
+            agents={"deployment": fake_agent(deployment), "pcomp": fake_agent(peer)},
+            config=SimpleNamespace(
+                core_max_parallel_agents=2, collaboration_max_rounds=0
+            ),
+        )
+        self.assertEqual(len(attempts), 2)
+        self.assertEqual(
+            [call["task_id"] for call in ctx.tool_calls_log], ["p", "d", "d"]
+        )
+
     async def test_concurrency_cap_is_enforced(self):
         running, peak = 0, 0
 
@@ -536,3 +607,176 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("auth_services task interrupted", result)
         self.assertFalse(ctx.request_state["_active_agent_roles"])
         self.assertNotIn("_planned_agent_roles", ctx.request_state)
+
+
+def test_progress_check_in_uses_plan_and_peer_evidence():
+    core = ServiceAgent.__new__(ServiceAgent)
+    core._agent = Agent(name="core", tools=[])
+    ctx = AgentContext("When did default traffic change?", "core")
+    ctx.tool_calls_log.append({"tool": "metric_query", "output": "RSS rose on Nov 2"})
+    plan = TaskPlan((AgentTask("t1", "deployment", "Identify the rollout"),))
+    review = core.progress_review_tool(ctx, plan)
+    result = "FINISH with the canary result and its scope."
+    token = planned_task_id.set("t1")
+    try:
+        with patch(
+            "src.agents.service_agent.run_agent_in_event_loop",
+            new_callable=AsyncMock,
+            return_value=result,
+        ) as run:
+            direction = asyncio.run(
+                review.on_invoke_tool(
+                    ToolContext(
+                        context=ctx,
+                        tool_name=review.name,
+                        tool_call_id="check-1",
+                        tool_arguments="{}",
+                    ),
+                    json.dumps(
+                        {
+                            "finding": "Only a canary ran",
+                            "proposed_next_check": "Trace commits",
+                        }
+                    ),
+                )
+            )
+    finally:
+        planned_task_id.reset(token)
+    assert direction == result
+    prompt = run.call_args.args[1]
+    assert all(
+        text in prompt
+        for text in (
+            ctx.query,
+            "Identify the rollout",
+            "RSS rose on Nov 2",
+            "Trace commits",
+        )
+    )
+    assert ctx.request_state["_core_finished_checks"] == {"t1"}
+    assert ctx.request_state["trace"][-1]["event"] == "core_progress_review"
+
+
+def test_core_can_steer_a_running_peer_after_agreeing_on_evidence():
+    from agents.run_config import ModelInputData
+    from src.llm.evidence_compaction import compact_model_input
+
+    core = ServiceAgent.__new__(ServiceAgent)
+    core._agent = Agent(name="core", tools=[])
+    ctx = AgentContext("Did memory change after the rollout?", "core")
+    ctx.request_state["_shared_findings"] = {
+        "items": {
+            "rollout": {
+                "id": "rollout",
+                "status": "supported",
+                "finding": "Default completed Nov 2",
+            },
+            "guess": {"id": "guess", "status": "open", "finding": "Unconfirmed date"},
+        }
+    }
+    plan = TaskPlan(
+        (
+            AgentTask("a", "deployment", "Find rollout"),
+            AgentTask("b", "coralogix", "Measure RSS"),
+        )
+    )
+    review = core.progress_review_tool(ctx, plan)
+    tool_ctx = ToolContext(
+        context=ctx, tool_name=review.name, tool_call_id="check", tool_arguments="{}"
+    )
+
+    async def reviewer(agent, *args, **kwargs):
+        steer = next(tool for tool in agent.tools if tool.name == "steer_teammate")
+        for key, direction in (
+            ("guess", "Unconfirmed date"),
+            ("rollout", "Superseded comparison"),
+            ("rollout", "Compare RSS across the default stage"),
+        ):
+            await steer.on_invoke_tool(
+                tool_ctx,
+                json.dumps(
+                    {
+                        "target_task": "b",
+                        "finding_id": key,
+                        "next_check": direction,
+                    }
+                ),
+            )
+        return "Finish recording the rollout."
+
+    token = planned_task_id.set("a")
+    try:
+        with patch(
+            "src.agents.service_agent.run_agent_in_event_loop", side_effect=reviewer
+        ):
+            asyncio.run(
+                review.on_invoke_tool(
+                    tool_ctx,
+                    json.dumps(
+                        {
+                            "finding": "Default completed",
+                            "proposed_next_check": "finish",
+                        }
+                    ),
+                )
+            )
+        data = SimpleNamespace(
+            context=ctx,
+            agent=Agent(name="coralogix"),
+            model_data=ModelInputData(input=[], instructions="original"),
+        )
+        assert compact_model_input(data) is data.model_data
+        planned_task_id.set("b")
+        result = compact_model_input(data)
+        assert "Default completed Nov 2" in result.instructions
+        assert "Compare RSS across the default stage" in result.instructions
+        assert "Unconfirmed date" not in result.instructions
+        assert "Superseded comparison" not in result.instructions
+        compact_model_input(data)
+        trace = ctx.request_state["trace"]
+        assert sum(e["event"] == "core_direction_delivered" for e in trace) == 1
+    finally:
+        planned_task_id.reset(token)
+
+
+def test_first_supported_publication_reaches_core_once_while_peer_is_active():
+    from agents import function_tool
+
+    @function_tool
+    async def update_shared_findings() -> str:
+        """Publish the fixture finding."""
+        return '{"updated_findings":["event"]}'
+
+    agent = ServiceAgent.__new__(ServiceAgent)
+    agent._agent_key = "deployment"
+    agent._agent = Agent(name="deployment", tools=[update_shared_findings])
+    review = SimpleNamespace(
+        on_invoke_tool=AsyncMock(return_value="Compare both sides")
+    )
+    ctx = AgentContext("Did memory rise?", "deployment", progress_review_tool=review)
+    item = {
+        "id": "event",
+        "status": "supported",
+        "updated_by": "deployment",
+        "finding": "Full rollout completed",
+        "evidence_tools": ["history"],
+    }
+    ctx.request_state["_shared_findings"] = {"items": {"event": item}}
+    tool = agent._planned_tools(ctx)[0]
+    context = ToolContext(
+        context=ctx, tool_name=tool.name, tool_call_id="write", tool_arguments="{}"
+    )
+    token = planned_task_id.set("history")
+    try:
+        asyncio.run(tool.on_invoke_tool(context, "{}"))
+        review.on_invoke_tool.assert_not_awaited()
+        ctx.request_state["_active_agent_roles"] = {"deployment", "coralogix"}
+        item["status"] = "open"
+        asyncio.run(tool.on_invoke_tool(context, "{}"))
+        review.on_invoke_tool.assert_not_awaited()
+        item["status"] = "supported"
+        assert "Compare both sides" in asyncio.run(tool.on_invoke_tool(context, "{}"))
+        asyncio.run(tool.on_invoke_tool(context, "{}"))
+        review.on_invoke_tool.assert_awaited_once()
+    finally:
+        planned_task_id.reset(token)

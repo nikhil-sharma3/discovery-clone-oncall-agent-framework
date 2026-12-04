@@ -46,12 +46,20 @@ ANSWER_STYLE = (
     "State each fact or limitation once. If nothing is established, give a short "
     "explanation; do not add a table repeating Unknown/Unverified. Omit generic "
     "headings, investigation narration, repeated disclaimers and internal verification "
-    "feedback. Cite key evidence with short links; put an execution ID in the link "
+    "feedback. Tool/function names and tool-call logs are internal metadata, not "
+    "user-facing citations: never list raw tool names (for example, in an `Evidence:` "
+    "line). Describe evidence in plain language, add a human-readable source link only "
+    "when useful, and omit a source list when no such citation is available. If the "
+    "user explicitly asks which tools were used, answer that directly. Cite key evidence "
+    "with short links; put an execution ID in the link "
     "rather than listing every inspected run and timestamp. Preserve partial findings; "
     "attach uncertainty only to the affected target or claim."
 )
 
-SHARED_VERIFICATION_RULES = SOURCE_FRESHNESS_RULES + "\n\n" + """\
+SHARED_VERIFICATION_RULES = (
+    SOURCE_FRESHNESS_RULES
+    + "\n\n"
+    + """\
 Assess whether the draft answers the ORIGINAL question, using the evidence checklist
 and supplied tool results. Review existing evidence first. When a material gap remains
 and research budget/rounds allow, use the shared discovered tool catalogue to make a
@@ -119,6 +127,7 @@ Reply only as JSON: {"is_correct": true/false,
 "issues": ["material gap or correction"],
 "next_investigations": ["specific tool read"], "summary": "brief assessment"}.
 """
+)
 
 CORRECTION_TEMPLATE = (
     """\
@@ -142,4 +151,6 @@ def strip_tool_limits(text: str) -> str:
         return text
     if not _TOOL_LIMITS_RE.search(text):
         return text
-    return _TOOL_LIMITS_RE.sub("", text).rstrip() + ("\n" if text.endswith("\n") else "")
+    return _TOOL_LIMITS_RE.sub("", text).rstrip() + (
+        "\n" if text.endswith("\n") else ""
+    )

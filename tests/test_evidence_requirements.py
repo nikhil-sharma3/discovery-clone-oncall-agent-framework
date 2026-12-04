@@ -15,6 +15,15 @@ class EvidenceRequirementTests(unittest.TestCase):
         )
         self.assertEqual(required_evidence_providers(task, "coralogix"), {"coralogix"})
 
+    def test_flag_discovery_does_not_establish_targeting(self):
+        task = "Check the flag targeting for this device"
+        required = required_evidence_providers(task, "launchdarkly")
+        self.assertEqual(required, {"launchdarkly"})
+        calls = [{"tool": "ld_list_flags", "output": "found"}]
+        self.assertEqual(missing_evidence_providers(calls, required, task), required)
+        calls.append({"tool": "ld_get_flag", "output": "flag configuration"})
+        self.assertFalse(missing_evidence_providers(calls, required, task))
+
     def test_explicit_eks_request_is_required(self):
         task = (
             "Use EKS to inspect the live Kubernetes workload in the production cluster."
@@ -50,6 +59,12 @@ class EvidenceRequirementTests(unittest.TestCase):
             "Include workload/pod coverage and image-to-commit identity if available."
         )
         self.assertEqual(required_evidence_providers(task, "deployment"), {"eks"})
+
+    def test_historical_image_and_previous_revision_do_not_require_current_cluster_state(
+        self,
+    ):
+        query = "Check deployment history for the Kubernetes workload, including the deployed image/commit and prior revision."
+        self.assertEqual(required_evidence_providers(query, "deployment"), {"harness"})
 
     def test_current_deployed_version_wording_does_not_imply_harness(self):
         task = "What is the current deployed version and readiness of this workload?"

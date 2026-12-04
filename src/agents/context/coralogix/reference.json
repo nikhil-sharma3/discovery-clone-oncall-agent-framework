@@ -1,0 +1,11 @@
+{
+  "description": "Read selected telemetry references: dashboards, labels (datacenter/cluster, service/fleet/pod/container, logs), queries (PromQL examples), topology (shared deployment cluster and fleet map). No network calls; not live evidence.",
+  "intro": "Bundled telemetry reference, not live evidence. Verify changing labels and queries with current sources.",
+  "topics": {
+    "dashboards": "dashboards.md",
+    "labels": "labels.md",
+    "queries": "queries.md",
+    "topology": "topology.md"
+  },
+  "max_topics": 2
+}

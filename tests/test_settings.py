@@ -40,11 +40,12 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(config.agent_max_turns, 32)
         self.assertEqual(config.github_pat, "secret-from-env")
 
-    def test_investigation_budget_defaults_to_two_million_tokens(self):
+    def test_investigation_budgets_use_requested_defaults(self):
         (self.root / "default.yaml").write_text("")
         with patch.dict(os.environ, {}, clear=True):
             config = Config.load()
-        self.assertEqual(config.investigation_max_input_tokens, 2_000_000)
+        self.assertEqual(config.investigation_max_input_tokens, 1_000_000)
+        self.assertEqual(config.core_collation_max_input_tokens, 500_000)
 
     def test_secret_keys_are_rejected_even_when_empty(self):
         for key in [

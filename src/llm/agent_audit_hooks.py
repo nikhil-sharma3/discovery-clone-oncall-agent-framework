@@ -5,8 +5,10 @@ from __future__ import annotations
 import inspect
 import json
 import logging
+import time
 
 from agents import RunHooks
+from src.agents.agent_context import planned_task_id
 from src.llm.progress import report_progress
 from src.llm.run_context import AgentRunContext
 from src.services.llm.token_tracker import capture_debug_value, get_token_tracker
@@ -70,7 +72,7 @@ class LLMUsageAuditHooks(RunHooks):
             for entry in run_context.tool_calls_log[
                 run_context.audit_tool_log_offset : current_offset
             ]
-            if isinstance(entry, dict) and not entry.get("internal")
+            if isinstance(entry, dict) and not entry.get("internal") and entry.get("task_id") == planned_task_id.get()
         ]
         if run_context.audit_prev_request is not None:
             run_context.audit_prev_request["tools_called"] = [
@@ -105,6 +107,9 @@ class LLMUsageAuditHooks(RunHooks):
             status="started",
         )
         run_context.audit_current_request = tracker.llm_requests[-1]
+        run_context.audit_started = time.monotonic()
+        if task_id := planned_task_id.get():
+            run_context.audit_current_request["task_id"] = task_id
 
     @staticmethod
     async def _available_tools(context, agent, run_context) -> list[dict]:  # noqa: C901
@@ -169,6 +174,8 @@ class LLMUsageAuditHooks(RunHooks):
                 "tools_called": [],
             }
             tracker.llm_requests.append(pending_entry)
+        if run_context.audit_started is not None:
+            pending_entry["duration_ms"] = round((time.monotonic() - run_context.audit_started) * 1000)
         pending_entry.update(
             {
                 "response_id": getattr(response, "response_id", None),

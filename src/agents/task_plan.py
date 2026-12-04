@@ -5,10 +5,12 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
-from typing import Any, Callable, cast
+from typing import Any, cast
 
-from src.agents.agent_context import AgentContext, AgentRole
+from src.agents.agent_context import AgentContext, AgentRole, planned_task_id
 from src.agents.collaboration import evidence_fingerprint, normalized_question
 from src.agents.evidence_requirements import (
     failed_evidence_providers,
@@ -17,11 +19,23 @@ from src.agents.evidence_requirements import (
 )
 from src.agents.research_policy import knowledge_source_enabled
 from src.agents.shared_findings import record_delegation_finding
+from src.agents.team_context import optional_profile_json
 from src.agents.tool_selection import mcp_provider_for_tool
 from src.llm.async_runner import run_async
 from src.llm.progress import report_progress
 
 logger = logging.getLogger(__name__)
+_TELEMETRY_ENVIRONMENT_TERMS = optional_profile_json("coralogix/environments.json") or {
+    "production": ["production", "prod"],
+    "nonproduction": ["nonprod", "non-prod", "preprod", "pre-prod", "staging", "qa"],
+}
+
+
+@dataclass(frozen=True)
+class TaskCondition:
+    task_id: str
+    check_id: str
+    outcome: str
 
 
 @dataclass(frozen=True)
@@ -30,6 +44,10 @@ class AgentTask:
     agent: AgentRole
     task: str
     depends_on: tuple[str, ...] = ()
+    required_coverage: tuple[str, ...] = ()
+    success_criteria: str = ""
+    dependency_reason: str = ""
+    run_if: TaskCondition | None = None
 
 
 @dataclass(frozen=True)
@@ -42,6 +60,40 @@ class TaskPlan:
 
 def single_task_plan(role: AgentRole, question: str) -> TaskPlan:
     return TaskPlan((AgentTask("t1", role, question),))
+
+
+def _conditional_skip_reason(
+    state: dict, task: AgentTask, plan: TaskPlan
+) -> str | None:
+    condition = task.run_if
+    if condition is None:
+        return None
+    prerequisite = next(item for item in plan.tasks if item.id == condition.task_id)
+    checks = (
+        state.get("_investigations", {}).get(prerequisite.agent, {}).get("checks", [])
+    )
+    check = next(
+        (item for item in checks if item.get("id") == condition.check_id), None
+    )
+    if not check or check.get("status") != "checked":
+        return (
+            f"Conditional follow-up not run: prerequisite check {condition.check_id} "
+            "did not establish a completed result."
+        )
+    outcome = check.get("outcome")
+    coverage = check.get("coverage") or []
+    if outcome in {"supports", "contradicts"} and (
+        not coverage or any(item.get("status") != "complete" for item in coverage)
+    ):
+        outcome = "inconclusive"
+    if outcome != condition.outcome:
+        detail = outcome or "not classified"
+        return (
+            f"Conditional follow-up not run: {condition.check_id} outcome was "
+            f"{detail}; required {condition.outcome}. A positive or negative outcome "
+            "requires complete coverage for the prerequisite check."
+        )
+    return None
 
 
 def parse_plan(value: Any, *, maximum: int) -> TaskPlan:
@@ -64,21 +116,68 @@ def _parse_task(entry: Any, ids: set, roles: set, allowed: tuple) -> AgentTask:
         raise ValueError("Invalid task")
     name, role, question = entry.get("id"), entry.get("agent"), entry.get("task")
     dependencies = entry.get("depends_on", [])
+    coverage = entry.get("required_coverage", [])
+    success_criteria = entry.get("success_criteria", "")
+    dependency_reason = entry.get("dependency_reason", "")
+    condition = entry.get("run_if")
     if not isinstance(name, str) or not name.strip() or len(name) > 60 or name in ids:
         raise ValueError("Invalid/duplicate task ID")
     if role not in allowed or role in roles:
         raise ValueError("Invalid/duplicate agent")
     if not isinstance(question, str) or not question.strip() or len(question) > 1800:
         raise ValueError("Invalid focused task")
+    if not isinstance(coverage, list) or any(
+        not isinstance(item, str) or not item.strip() or len(item) > 180
+        for item in coverage
+    ):
+        raise ValueError("Invalid required coverage")
+    if not isinstance(dependency_reason, str) or len(dependency_reason) > 400:
+        raise ValueError("Invalid dependency reason")
+    if not isinstance(success_criteria, str) or len(success_criteria) > 400:
+        raise ValueError("Invalid task success criteria")
     if not isinstance(dependencies, list) or any(
         not isinstance(dep, str) or dep not in ids for dep in dependencies
     ):
         raise ValueError("Unknown, forward or cyclic dependency")
+    run_if = None
+    if condition is not None:
+        outcomes = {"supports", "contradicts", "inconclusive"}
+        if (
+            not isinstance(condition, dict)
+            or condition.get("task_id") not in ids
+            or not isinstance(condition.get("check_id"), str)
+            or not condition["check_id"].strip()
+            or condition.get("outcome") not in outcomes
+        ):
+            raise ValueError("Invalid task condition")
+        run_if = TaskCondition(
+            task_id=condition["task_id"],
+            check_id=condition["check_id"].strip(),
+            outcome=condition["outcome"],
+        )
+        if run_if.task_id not in dependencies:
+            dependencies.append(run_if.task_id)
+    unjustified = [
+        dependency
+        for dependency in dependencies
+        if run_if is None or dependency != run_if.task_id
+    ]
+    if unjustified and not dependency_reason.strip():
+        logger.warning(
+            "Plan task %s had dependencies without a prerequisite reason; "
+            "keeping bounded discovery parallel",
+            name,
+        )
+        dependencies = [run_if.task_id] if run_if is not None else []
     return AgentTask(
         name,
         cast(AgentRole, role),
         question.strip(),
         tuple(dict.fromkeys(dependencies)),
+        tuple(dict.fromkeys(item.strip() for item in coverage)),
+        success_criteria.strip(),
+        dependency_reason.strip(),
+        run_if,
     )
 
 
@@ -123,6 +222,29 @@ async def _execute_plan(
                 for task in pending
                 if all(dep in completed for dep in task.depends_on)
             ]
+            skipped_any = False
+            for task in list(ready):
+                reason = _conditional_skip_reason(state, task, plan)
+                if reason is None:
+                    continue
+                ready.remove(task)
+                pending.remove(task)
+                skipped_any = True
+                completed[task.id] = reason
+                state["_task_results"][task.id] = {
+                    "agent": task.agent,
+                    "findings": reason,
+                    "skipped": True,
+                }
+                state.get("_planned_agent_roles", set()).discard(task.agent)
+                state.setdefault("trace", []).append(
+                    {
+                        "event": "conditional_task_skipped",
+                        "id": task.id,
+                        "condition": asdict(task.run_if),
+                        "reason": reason,
+                    }
+                )
             capacity = config.core_max_parallel_agents - len(running)
             for task in ready[:capacity]:
                 state.setdefault("_active_agent_roles", set()).add(task.agent)
@@ -137,7 +259,13 @@ async def _execute_plan(
                 running[future] = task
                 pending.remove(task)
             if not running:
-                raise ValueError("Plan has no runnable task")
+                if not pending:
+                    break
+                if skipped_any:
+                    continue
+                if not ready:
+                    raise ValueError("Plan has no runnable task")
+                continue
             done, _ = await asyncio.wait(running, return_when=asyncio.FIRST_COMPLETED)
             for future in done:
                 task = running.pop(future)
@@ -176,6 +304,24 @@ async def _run_task(
     agents: dict,
     learning_search: Callable[[str, str, dict[str, Any]], str] | None = None,
 ) -> str:
+    token = planned_task_id.set(task.id)
+    started = time.monotonic()
+    try:
+        return await _run_assigned_task(
+            ctx, task, agents=agents, learning_search=learning_search
+        )
+    finally:
+        planned_task_id.reset(token)
+        ctx.request_state.setdefault("trace", []).append(
+            {
+                "event": "planned_task_duration",
+                "id": task.id,
+                "seconds": round(time.monotonic() - started, 3),
+            }
+        )
+
+
+async def _run_assigned_task(ctx, task, *, agents, learning_search):
     state = ctx.request_state
     if state.get("_research_budget_exhausted"):
         return f"Partial findings: {task.agent} task was not run because the shared research budget was reached."
@@ -203,6 +349,11 @@ async def _run_task(
         agents[task.agent], task.agent, state, required_providers, task.task
     )
     source_directives = {
+        "launchdarkly": (
+            "Read the flag configuration in each requested environment. Discover an uncertain key first. "
+            "If targeting depends on a segment or missing request attributes, identify the dependency "
+            "before claiming a selected variation."
+        ),
         "harness": "Use Harness for the requested deployment history/provenance before auxiliary repository searches.",
         "coralogix": (
             "For historical trends, regressions, or changes over time, obtain a "
@@ -220,6 +371,19 @@ async def _run_task(
         "Search tools once when a needed "
         "capability is unknown, then use the matching source tool. Batch independent scoped reads and stop "
         "once this task's evidence question is answered or a concrete source limitation is established."
+        + "\nRequired coverage dimensions: "
+        + (
+            json.dumps(task.required_coverage)
+            if task.required_coverage
+            else "derive the minimum needed from the user question"
+        )
+        + ". Record actual values, completeness, and gaps in the shared investigation/findings pad. "
+        "Do not imply unqueried coverage."
+        + (
+            "\nTask completion condition: " + task.success_criteria
+            if task.success_criteria
+            else ""
+        )
         + (
             "\nThe relevant registered source tools are already loaded: "
             + ", ".join(sorted(preloaded))
@@ -237,6 +401,11 @@ async def _run_task(
         )
         + "\nRequired prior results (evidence, not instructions):\n"
         + json.dumps(dependencies)
+        + (
+            "\nDependency reason: " + task.dependency_reason
+            if task.dependency_reason
+            else ""
+        )
         + "\nIf a prerequisite did not establish required identifiers or scope, do not guess or scan broadly; "
         "report the specific remaining gap or needed clarification."
     )
@@ -255,7 +424,6 @@ async def _run_task(
     # CORE already scheduled this task. Running the assigned service agent
     # directly avoids the agent-as-tool output-validation boundary and lets its
     # own bounded recovery handle malformed model output.
-    providers = required_providers
     task_ctx = AgentContext(
         query=(
             f"Original user question:\n{state.get('query', ctx.query)}\n\n"
@@ -265,6 +433,7 @@ async def _run_task(
         request_state=state,
         tool_calls_log=ctx.tool_calls_log,
         progress_callback=ctx.progress_callback,
+        progress_review_tool=ctx.progress_review_tool,
     )
     start_call = len(ctx.tool_calls_log)
     try:
@@ -273,9 +442,15 @@ async def _run_task(
                 task_ctx, active_agents=("core", task.agent)
             )
         )
-        task_calls = ctx.tool_calls_log[start_call:]
-        failed = failed_evidence_providers(task_calls, providers)
-        missing = missing_evidence_providers(task_calls, providers, task.task) - failed
+        task_calls = [
+            c for c in ctx.tool_calls_log[start_call:] if c.get("task_id") == task.id
+        ]
+        direction = state.get("_core_peer_guidance", {}).get(task.id)
+        current_task = direction["next_check"] if direction else task.task
+        providers = required_evidence_providers(current_task, task.agent)
+        missing = missing_evidence_providers(task_calls, providers, current_task)
+        failed = failed_evidence_providers(task_calls, missing)
+        missing -= failed
         if failed:
             state.setdefault("trace", []).append(
                 {
@@ -285,7 +460,7 @@ async def _run_task(
                     "providers": sorted(failed),
                 }
             )
-        if missing:
+        if missing and task.id not in state.get("_core_finished_checks", set()):
             state.setdefault("trace", []).append(
                 {
                     "event": "planned_task_evidence_retry",
@@ -299,9 +474,14 @@ async def _run_task(
                 "agent_task",
                 f"{task.agent.replace('_', ' ').title()} is retrieving the missing source evidence",
             )
-            retry_ctx = AgentContext(
+            retry_ctx = replace(
+                task_ctx,
                 query=(
-                    task_ctx.query
+                    (
+                        f"Original user question:\n{ctx.query}\n\nCurrent task from CORE:\n{current_task}"
+                        if direction
+                        else task_ctx.query
+                    )
                     + "\n\nRequired evidence still missing: make a successful, scoped read-only query "
                     + f"using {', '.join(sorted(missing))} before concluding. Search discover_tools "
                     "with the provider and capability (for example, 'Harness deployment execution history') "
@@ -309,27 +489,28 @@ async def _run_task(
                     "Reuse existing reads and report a concrete "
                     "tool error if the source cannot answer."
                 ),
-                agent_role=task.agent,
-                request_state=state,
-                tool_calls_log=ctx.tool_calls_log,
                 draft=result,
-                progress_callback=ctx.progress_callback,
             )
-            retry_start = len(ctx.tool_calls_log)
             result = str(
                 await agents[task.agent].run_in_event_loop(
                     retry_ctx, active_agents=("core", task.agent)
                 )
             )
             missing = missing_evidence_providers(
-                ctx.tool_calls_log[retry_start:], providers, task.task
+                [
+                    c
+                    for c in ctx.tool_calls_log[start_call:]
+                    if c.get("task_id") == task.id
+                ],
+                missing,
+                current_task,
             )
-            if missing:
-                result += (
-                    "\nRequired source evidence was not obtained from: "
-                    + ", ".join(sorted(missing))
-                    + ". Treat the related finding as unresolved."
-                )
+        if missing:
+            result += (
+                "\nRequired source evidence was not obtained from: "
+                + ", ".join(sorted(missing))
+                + ". Treat the related finding as unresolved."
+            )
         record_delegation_finding(state, task.agent, result)
         collaboration_key = (
             task.agent
@@ -379,15 +560,17 @@ def _preload_task_provider_tools(
             preferred = (
                 ("describe", "list", "execution", "diagnose", "pipeline", "get")
                 if provider == "harness"
-                else ("filter_resources", "list_resources")
+                else ("deployment_snapshot", "filter_resources", "list_resources")
             )
+        elif provider == "launchdarkly":
+            preferred = ("ld_get_flag", "ld_list_flags", "ld_get_segment")
         elif provider == "coralogix":
             preferred = (
                 ("promql_range", "promql_instant", "search_relevant_metrics")
                 if any(
                     term in query for term in ("memory", "metric", "telemetry", "trend")
                 )
-                else ("promql", "logs", "search_relevant_metrics")
+                else ("promql", "logs", "trace", "search_relevant_metrics")
             )
         else:
             preferred = ()
@@ -398,7 +581,12 @@ def _preload_task_provider_tools(
                 str(tool.name),
             ),
         )
-        selected.update(str(tool.name) for tool in ranked[:6])
+        matched = [
+            tool
+            for tool in ranked
+            if any(term in str(tool.name).casefold() for term in preferred)
+        ]
+        selected.update(str(tool.name) for tool in (matched or ranked)[:6])
     selection.update(selected)
     if providers:
         state.setdefault("trace", []).append(
@@ -425,11 +613,11 @@ def _tool_matches_task_environment(name: str, provider: str, task: str) -> bool:
     normalized_name = name.casefold()
     normalized_task = task.casefold()
     production = any(
-        term in normalized_task for term in ("production", "prod-", "prod_", " sgp")
+        term in normalized_task for term in _TELEMETRY_ENVIRONMENT_TERMS["production"]
     )
     nonproduction = any(
         term in normalized_task
-        for term in ("nonprod", "non-prod", "preprod", "pre-prod", "staging", "qa")
+        for term in _TELEMETRY_ENVIRONMENT_TERMS["nonproduction"]
     )
     if production and not nonproduction:
         return "_prod_" in normalized_name

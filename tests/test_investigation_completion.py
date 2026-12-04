@@ -341,6 +341,44 @@ class CompactionTests(unittest.TestCase):
         )
         self.assertLess(len(json.dumps(result.input)), len(json.dumps(items)) * 0.8)
 
+    def test_budget_pressure_pages_history_and_keeps_user_constraints(self):
+        from src.agents.thread_context import build_thread_query
+
+        query = build_thread_query(
+            "Which cell?",
+            [
+                "[user]: Include QA",
+                "[assistant]: " + "x" * 30000 + " old-revision",
+                "[user]: Include SGP too",
+                "[assistant]: Latest partial result",
+            ],
+        )
+        state = {
+            "query": query,
+            "_investigation_max_input_tokens": 100000,
+            "_investigation_budget_reserved_input_tokens": 60000,
+        }
+        data = SimpleNamespace(
+            context=AgentRunContext(request_state=state),
+            agent=SimpleNamespace(
+                tools=[SimpleNamespace(name="read_investigation_evidence")]
+            ),
+            model_data=ModelInputData(
+                input=[{"role": "user", "content": query}], instructions=""
+            ),
+        )
+        content = compact_model_input(data).input[0]["content"]
+        for required in (
+            "Include QA",
+            "Include SGP too",
+            "Latest partial result",
+            "Which cell?",
+        ):
+            self.assertIn(required, content)
+        self.assertNotIn("old-revision", content)
+        (key,) = state["_evidence_outputs"]
+        self.assertIn("old-revision", evidence_slice(state, key, "old-revision"))
+
     def test_no_compaction_without_cache_reader_or_for_small_context(self):
         for output, reader in (("small", True), ("x" * 50000, False)):
             data = SimpleNamespace(
@@ -416,6 +454,54 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(events, ["plan", "investigate", "collate", "format"])
         self.assertEqual(result["response"], "formatted findings")
         self.assertEqual(result["task_plan"]["tasks"][0]["agent"], "pcomp")
+
+    def test_snapshot_reads_do_not_append_inventory_to_the_response(self):
+        def investigate(ctx):
+            for cluster, tag in (("qa", "old"), ("pp", "new")):
+                ctx.tool_calls_log.append(
+                    {
+                        "tool": "eks_deployment_snapshot",
+                        "input": {
+                            "cluster_name": cluster,
+                            "namespace": "hs-core",
+                            "workload_prefix": "pc",
+                        },
+                        "output": json.dumps(
+                            {
+                                "cluster": cluster,
+                                "namespace": "hs-core",
+                                "complete": True,
+                                "deployments": [
+                                    {
+                                        "workload": "pc",
+                                        "ready": 1,
+                                        "desired": 1,
+                                        "images": [
+                                            {"name": "main", "image": f"pc:{tag}"}
+                                        ],
+                                    }
+                                ],
+                            }
+                        ),
+                    }
+                )
+            return "Human deployer unresolved."
+
+        for collate_error in (None, RuntimeError("synthesis failed")):
+            with self.subTest(collate_error=collate_error):
+                orchestrator = self.orchestrator(
+                    SimpleNamespace(run=Mock(side_effect=investigate)), None
+                )
+                if collate_error:
+                    orchestrator._core.collate.side_effect = collate_error
+                answer = orchestrator._process_query(
+                    "What is deployed across QA and PP and by whom?"
+                ).to_dict()["response"]
+                if collate_error:
+                    self.assertIn("try again", answer)
+                    self.assertNotIn("pc:new", answer)
+                else:
+                    self.assertEqual(answer, "Human deployer unresolved.")
 
     def test_core_collates_without_a_separate_verification_pass(self):
         calls = []
@@ -640,7 +726,7 @@ class SharedFindingsTests(unittest.TestCase):
                                 "Repository search located the key builder",
                                 "The builder appends widget ID",
                             ],
-                            "evidence_tools": ["repository_search"],
+                            "evidence_tools": ["repository_search", "epoch_to_time"],
                             "sources": ["hs-core-page-compositor/cache/key.go"],
                         }
                     ]
@@ -651,6 +737,7 @@ class SharedFindingsTests(unittest.TestCase):
             visible = tools["read_shared_findings"].invoke({})
             self.assertIn("The cache key includes the widget ID", visible)
             self.assertIn("repository_search", visible)
+            self.assertNotIn("epoch_to_time", visible)
             self.assertIn(
                 "The builder appends widget ID",
                 format_shared_findings(run.request_state),
@@ -783,7 +870,8 @@ class BudgetTests(unittest.TestCase):
                 "_investigation_max_input_tokens": 400000,
                 "_research_budget_exhausted": True,
                 "_core_collating": True,
-            }
+            },
+            active_agents=("core",),
         )
         token = current_request_context.set(run)
         try:

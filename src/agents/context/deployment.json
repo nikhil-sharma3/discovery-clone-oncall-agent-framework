@@ -1,0 +1,8 @@
+{
+  "harness_repository": "hotstar/harness-ng-projects",
+  "cluster_regions": {
+    "apse1": "ap-southeast-1",
+    "aps1": "ap-south-1",
+    "euw1": "eu-west-1"
+  }
+}

@@ -1,3 +1,5 @@
+Layout scope includes Layout Service, LS Nginx and its Retool workflows, queries, and page/widget/space configuration.
+
 Layout Service architecture context
 
 Layout Service owns the layout and configuration of pages, spaces and widgets:

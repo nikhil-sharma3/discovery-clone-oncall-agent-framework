@@ -1,0 +1,10 @@
+{
+  "hs-core-page-composi": "PComp and widget binders, prod and nonprod",
+  "core-server-cache": "PComp server-side caching",
+  "seceng-gateway-np": "Auth services, nonprod",
+  "seceng-gateway-prod": "Auth services, prod",
+  "hs-core-pc-error-lib": "Error library, prod (display name hs-core-pc-error-library-prod)",
+  "error-library": "Error library, nonprod",
+  "entitlement-prod": "Entitlement dependency, prod",
+  "entitlement-np": "Entitlement dependency, nonprod"
+}

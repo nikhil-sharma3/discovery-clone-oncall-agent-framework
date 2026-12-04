@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import time
 import uuid
@@ -89,7 +90,9 @@ def _missing_required_tool_calls(tool_calls: list, requirements: list) -> list:
     missing = []
     available_calls = list(enumerate(tool_calls))
     for requirement in requirements:
-        name_prefix = str(requirement.get("name_prefix", ""))
+        name_prefix = tuple(
+            requirement.get("name_prefixes") or [requirement.get("name_prefix", "")]
+        )
         input_contains = [
             value
             for value in [requirement.get("input_contains", "")]
@@ -165,6 +168,50 @@ def _missing_required_tool_call_groups(tool_calls: list, requirements: list) -> 
     ]
 
 
+def _has_in_progress_review(trace: list) -> bool:
+    active = set()
+    for step in trace:
+        task = step.get("id")
+        if not task:
+            continue
+        event = step.get("event")
+        if event == "planned_task_started":
+            active.add(task)
+        elif event == "planned_task_finished":
+            active.discard(task)
+        elif event == "core_progress_review" and task in active:
+            if all(
+                str(step.get(key) or "").strip()
+                for key in ("finding", "proposed_next_check", "direction")
+            ):
+                return True
+    return False
+
+
+def _has_delivered_peer_direction(trace: list) -> bool:
+    pending = {}
+    active = set()
+    for step in trace:
+        task = step.get("id")
+        event = step.get("event")
+        if event == "planned_task_started":
+            active.add(task)
+        elif event == "planned_task_finished":
+            active.discard(task)
+            pending.pop(task, None)
+        elif (
+            event == "core_steered_teammate"
+            and step.get("from_task") in active
+            and step["from_task"] != task
+        ):
+            pending[task] = (step.get("finding_id"), step.get("next_check"))
+        elif event == "core_direction_delivered" and task in active:
+            direction = (step.get("finding_id"), step.get("next_check"))
+            if all(direction) and pending.get(task) == direction:
+                return True
+    return False
+
+
 def evaluate_case(base_url: str, case: dict, timeout: int) -> dict:
     started = time.monotonic()
     try:
@@ -195,6 +242,16 @@ def evaluate_case(base_url: str, case: dict, timeout: int) -> dict:
         for phrase in case.get("expected_phrases", [])
         if phrase.casefold() not in folded
     ]
+    missing.extend(
+        " or ".join(options)
+        for options in case.get("expected_phrase_groups", [])
+        if not any(option.casefold() in folded for option in options)
+    )
+    missing_patterns = [
+        rule["description"]
+        for rule in case.get("required_answer_patterns", [])
+        if not re.search(rule["pattern"], answer, re.IGNORECASE)
+    ]
     present_forbidden = [
         phrase
         for phrase in case.get("forbidden_phrases", [])
@@ -209,16 +266,29 @@ def evaluate_case(base_url: str, case: dict, timeout: int) -> dict:
     missing_tool_call_groups = _missing_required_tool_call_groups(
         tool_calls, case.get("required_tool_call_groups", [])
     )
+    missing_review = bool(
+        case.get("require_progress_review")
+    ) and not _has_in_progress_review(payload.get("trace") or [])
+    missing_steering = bool(
+        case.get("require_peer_steering")
+    ) and not _has_delivered_peer_direction(payload.get("trace") or [])
     return {
         "id": case["id"],
         "passed": (
-            bool(answer)
+            not missing_steering
+            and not missing_review
+            and not payload.get("error")
+            and bool(answer)
             and not missing
+            and not missing_patterns
             and not present_forbidden
             and not missing_tool_calls
             and not missing_tool_call_groups
         ),
+        "missing_peer_steering": missing_steering,
+        "missing_progress_review": missing_review,
         "missing_expected_phrases": missing,
+        "missing_answer_patterns": missing_patterns,
         "forbidden_phrases_present": present_forbidden,
         "missing_required_tool_calls": missing_tool_calls,
         "missing_required_tool_call_groups": missing_tool_call_groups,

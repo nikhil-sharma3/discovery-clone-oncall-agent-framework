@@ -69,10 +69,20 @@ def _run_code(code_path: Path, workdir: Path, directory: str) -> dict[str, Any]:
     try:
         with stdout_path.open("wb") as stdout, stderr_path.open("wb") as stderr:
             process = subprocess.Popen(
-                ["python", "-I", "-S", "/worker/runner.py", str(code_path)],
+                [
+                    "python",
+                    "-I",
+                    "-S",
+                    str(Path(__file__).with_name("runner.py")),
+                    str(code_path),
+                ],
                 cwd=directory,
-                env={"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": directory,
-                     "TMPDIR": directory, "PYTHONIOENCODING": "utf-8"},
+                env={
+                    "PATH": "/usr/local/bin:/usr/bin:/bin",
+                    "HOME": directory,
+                    "TMPDIR": directory,
+                    "PYTHONIOENCODING": "utf-8",
+                },
                 stdin=subprocess.DEVNULL,
                 stdout=stdout,
                 stderr=stderr,
@@ -100,8 +110,11 @@ def _run_code(code_path: Path, workdir: Path, directory: str) -> dict[str, Any]:
         "elapsed_seconds": round(time.monotonic() - started, 3),
         "output_truncated": stdout_path.stat().st_size > MAX_OUTPUT_BYTES
         or stderr_path.stat().st_size > MAX_OUTPUT_BYTES,
-        "files": sorted(str(path.name) for path in workdir.iterdir()
-                        if path not in {stdout_path, stderr_path}),
+        "files": sorted(
+            str(path.name)
+            for path in workdir.iterdir()
+            if path not in {stdout_path, stderr_path}
+        ),
     }
 
 

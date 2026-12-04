@@ -1,12 +1,13 @@
+import asyncio
 import json
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from agents import Agent, Model, ModelResponse, RunConfig, Runner, RunContextWrapper, Usage
 from openai.types.responses import ResponseFunctionToolCall, ResponseOutputMessage, ResponseOutputText
 from pydantic import BaseModel
 
-from src.agents.agent_team import _quotas_for
+from src.agents.agent_team import AGENT_ROLES, AgentTeam, _quotas_for
 from src.agents.investigation import InvestigationInput, successful_calls
 from src.agents.tools.knowledge_search import search_agentic, search_vector
 from src.agents.tools.learning_facts import grounded_facts
@@ -79,6 +80,45 @@ class ToolCatalogueTests(unittest.TestCase):
         fresh = RunContextWrapper(AgentRunContext())
         harness = next(value for value in bound if value.name == "harness_get")
         self.assertFalse(harness.is_enabled(fresh, agent))
+
+    def test_agents_discover_shared_reads_and_prefer_role_matches_on_a_tie(self):
+        auth_read = tool("auth_inventory")
+        auth_read.agent_roles = ["auth_services"]
+        deploy_read = tool("deploy_inventory")
+        deploy_read.agent_roles = ["deployment"]
+        restricted = tool("private_operation")
+        restricted.agent_roles = ["deployment"]
+        with (
+            patch(
+                "src.agents.agent_team.load_api_tools",
+                return_value=[auth_read, deploy_read],
+            ),
+            patch("src.agents.agent_team.create_native_sql_tools", return_value=[]),
+        ):
+            for role in AGENT_ROLES:
+                tools = AgentTeam._build_direct_tools(
+                    role, None, None, None, None, [restricted]
+                )
+                self.assertTrue(
+                    {"auth_inventory", "deploy_inventory"} <= {t.name for t in tools}
+                )
+                if role == "deployment":
+                    catalog = create_tool_catalog(tools, role)
+                    bound = {t.name: t for t in bind_tools(tools, scope=role)}
+                    ctx = RunContextWrapper(self.context)
+                    self.assertFalse(bound["auth_inventory"].is_enabled(ctx, None))
+                    self.assertTrue(bound["deploy_inventory"].is_enabled(ctx, None))
+                    matches = json.loads(catalog.invoke({"search": "inventory"}))[
+                        "tools"
+                    ]
+                    self.assertEqual(matches[0]["name"], "deploy_inventory")
+                    self.assertTrue(bound["auth_inventory"].is_enabled(ctx, None))
+                    self.assertEqual(
+                        asyncio.run(bound["auth_inventory"].on_invoke_tool(ctx, "{}")),
+                        "evidence",
+                    )
+                if role not in {"core", "deployment"}:
+                    self.assertNotIn("private_operation", {t.name for t in tools})
 
     def test_all_provider_tools_are_discoverable_with_pagination(self):
         names = [f"github_read_{index}" for index in range(65)] + ["harness_get", "eks_inspect_workload", "rovo_read"]

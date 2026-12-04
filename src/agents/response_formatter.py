@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import re
+from collections.abc import Iterable
 
 from src.agents.prompts import strip_tool_limits
 from src.llm.progress import ProgressCallback
@@ -30,6 +32,7 @@ class ResponseFormatter:
         draft_answer: str,
         request_state: dict | None = None,
         progress_callback: ProgressCallback | None = None,
+        internal_tool_names: Iterable[str] = (),
     ) -> str:
         if not draft_answer:
             return draft_answer
@@ -40,4 +43,46 @@ class ResponseFormatter:
 
         # Service agents already produce Markdown. Preserve verified findings and
         # citations without another model request or resending MCP schemas.
-        return strip_tool_limits(draft_answer).strip()
+        formatted = strip_tool_limits(draft_answer).strip()
+        if not _explicitly_requests_tool_names(query):
+            formatted = _remove_raw_tool_citation_lines(
+                formatted, set(internal_tool_names)
+            )
+        return formatted
+
+
+_TOOL_CITATION_LABEL = re.compile(
+    r"^\s*(?:[-*]\s*)?(?:\*\*)?(?:evidence|sources?)\s*:?\s*(.*?)\s*(?:\*\*)?\s*$",
+    re.IGNORECASE,
+)
+
+
+def _explicitly_requests_tool_names(query: str) -> bool:
+    return bool(
+        re.search(
+            r"\b(?:which|what|list|show|name)\s+(?:the\s+)?(?:tools?|apis?)\b|"
+            r"\btool\s+names?\b|\bwhich\s+tool\s+calls?\b",
+            query,
+            re.IGNORECASE,
+        )
+    )
+
+
+def _remove_raw_tool_citation_lines(answer: str, tool_names: set[str]) -> str:
+    if not tool_names:
+        return answer
+
+    kept_lines = []
+    for line in answer.splitlines():
+        match = _TOOL_CITATION_LABEL.match(line)
+        if not match:
+            kept_lines.append(line)
+            continue
+
+        entries = [
+            entry.strip().strip("`*_.,;: ") for entry in match.group(1).split(",")
+        ]
+        if entries and all(entry in tool_names for entry in entries):
+            continue
+        kept_lines.append(line)
+    return "\n".join(kept_lines).strip()

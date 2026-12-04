@@ -178,6 +178,8 @@ def grounded_facts(facts):  # noqa: C901
                     "search_knowledge",
                     "save_learning",
                     "update_investigation",
+                    "read_shared_findings",
+                    "update_shared_findings",
                     "read_investigation_evidence",
                 }
                 or citation["tool"].startswith("delegate_to_")

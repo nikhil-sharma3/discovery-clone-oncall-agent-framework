@@ -1,0 +1,140 @@
+{
+  "roles": {
+    "pcomp": [
+      "hs-core-page-compositor",
+      "hs-core-widget-binder-query",
+      "hs-core-commons"
+    ],
+    "gql_router": [
+      "hs-core-rust-gql-gateway"
+    ],
+    "layout_service": [
+      "hs-core-layout-service",
+      "hs-core-layout-service-nginx"
+    ],
+    "auth_services": [
+      "um-token-validator",
+      "seceng-gateway-enrich-service",
+      "seceng-gateway-enforce-builder-service",
+      "um-token-enforcer",
+      "seceng-gateway-dummy-service"
+    ],
+    "deployment": [
+      "hs-core-page-compositor",
+      "hs-core-widget-binder-query",
+      "hs-core-commons",
+      "hs-core-layout-service",
+      "hs-core-layout-service-nginx",
+      "hs-core-rust-gql-gateway",
+      "um-token-validator",
+      "seceng-gateway-enrich-service",
+      "seceng-gateway-enforce-builder-service",
+      "um-token-enforcer",
+      "seceng-gateway-dummy-service"
+    ],
+    "launchdarkly": [
+      "hs-core-page-compositor",
+      "hs-core-widget-binder-query",
+      "hs-core-commons",
+      "hs-core-layout-service",
+      "hs-core-layout-service-nginx",
+      "hs-core-rust-gql-gateway",
+      "um-token-validator",
+      "seceng-gateway-enrich-service",
+      "seceng-gateway-enforce-builder-service",
+      "um-token-enforcer",
+      "seceng-gateway-dummy-service"
+    ],
+    "atlassian": [
+      "hs-core-page-compositor",
+      "hs-core-widget-binder-query",
+      "hs-core-commons",
+      "hs-core-layout-service",
+      "hs-core-layout-service-nginx",
+      "hs-core-rust-gql-gateway",
+      "um-token-validator",
+      "seceng-gateway-enrich-service",
+      "seceng-gateway-enforce-builder-service",
+      "um-token-enforcer",
+      "seceng-gateway-dummy-service"
+    ],
+    "coralogix": [
+      "hs-core-page-compositor",
+      "hs-core-widget-binder-query",
+      "hs-core-commons",
+      "hs-core-layout-service",
+      "hs-core-layout-service-nginx",
+      "hs-core-rust-gql-gateway",
+      "um-token-validator",
+      "seceng-gateway-enrich-service",
+      "seceng-gateway-enforce-builder-service",
+      "um-token-enforcer",
+      "seceng-gateway-dummy-service"
+    ],
+    "core": [
+      "hs-core-page-compositor",
+      "hs-core-widget-binder-query",
+      "hs-core-commons",
+      "hs-core-layout-service",
+      "hs-core-layout-service-nginx",
+      "hs-core-rust-gql-gateway",
+      "um-token-validator",
+      "seceng-gateway-enrich-service",
+      "seceng-gateway-enforce-builder-service",
+      "um-token-enforcer",
+      "seceng-gateway-dummy-service"
+    ]
+  },
+  "shared": [
+    "hs-core-commons",
+    "hs-core-error-lib",
+    "hs-core-state-machine",
+    "hs-core-layout-service-protos",
+    "hs-core-config-store",
+    "hs-core-proto-schemas",
+    "hs-core-ui-models-go",
+    "hs-core-api-go",
+    "hs-core-compositor-binder-common",
+    "hs-core-apis-panic-framework",
+    "hs-core-client-prefetch-protos",
+    "hs-core-tracer-service",
+    "hs-core-layout-rule-engine",
+    "hs-core-layout-rule-generator"
+  ],
+  "references": [
+    "retool-applications",
+    "kube-grafana",
+    "hs-k8s-app-inventory",
+    "harness-ng-projects"
+  ],
+  "refresh": [
+    "kube-grafana",
+    "hs-core-config-store",
+    "hs-core-proto-schemas",
+    "hs-core-page-compositor",
+    "hs-core-layout-service",
+    "um-token-enforcer",
+    "hs-core-ui-models-go",
+    "hs-core-widget-binder-query",
+    "hs-core-api-go",
+    "hs-core-error-lib",
+    "hs-core-compositor-binder-common",
+    "hs-core-layout-service-protos",
+    "hs-core-layout-service-nginx",
+    "um-token-validator",
+    "hs-core-rust-gql-gateway",
+    "hs-core-state-machine",
+    "hs-k8s-app-inventory",
+    "hs-core-apis-panic-framework",
+    "hs-core-commons",
+    "seceng-gateway-enrich-service",
+    "seceng-gateway-dummy-service",
+    "harness-ng-projects",
+    "retool-applications",
+    "hs-core-client-prefetch-protos",
+    "seceng-gateway-enforce-builder-service",
+    "hs-core-tracer-service",
+    "hs-core-layout-rule-engine",
+    "hs-core-layout-rule-generator"
+  ]
+}

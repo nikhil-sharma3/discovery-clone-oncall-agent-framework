@@ -12,8 +12,11 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from src.agents.tools.tool_def import ToolDef
+from src.integrations.repository_sessions import resolve_snapshot, snapshot_reader
+from src.integrations.github_read_client import pat_repo_denied
 from src.integrations.repository_cache import (
     APPROVED_REPOSITORIES,
+    is_hotstar_repo_slug,
     RepositoryCache,
     RepositoryCacheError,
     RepositoryFileNotFound,
@@ -47,7 +50,9 @@ _ERRORS = (
 )
 
 
-def _diagnostic(stage, repo="", ref="", path="", *, reason="", fallback="", error_type=""):
+def _diagnostic(
+    stage, repo="", ref="", path="", *, reason="", fallback="", error_type=""
+):
     if not logger.isEnabledFor(logging.DEBUG):
         return
     event = {
@@ -85,7 +90,8 @@ class FileRead(BaseModel):
     start_line: int = Field(default=1, ge=1)
     end_line: int | None = Field(default=None, ge=1)
     pattern: str = Field(
-        default="", description="Optional literal term; return matching lines with context instead of a blind range."
+        default="",
+        description="Optional literal term; return matching lines with context instead of a blind range.",
     )
 
 
@@ -95,8 +101,15 @@ class ReadFiles(BaseModel):
 
 class SearchCode(BaseModel):
     repo: str
-    query: str = Field(min_length=1, max_length=200, description="Literal symbol or phrase, not regex or GitHub qualifiers.")
-    path: str = Field(default="", description="Directory or file prefix; use wiki for repository LLM wiki pages.")
+    query: str = Field(
+        min_length=1,
+        max_length=200,
+        description="Literal symbol or phrase, not regex or GitHub qualifiers.",
+    )
+    path: str = Field(
+        default="",
+        description="Directory or file prefix; use wiki for repository LLM wiki pages.",
+    )
     ref: str = Field(
         default="HEAD",
         description="Default branch snapshot, or exact branch/tag/commit. Historical uncached commits need a full SHA.",
@@ -106,7 +119,9 @@ class SearchCode(BaseModel):
 class ListFiles(BaseModel):
     repo: str
     ref: str = "HEAD"
-    path: str = Field(default="", description="Optional literal repository-relative directory prefix.")
+    path: str = Field(
+        default="", description="Optional literal repository-relative directory prefix."
+    )
     pattern: str = Field(
         default="",
         max_length=200,
@@ -118,9 +133,12 @@ class ListFiles(BaseModel):
 
 class DiffCode(BaseModel):
     repo: str
-    base_ref: str = Field(description="Base cached commit SHA or branch/tag.")
+    base_ref: str = Field(description="Base commit SHA or branch/tag.")
     head_ref: str = "HEAD"
-    path: str = Field(default="", description="Optional literal repository-relative file/directory to bound the diff.")
+    path: str = Field(
+        default="",
+        description="Optional literal repository-relative file/directory to bound the diff.",
+    )
 
 
 def _repo(value: str) -> str:
@@ -128,7 +146,9 @@ def _repo(value: str) -> str:
     parts = value.split("/")
     if len(parts) == 1 and re.fullmatch(r"[A-Za-z0-9_.-]+", value):
         return value
-    if len(parts) == 2 and all(re.fullmatch(r"[A-Za-z0-9_.-]+", part) for part in parts):
+    if len(parts) == 2 and all(
+        re.fullmatch(r"[A-Za-z0-9_.-]+", part) for part in parts
+    ):
         owner, repo = parts
         return repo if owner.lower() == "hotstar" else f"{owner}/{repo}"
     raise ValueError("Use a repository name or github.com/<owner>/<repository>.")
@@ -149,10 +169,18 @@ def _file_text(raw: str) -> tuple[str, str]:
         return raw[match.end() :], match.group(1)
     try:
         data = json.loads(raw)
-        if isinstance(data, dict) and data.get("type") == "file" and isinstance(data.get("content"), str):
+        if (
+            isinstance(data, dict)
+            and data.get("type") == "file"
+            and isinstance(data.get("content"), str)
+        ):
             body = data["content"]
             if data.get("encoding") == "base64":
                 body = base64.b64decode(body).decode("utf-8")
+            if data.get("encoding") == "none" or data.get("truncated"):
+                raise ValueError("Incomplete file")
+            if "size" in data and len(body.encode("utf-8")) != data["size"]:
+                raise ValueError("Incomplete file")
             return body, str(data.get("sha", ""))
     except (ValueError, UnicodeError):
         pass
@@ -161,8 +189,75 @@ def _file_text(raw: str) -> tuple[str, str]:
     )
 
 
+def _github_file_cache_entry(args):
+    run = current_request_context.get(None)
+    path = args.get("path")
+    ref = args.get("sha") or args.get("ref") or ""
+    if run is None or not path or not re.fullmatch(r"[0-9a-fA-F]{40}", ref):
+        return None
+    try:
+        repo = _repo(f"{args.get('owner') or 'hotstar'}/{args['repo']}")
+    except (ValueError, KeyError):
+        return None
+    return run.request_state.setdefault("_repository_files", {}), (
+        repo,
+        path,
+        ref.lower(),
+    )
+
+
+def cached_github_file(args):
+    entry = _github_file_cache_entry(args)
+    if entry and (file := entry[0].get(entry[1])):
+        return f"successfully downloaded text file (SHA: {file[1]})\n{file[0]}"
+    return None
+
+
+def remember_github_file(args, raw):
+    entry = _github_file_cache_entry(args)
+    if entry:
+        cache, key = entry
+        try:
+            cache[key] = _file_text(raw)
+        except (ValueError, TypeError):
+            pass  # Directory listings and partial responses are never full-file evidence.
+
+
+def cached_sourcebot_range(args):
+    """Serve an ordinary line range only from a complete file in this investigation."""
+    run = current_request_context.get(None)
+    if run is None or any(
+        value is not None
+        for key, value in args.items()
+        if key not in {"repo", "path", "ref", "offset", "limit"}
+    ):
+        return None
+    repo = _repo(args.get("repo", ""))
+    path, ref = args.get("path"), args.get("ref") or "HEAD"
+    state = run.request_state
+    pinned = state.get("_repository_revisions", {}).get((repo, ref), ref)
+    files = state.get("_repository_files", {})
+    file = files.get((repo, path, pinned)) or files.get((repo, path, ref))
+    if file is None:
+        return None
+    offset = 1 if args.get("offset") is None else args["offset"]
+    limit = 500 if args.get("limit") is None else min(500, args["limit"])
+    if offset < 1 or limit < 1:
+        return None
+    lines = file[0].splitlines()
+    selected = enumerate(lines[offset - 1 : offset - 1 + limit], offset)
+    return (
+        f"Investigation file cache: {repo}/{path} at {pinned} (blob {file[1]})\n"
+        + "\n".join(f"{n}: {line}" for n, line in selected)
+    )
+
+
 def create_repository_tools(  # noqa: C901
-    mcp_tools: list[ToolDef], repository_cache: RepositoryCache | None = None, *, github_reader=None, warm_revision=None
+    mcp_tools: list[ToolDef],
+    repository_cache: RepositoryCache | None = None,
+    *,
+    github_reader=None,
+    sessions=None,
 ) -> list[ToolDef]:
     remote = {tool.name: tool for tool in mcp_tools}
     if (
@@ -173,27 +268,49 @@ def create_repository_tools(  # noqa: C901
     ):
         return []
 
-    def snapshot(repo: str, ref: str) -> str:
-        if repository_cache is None:
-            return ref
-        state = current_request_context.get().request_state
-        lock = state.setdefault("_repository_files_lock", threading.RLock())
-        with lock:
-            revisions = state.setdefault("_repository_revisions", {})
-            key = (repo, ref)
-            if key not in revisions:
-                try:
-                    revisions[key] = repository_cache.resolve(repo, ref)
-                except RepositoryCacheError:
-                    if warm_revision is None or not re.fullmatch(r"[0-9a-fA-F]{40}", ref):
-                        raise
-                    warm_revision(repo, ref, state)
-                    revisions[key] = repository_cache.resolve(repo, ref)
-            return revisions[key]
+    def can_read_locally(repo):
+        return _is_cached_repo(repo) or (
+            sessions is not None and is_hotstar_repo_slug(repo)
+        )
 
-    def call(name: str, args: dict, *, file_summary: bool = False, allow_pat: bool = True) -> str:
+    def snapshot(repo: str, ref: str) -> str:
+        return resolve_snapshot(
+            repository_cache,
+            sessions,
+            repo,
+            ref,
+            current_request_context.get().request_state,
+            github_reader,
+        )
+
+    def reader(repo, *commits):
+        return snapshot_reader(
+            repository_cache,
+            current_request_context.get().request_state,
+            repo,
+            *commits,
+        )
+
+    def freshness(repo, ref):
+        if ref != "HEAD":
+            return ""
+        return (
+            current_request_context.get()
+            .request_state.get("_repository_freshness", {})
+            .get(repo, "")
+        )
+
+    def call(
+        name: str, args: dict, *, file_summary: bool = False, allow_pat: bool = True
+    ) -> str:
         pat_error = None
-        if allow_pat and github_reader is not None and name in {"github_get_file_contents", "github_search_code"}:
+        if pat_repo_denied(args.get("owner", "hotstar"), args.get("repo", "")):
+            allow_pat = False
+        if (
+            allow_pat
+            and github_reader is not None
+            and name in {"github_get_file_contents", "github_search_code"}
+        ):
             try:
                 result = (
                     github_reader.repository("get_file_contents", args)
@@ -235,7 +352,9 @@ def create_repository_tools(  # noqa: C901
         tool = remote.get(name)
         repo = args.get("repo", "")
         if not repo:
-            match = re.search(r"repo:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)", args.get("query", ""))
+            match = re.search(
+                r"repo:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)", args.get("query", "")
+            )
             repo = match.group(1) if match else ""
         ref, path = args.get("sha", args.get("ref", "HEAD")), args.get("path", "")
         if tool is None:
@@ -258,32 +377,50 @@ def create_repository_tools(  # noqa: C901
                 f"Fetched file through GitHub MCP ({len(result)} characters); full file cached privately. "
                 "Selected content is returned by the repository evidence tools."
             )
-        ctx.tool_calls_log.append({"tool": name, "input": args, "output": summary, "internal": True})
+        ctx.tool_calls_log.append(
+            {"tool": name, "input": args, "output": summary, "internal": True}
+        )
         return result
 
     def fetch_file(repo: str, path: str, ref: str) -> tuple[str, str]:
         state = current_request_context.get().request_state
         cache = state.setdefault("_repository_files", {})
         failures = state.setdefault("_repository_file_errors", {})
-        lock = state.setdefault("_repository_files_lock", threading.RLock())
         key = (_repo(repo), path, ref)
+        lock = state.setdefault("_repository_file_locks", {}).setdefault(
+            key, threading.Lock()
+        )
         with lock:
             if key in cache:
                 return cache[key]
             if key in failures:
-                _diagnostic("cached_failure_reused", key[0], ref, path, reason=failures[key])
+                _diagnostic(
+                    "cached_failure_reused", key[0], ref, path, reason=failures[key]
+                )
                 if isinstance(failures[key], RepositoryFileNotFound):
                     raise failures[key]
-                raise ValueError(f"Previously unavailable in this investigation: {failures[key]}")
+                raise ValueError(
+                    f"Previously unavailable in this investigation: {failures[key]}"
+                )
             resolved_ref = ref
-            if repository_cache is not None and _is_cached_repo(key[0]):
+            if repository_cache is not None and can_read_locally(key[0]):
                 try:
                     resolved_ref = snapshot(key[0], ref)
-                    cache[key] = repository_cache.read_file(key[0], resolved_ref, path)
+                    pinned_key = (key[0], path, resolved_ref)
+                    if pinned_key not in cache:
+                        cache[pinned_key] = reader(key[0], resolved_ref).read_file(
+                            key[0], resolved_ref, path
+                        )
+                    cache[key] = cache[pinned_key]
                     return cache[key]
                 except RepositoryFileNotFound as error:
                     _diagnostic(
-                        "cache_file_missing", key[0], resolved_ref, path, reason=error, error_type=type(error).__name__
+                        "cache_file_missing",
+                        key[0],
+                        resolved_ref,
+                        path,
+                        reason=error,
+                        error_type=type(error).__name__,
                     )
                     failures[key] = error
                     raise
@@ -305,7 +442,14 @@ def create_repository_tools(  # noqa: C901
                     if repository_cache is not None
                     else "Local cache is not configured"
                 )
-                _diagnostic("cache_unavailable", key[0], ref, path, reason=reason, fallback="github MCP")
+                _diagnostic(
+                    "cache_unavailable",
+                    key[0],
+                    ref,
+                    path,
+                    reason=reason,
+                    fallback="github MCP",
+                )
             owner, repository = _repo_owner_and_name(key[0])
             args = {"owner": owner, "repo": repository, "path": path}
             if re.fullmatch("[0-9a-fA-F]{40}", resolved_ref):
@@ -316,13 +460,19 @@ def create_repository_tools(  # noqa: C901
                 "github_get_file_contents",
                 args,
                 file_summary=True,
-                allow_pat=_is_cached_repo(key[0]),
+                allow_pat=is_hotstar_repo_slug(key[0]),
             )
             try:
                 if error := _provider_error(raw):
                     raise ValueError(error[:400])
-                cache[key] = _file_text(raw)
-                _diagnostic("github_file_fallback", key[0], resolved_ref, path, reason="completed")
+                cache[key] = cache[key[0], path, resolved_ref] = _file_text(raw)
+                _diagnostic(
+                    "github_file_fallback",
+                    key[0],
+                    resolved_ref,
+                    path,
+                    reason="completed",
+                )
             except ValueError as error:
                 _diagnostic(
                     "github_file_decode_failed",
@@ -349,10 +499,14 @@ def create_repository_tools(  # noqa: C901
             try:
                 body, sha = fetch_file(repo, item.path, item.ref)
             except RepositoryFileNotFound as error:
-                results.append(f"{repo}/{item.path}: {error} No remote retry needed for a confirmed missing file.")
+                results.append(
+                    f"{repo}/{item.path}: {error} No remote retry needed for a confirmed missing file."
+                )
                 continue
             except ValueError as error:
-                fallback_ref = state.get("_repository_revisions", {}).get((repo, item.ref), item.ref)
+                fallback_ref = state.get("_repository_revisions", {}).get(
+                    (repo, item.ref), item.ref
+                )
                 fallback = call(
                     "sourcebot_read_file",
                     {
@@ -360,7 +514,15 @@ def create_repository_tools(  # noqa: C901
                         "path": item.path,
                         "ref": fallback_ref,
                         "offset": item.start_line,
-                        "limit": min(120, max(1, (item.end_line or item.start_line + 119) - item.start_line + 1)),
+                        "limit": min(
+                            120,
+                            max(
+                                1,
+                                (item.end_line or item.start_line + 119)
+                                - item.start_line
+                                + 1,
+                            ),
+                        ),
                     },
                 )
                 _diagnostic(
@@ -368,7 +530,9 @@ def create_repository_tools(  # noqa: C901
                     repo,
                     fallback_ref,
                     item.path,
-                    reason="failed" if _provider_error(fallback) else "completed; partial evidence",
+                    reason="failed"
+                    if _provider_error(fallback)
+                    else "completed; partial evidence",
                 )
                 results.append(
                     f"{repo}/{item.path}: GitHub unavailable: {error}\nSourcebot fallback (partial):\n"
@@ -378,17 +542,35 @@ def create_repository_tools(  # noqa: C901
             lines = body.splitlines()
             line_truncated = False
             if item.pattern:
-                matches = [i for i, line in enumerate(lines) if item.pattern.lower() in line.lower()]
+                matches = [
+                    i
+                    for i, line in enumerate(lines)
+                    if item.pattern.lower() in line.lower()
+                ]
                 line_truncated = len(matches) > REPOSITORY_READ_MAX_LINES // 15
                 matches = matches[: REPOSITORY_READ_MAX_LINES // 15]
-                indices = sorted({j for i in matches for j in range(max(0, i - 5), min(len(lines), i + 9))})
+                indices = sorted(
+                    {
+                        j
+                        for i in matches
+                        for j in range(max(0, i - 5), min(len(lines), i + 9))
+                    }
+                )
             else:
-                requested_end = item.end_line or item.start_line + REPOSITORY_READ_MAX_LINES
-                line_truncated = requested_end - item.start_line > REPOSITORY_READ_MAX_LINES
+                requested_end = (
+                    item.end_line or item.start_line + REPOSITORY_READ_MAX_LINES
+                )
+                line_truncated = (
+                    requested_end - item.start_line > REPOSITORY_READ_MAX_LINES
+                )
                 indices = list(
                     range(
                         item.start_line - 1,
-                        min(len(lines), requested_end, item.start_line + REPOSITORY_READ_MAX_LINES),
+                        min(
+                            len(lines),
+                            requested_end,
+                            item.start_line + REPOSITORY_READ_MAX_LINES,
+                        ),
                     )
                 )
             selected = indices[:REPOSITORY_READ_MAX_LINES]
@@ -406,18 +588,24 @@ def create_repository_tools(  # noqa: C901
                 if len(rendered) > remaining:
                     marker = f" [line truncated at {remaining} characters]"
                     clipped_chars = max(0, remaining - len(marker))
-                    excerpt_lines.append(rendered[:clipped_chars] + marker[: remaining - clipped_chars])
+                    excerpt_lines.append(
+                        rendered[:clipped_chars] + marker[: remaining - clipped_chars]
+                    )
                     char_truncated = True
                     break
                 excerpt_lines.append(rendered)
                 excerpt_chars += separator_chars + len(rendered)
             excerpt = "\n".join(excerpt_lines)
-            resolved_ref = state.get("_repository_revisions", {}).get((repo, item.ref), item.ref)
+            resolved_ref = state.get("_repository_revisions", {}).get(
+                (repo, item.ref), item.ref
+            )
             owner, repository = _repo_owner_and_name(repo)
+            refresh_note = freshness(repo, item.ref)
             results.append(
                 f"Repo: {owner}/{repository}\nPath: {item.path}\nRef: {item.ref}; "
                 f"resolved commit: {resolved_ref}; file SHA: {sha}; cached: {cached}\n"
-                f"URL: https://github.com/{owner}/{repository}/blob/{resolved_ref}/{item.path}\n"
+                + (refresh_note + "\n" if refresh_note else "")
+                + f"URL: https://github.com/{owner}/{repository}/blob/{resolved_ref}/{item.path}\n"
                 f"File has {len(lines)} lines, fully cached for this investigation.\n{excerpt or 'No matching lines.'}\n"
                 + (
                     "Excerpt shortened; refine pattern or request another range from cache."
@@ -437,21 +625,26 @@ def create_repository_tools(  # noqa: C901
         while path.startswith("./"):
             path = path[2:]
         path = "" if path in {"", "."} else path.rstrip("/")
-        if path and not re.fullmatch(r"[A-Za-z0-9_./-]+", path):
+        RepositoryCache.validate_path(path, allow_empty=True)
+        if path and not re.fullmatch(r"[A-Za-z0-9_./ -]+", path):
             raise ValueError("Use a repository-relative directory or file path.")
         state = current_request_context.get().request_state
         searches = state.setdefault("_repository_searches", {})
         search_key = (repo, query.casefold(), path, ref)
-        if repository_cache is not None and _is_cached_repo(repo):
+        if repository_cache is not None and can_read_locally(repo):
             if search_key in searches:
                 return searches[search_key]
             try:
                 commit = snapshot(repo, ref)
-                result = repository_cache.search(repo, commit, query, path)
+                result = reader(repo, commit).search(repo, commit, query, path)
+                if note := freshness(repo, ref):
+                    result = note + "\n" + result
                 searches[search_key] = result
                 return result
             except RepositoryCacheError as error:
-                pinned = ref != "HEAD" or (repo, ref) in state.get("_repository_revisions", {})
+                pinned = ref != "HEAD" or (repo, ref) in state.get(
+                    "_repository_revisions", {}
+                )
                 _diagnostic(
                     "cache_search_failed",
                     repo,
@@ -461,7 +654,10 @@ def create_repository_tools(  # noqa: C901
                     fallback="none; preserve pinned revision" if pinned else "github",
                     error_type=type(error).__name__,
                 )
-                if ref != "HEAD" or (repo, ref) in state.get("_repository_revisions", {}):
+                if pinned and (
+                    _is_cached_repo(repo)
+                    or (repo, ref) in state.get("_repository_revisions", {})
+                ):
                     return (
                         "Error: Search unavailable for the pinned "
                         "revision; use repository_read_files at that "
@@ -470,25 +666,51 @@ def create_repository_tools(  # noqa: C901
                         "matches."
                     )
         elif ref != "HEAD" and _is_cached_repo(repo):
-            _diagnostic("cache_unavailable", repo, ref, path, reason="Revision-specific search requires the local cache")
+            _diagnostic(
+                "cache_unavailable",
+                repo,
+                ref,
+                path,
+                reason="Revision-specific search requires the local cache",
+            )
             return (
                 "Error: Revision-specific search requires the "
                 "repository cache; use repository_read_files "
                 "for exact revision reads."
             )
         if repository_cache is None:
-            _diagnostic("cache_unavailable", repo, ref, path, reason="Local cache is not configured", fallback="github")
+            _diagnostic(
+                "cache_unavailable",
+                repo,
+                ref,
+                path,
+                reason="Local cache is not configured",
+                fallback="github",
+            )
         # Current full-file evidence wins over either search index.
         cached_hits = []
-        for (cached_repo, filename, cached_ref), (body, sha) in state.get("_repository_files", {}).items():
-            if cached_repo != repo or cached_ref != ref or (path and not filename.startswith(path)):
+        for (cached_repo, filename, cached_ref), (body, sha) in state.get(
+            "_repository_files", {}
+        ).items():
+            if (
+                cached_repo != repo
+                or cached_ref != ref
+                or (path and not filename.startswith(path))
+            ):
                 continue
-            if not path.startswith("wiki") and (filename.startswith("wiki/") or "/wiki/" in filename):
+            if not path.startswith("wiki") and (
+                filename.startswith("wiki/") or "/wiki/" in filename
+            ):
                 continue
-            matches = [(i, line) for i, line in enumerate(body.splitlines(), 1) if query.casefold() in line.casefold()]
+            matches = [
+                (i, line)
+                for i, line in enumerate(body.splitlines(), 1)
+                if query.casefold() in line.casefold()
+            ]
             if matches:
                 cached_hits.append(
-                    f"{filename} (cached file SHA {sha}, ref {ref}):\n" + "\n".join(f"{i}: {line}" for i, line in matches[:12])
+                    f"{filename} (cached file SHA {sha}, ref {ref}):\n"
+                    + "\n".join(f"{i}: {line}" for i, line in matches[:12])
                 )
         if cached_hits:
             return (
@@ -503,7 +725,7 @@ def create_repository_tools(  # noqa: C901
         owner, repository = _repo_owner_and_name(repo)
         q = f"{json.dumps(query, ensure_ascii=False)} repo:{owner}/{repository}"
         if path:
-            q += " path:" + path
+            q += " path:" + (json.dumps(path) if " " in path else path)
         # Retrieve a useful candidate set and preserve the provider's result
         # fields; the model can then select exact files for full reads.
         historical_external = ref != "HEAD" and not _is_cached_repo(repo)
@@ -513,14 +735,18 @@ def create_repository_tools(  # noqa: C901
             else call(
                 "github_search_code",
                 {"query": q, "perPage": 20},
-                allow_pat=_is_cached_repo(repo),
+                allow_pat=is_hotstar_repo_slug(repo)
+                and not pat_repo_denied(owner, repository),
             )
         )
         try:
             data = json.loads(primary)
             items = data.get("items", []) if isinstance(data, dict) else data
             usable = isinstance(items, list) and any(
-                isinstance(item, dict) and isinstance(item.get("path"), str) and item["path"] for item in items
+                isinstance(item, dict)
+                and isinstance(item.get("path"), str)
+                and item["path"]
+                for item in items
             )
         except (ValueError, TypeError):
             usable = False
@@ -545,17 +771,26 @@ def create_repository_tools(  # noqa: C901
                 repo,
                 ref,
                 path,
-                reason=_provider_error(primary) or "No usable file paths; response is empty or not a file-hit list",
+                reason=_provider_error(primary)
+                or "No usable file paths; response is empty or not a file-hit list",
                 fallback="sourcebot",
             )
-            args = {"repo": f"github.com/{owner}/{repository}", "pattern": re.escape(query), "limit": 40}
+            args = {
+                "repo": f"github.com/{owner}/{repository}",
+                "pattern": re.escape(query),
+                "limit": 40,
+            }
             if path:
                 args["path"] = path
             if historical_external:
                 args["ref"] = ref
             fallback = call("sourcebot_grep", args)
             _diagnostic(
-                "sourcebot_search_fallback", repo, ref, path, reason="failed" if _provider_error(fallback) else "completed"
+                "sourcebot_search_fallback",
+                repo,
+                ref,
+                path,
+                reason="failed" if _provider_error(fallback) else "completed",
             )
             result = (
                 "GitHub search returned no usable paths; Sourcebot fallback executed.\n"
@@ -586,34 +821,58 @@ def create_repository_tools(  # noqa: C901
 
     from src.agents.tools.llm_wiki_context import create_wiki_context_tool
 
-    def list_files(repo: str, ref: str = "HEAD", path: str = "", pattern: str = "", offset: int = 0, limit: int = 50) -> str:
+    def list_files(
+        repo: str,
+        ref: str = "HEAD",
+        path: str = "",
+        pattern: str = "",
+        offset: int = 0,
+        limit: int = 50,
+    ) -> str:
         if repository_cache is None:
             return "Error: Local repository cache is unavailable. Use GitHub get_file_contents or Sourcebot glob/list_tree."
         repo = _repo(repo)
-        if not _is_cached_repo(repo):
+        if not can_read_locally(repo):
             return (
                 "This repository is outside the local cache registry. Use read-only Sourcebot list_tree/glob "
                 "or GitHub MCP repository/file tools for discovery; local cache and PAT are not used."
             )
         try:
-            return json.dumps(repository_cache.list_files(repo, snapshot(repo, ref), path, pattern, offset, limit))
+            commit = snapshot(repo, ref)
+            listing = reader(repo, commit).list_files(
+                repo, commit, path, pattern, offset, limit
+            )
+            if note := freshness(repo, ref):
+                listing["freshness"] = note
+            return json.dumps(listing)
         except RepositoryCacheError as error:
             _diagnostic(
-                "cache_list_failed", repo, ref, path, reason=error, fallback="remote readers", error_type=type(error).__name__
+                "cache_list_failed",
+                repo,
+                ref,
+                path,
+                reason=error,
+                fallback="remote readers",
+                error_type=type(error).__name__,
             )
-            return f"Error: {error} Use remote repository readers for uncached revisions."
+            return (
+                f"Error: {error} Use remote repository readers for uncached revisions."
+            )
 
     def diff(repo: str, base_ref: str, head_ref: str = "HEAD", path: str = "") -> str:
         if repository_cache is None:
             return "Error: Local repository cache is unavailable. Use GitHub PR reads or Sourcebot get_diff."
         repo = _repo(repo)
-        if not _is_cached_repo(repo):
+        if not can_read_locally(repo):
             return (
                 "This repository is outside the local cache registry. Use read-only Sourcebot get_diff "
                 "or GitHub MCP pull request/commit tools; local cache and PAT are not used."
             )
         try:
-            return repository_cache.diff(repo, snapshot(repo, base_ref), snapshot(repo, head_ref), path)
+            base, head = snapshot(repo, base_ref), snapshot(repo, head_ref)
+            result = reader(repo, base, head).diff(repo, base, head, path)
+            note = freshness(repo, base_ref) or freshness(repo, head_ref)
+            return note + "\n" + result if note else result
         except RepositoryCacheError as error:
             _diagnostic(
                 "cache_diff_failed",
@@ -624,7 +883,7 @@ def create_repository_tools(  # noqa: C901
                 fallback="remote diff readers",
                 error_type=type(error).__name__,
             )
-            return f"Error: {error} Use remote PR/diff readers for uncached revisions; no local fetch is performed."
+            return f"Error: {error} Use remote PR/diff readers for uncached revisions."
 
     return [
         create_wiki_context_tool(fetch_file),
@@ -632,9 +891,8 @@ def create_repository_tools(  # noqa: C901
             name="repository_read_files",
             description=(
                 "Preferred code/wiki reader. Batch up to six "
-                "paths. For team repositories uses shared local Git objects first, "
-                "then GitHub PAT and read-only MCP fallback. For other explicitly named repositories, "
-                "use GitHub MCP/Sourcebot only; never local cache or PAT. HEAD "
+                "paths. For Hotstar repositories reuse local objects or fetch missing revisions for this investigation, "
+                "then use GitHub PAT and read-only MCP fallback. Other owners use read-only MCP. HEAD "
                 "pins the default-branch commit per "
                 "investigation; historical refs never switch "
                 "a shared checkout. Local-cache reads return up to 480 selected lines and "
@@ -651,8 +909,7 @@ def create_repository_tools(  # noqa: C901
             name="repository_search",
             description=(
                 "Preferred literal code/wiki search. Team repository lists guide the first search, "
-                "and shared local Git objects are used only for configured team repositories. "
-                "For other explicitly named repositories use read-only GitHub MCP/Sourcebot only. "
+                "and named Hotstar dependencies can be fetched temporarily. For other owners use read-only MCP. "
                 "Uses shared local Git objects at the "
                 "investigation-pinned commit; no network "
                 "search when cached. Accepts ref for "
@@ -673,7 +930,7 @@ def create_repository_tools(  # noqa: C901
                 "filename glob and pagination (up to 100 "
                 "paths). Use when filenames are unknown; "
                 "prefer search/exact reads when paths are "
-                "known. No checkout, shell, or fetch."
+                "known. Missing revisions can be fetched for this investigation."
             ),
             args_schema=ListFiles,
             func=list_files,
@@ -682,13 +939,11 @@ def create_repository_tools(  # noqa: C901
         ToolDef(
             name="repository_diff",
             description=(
-                "Read-only bounded diff between two cached "
+                "Read-only bounded diff between two exact "
                 "revisions, optionally scoped to a "
                 "file/directory. Disables external diff and "
                 "text-conversion commands. Uses immutable Git "
-                "objects without checkout, writes, or fetch. "
-                "Use remote PR/diff readers when a revision "
-                "is uncached."
+                "objects from the local cache first and fetches missing branches, tags or commits into investigation storage."
             ),
             args_schema=DiffCode,
             func=diff,

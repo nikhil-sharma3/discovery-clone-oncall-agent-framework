@@ -18,6 +18,7 @@ from src.agents.thread_context import investigation_note
 from src.config import Config
 from src.integrations.mcp_auth import append_authentication_note, authentication_notes
 from src.integrations.read_only_mcp_client import _store_mcp_content
+from src.integrations.repository_sessions import close_repository_session
 from src.llm.progress import ProgressCallback, report_progress
 from src.services.audit.capture import compact_tool_calls
 from src.services.llm.token_tracker import get_token_tracker, token_tracker_scope
@@ -57,6 +58,7 @@ class OrchestratorAgent:
     ) -> dict[str, Any]:
         """Run a read-only CORE discussion for one pending learning proposal."""
         return run_learning_refinement(
+            core=self._core,
             config=self._config,
             team=self._team,
             learning=learning,
@@ -178,11 +180,26 @@ class OrchestratorAgent:
                 "verify_followups_requested": 0,
                 "_available_tool_names": self._team.available_tool_names(),
                 "_investigation_max_input_tokens": self._config.investigation_max_input_tokens,
+                "_core_collation_max_input_tokens": getattr(
+                    self._config, "core_collation_max_input_tokens", 500_000
+                ),
                 "_playground_attachments": attachment_entries,
                 "_mcp_content_outputs": content_outputs,
             },
             progress_callback=progress_callback,
         )
+        try:
+            return self._run_investigation(
+                ctx, user_statements, prior_findings, attachment_entries
+            )
+        finally:
+            close_repository_session(ctx.request_state)
+
+    def _run_investigation(  # noqa: C901
+        self, ctx, user_statements, prior_findings, attachment_entries
+    ):
+        query = ctx.query
+        progress_callback = ctx.progress_callback
         restore_shared_findings(ctx.request_state, prior_findings or [])
         if not attachment_entries and (reply := social_reply(query)):
             ctx.request_state["_short_circuit"] = "social_reply"
@@ -281,6 +298,11 @@ class OrchestratorAgent:
                 draft,
                 ctx.request_state,
                 progress_callback=progress_callback,
+                internal_tool_names={
+                    str(call.get("tool", ""))
+                    for call in ctx.tool_calls_log
+                    if call.get("tool")
+                },
             )
             # The learning pipeline validates proposed facts against
             # successful source evidence and leaves them pending approval.
@@ -296,7 +318,8 @@ class OrchestratorAgent:
             schedule_learning(ctx.draft or "")
             result = self._build_result(
                 ctx,
-                "Sorry, I ran into a problem while answering that. Please try again.",
+                ctx.draft
+                or "Sorry, I ran into a problem while answering that. Please try again.",
                 agent_info=agent_info,
                 error=True,
             )
@@ -341,6 +364,15 @@ class OrchestratorAgent:
             "research_budget": {
                 "max_input_tokens": self._config.investigation_max_input_tokens,
                 "exhausted": bool(ctx.request_state.get("_research_budget_exhausted")),
+                "core_collation_max_input_tokens": getattr(
+                    self._config, "core_collation_max_input_tokens", 500_000
+                ),
+                "core_collation_input_tokens": int(
+                    ctx.request_state.get("_core_collation_input_tokens", 0) or 0
+                ),
+                "core_collation_exhausted": bool(
+                    ctx.request_state.get("_core_collation_budget_exhausted")
+                ),
                 "collation_continued_after_limit": bool(
                     ctx.request_state.get("_core_collation_after_limit")
                 ),

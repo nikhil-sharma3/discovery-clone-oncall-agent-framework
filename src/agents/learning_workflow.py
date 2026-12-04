@@ -8,6 +8,7 @@ from typing import Any
 
 from agents import Runner
 from src.agents.investigation import failed_call
+from src.integrations.repository_sessions import close_repository_session
 from src.llm.agent_audit_hooks import LLMUsageAuditHooks
 from src.llm.async_runner import submit_async
 from src.llm.run_context import AgentRunContext, current_request_context
@@ -379,6 +380,7 @@ async def _review_learning(
     except Exception:
         logger.exception("[learning] background review failed")
     finally:
+        close_repository_session(context.request_state)
         reset_token_tracker(tracker_token)
         current_request_context.reset(context_token)
 

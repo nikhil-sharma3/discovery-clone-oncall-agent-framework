@@ -361,6 +361,7 @@
       active = accepted.memory_id; offset = 0; selected.clear();
       refinementState = {id: accepted.memory_id, data: null, loading: true, error: "CORE is refining this learning…"};
       await load(false);
+      let hasProposal = false;
       if (accepted.status_url) {
         let cursor = 0;
         while (true) {
@@ -371,6 +372,7 @@
           if (job.status === "complete") {
             const result = job.result || {};
             if (result.error) throw new Error(result.error);
+            hasProposal = Boolean(result.messages?.at(-1)?.proposal_id);
             refinementState = {id: accepted.memory_id, data: result, loading: false, error: ""};
             break;
           }
@@ -379,7 +381,9 @@
       }
       $("create-learning").reset();
       await load(false);
-      message("Learning created as pending. CORE’s first pass is ready; refine it if needed, then approve it separately.");
+      message(hasProposal
+        ? "CORE proposed a revision. Review it before approval."
+        : "Learning is pending. Read CORE’s reply for why it could not propose a revision.");
     } catch (error) {
       refinementState = {id: active, data: null, loading: false, error: error.message};
       message(error.message, true);

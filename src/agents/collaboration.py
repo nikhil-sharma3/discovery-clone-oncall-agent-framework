@@ -11,10 +11,17 @@ from typing import Any, Callable
 from agents.exceptions import MaxTurnsExceeded, ModelBehaviorError
 
 from agents import Runner
+from src.agents.agent_context import (
+    InvestigationCallLog,
+    delegate_role,
+    planned_task_id,
+)
 from src.agents.evidence_requirements import (
+    failed_evidence_providers,
     missing_evidence_providers,
     required_evidence_providers,
 )
+from src.agents.tools.deployment_snapshot import projection_envelope
 from src.agents.shared_findings import format_shared_findings, record_delegation_finding
 from src.llm.investigation_budget import InvestigationBudgetExceeded
 from src.llm.progress import report_progress
@@ -75,13 +82,26 @@ def record_stop(state: dict, reason: str, detail: str) -> None:
     )
 
 
+def _eks_projection(output: str) -> str:
+    # filter_resources returns a summary line and a JSON envelope. The query
+    # is already in the tool input; spend the excerpt budget on the actual rows.
+    data = projection_envelope(output)
+    if not data:
+        return output
+    return (
+        f"fetch_complete={data.get('fetch_complete')}, "
+        f"output_truncated={data.get('output_truncated')}\n{data['output']}"
+    )
+
+
 def shared_evidence(  # noqa: C901
     calls: list[dict], budget: int = 14_000
 ) -> str:  # noqa: C901
     """Bounded, provider-diverse excerpts, with pointers back to cached source."""
-    groups: dict[str, list[str]] = {}
+    groups: dict[str | tuple, list[str]] = {}
     seen = set()
-    for call in reversed(calls):
+    for index in reversed(range(len(calls))):
+        call = calls[index]
         name = str(call.get("tool", ""))
         if (
             call.get("dedup")
@@ -106,6 +126,14 @@ def shared_evidence(  # noqa: C901
         seen.add(identity)
         group = str(args.get("repo") or args.get("repository") or name)
         output = str(call.get("output", ""))
+        if name == "eks_filter_resources":
+            group = (
+                name,
+                args.get("cluster_name"),
+                args.get("namespace"),
+                args.get("kind"),
+            )
+            output = _eks_projection(output)
         if name == "read_investigation_evidence":
             # Evidence-reader results are the slices that let CORE inspect a
             # truncated tool response without repeating the provider request.
@@ -145,7 +173,7 @@ def shared_evidence(  # noqa: C901
                 + "\n[excerpt omitted; cached evidence remains available]\n"
                 + output[-300:]
             )
-        section = f"Tool: {name}\nInput: {json.dumps(args, default=str)[:450]}\nOutput: {output}"
+        section = f"Call #{index + 1} | Tool: {name}\nInput: {json.dumps(args, default=str)[:450]}\nOutput: {output}"
         groups.setdefault(group, []).append(section)
     selected = []
     for index in range(12):
@@ -226,6 +254,7 @@ def guarded_delegation(  # noqa: C901
     target: str,
     maximum: int,
     initial_assignment: bool = False,
+    review_delegation: Callable | None = None,
     learning_search: Callable[[str, str, dict[str, Any]], str] | None = None,
 ) -> Any:
     """Guard SDK agent-as-tool calls, including nested and parallel delegation."""
@@ -279,6 +308,29 @@ def guarded_delegation(  # noqa: C901
             reason = "This question was already delegated with unchanged evidence. Reuse the result; do not repeat it."
             record_stop(state, "unchanged_evidence", reason)
             return reason + "\n" + completed[cache_key]
+        review_needed = (
+            review_delegation
+            and not initial_assignment
+            and run.active_agents
+            and run.active_agents[-1] != "core"
+        )
+        if review_needed:
+            task_id = planned_task_id.get()
+            guidance = state.get("_core_peer_guidance", {}).get(task_id)
+            if guidance and not guidance.get("delivered"):
+                return "CORE redirected the task. Read the current direction before proposing a branch."
+            held_key = (
+                task_id,
+                run.active_agents,
+                cache_key,
+                str(state.get("_core_peer_guidance", {}).get(task_id)),
+                hashlib.sha256(
+                    str(state.get("_shared_findings", {})).encode()
+                ).hexdigest(),
+            )
+            held = state.setdefault("_held_delegations", {})
+            if held_key in held:
+                return held[held_key]
         if not initial_assignment and state.get("_core_collating"):
             state.setdefault("trace", []).append(
                 {"event": "collation_followup", "target": target}
@@ -295,6 +347,30 @@ def guarded_delegation(  # noqa: C901
 
         active.add(identity)
         active_roles.add(target)
+        if review_needed:
+            approved = False
+            try:
+                decision = await review_delegation(run, target, question)
+                if state.get("_core_peer_guidance", {}).get(task_id) is not guidance:
+                    decision = "CORE redirected the task during review. Reassess the branch using the new direction."
+                approved = decision == "APPROVE"
+                state.setdefault("trace", []).append(
+                    {
+                        "event": "core_branch_review",
+                        "id": planned_task_id.get(),
+                        "target": target,
+                        "approved": approved,
+                        "direction": decision,
+                    }
+                )
+                if not approved:
+                    result = "CORE held this branch: " + decision
+                    held[held_key] = result
+                    return result
+            finally:
+                if not approved:
+                    active.discard(identity)
+                    active_roles.discard(target)
         state.setdefault("trace", []).append(
             {
                 "event": "agent_collaboration",
@@ -337,12 +413,24 @@ def guarded_delegation(  # noqa: C901
         nested_ctx = replace(ctx, context=nested)
         token = current_request_context.set(nested)
         evidence_start = len(run.tool_calls_log)
+        parent_task = planned_task_id.get()
+        role_token = delegate_role.set(target)
+
+        def delegated_calls():
+            calls = run.tool_calls_log[evidence_start:]
+            if not isinstance(run.tool_calls_log, InvestigationCallLog):
+                return calls
+            return [
+                c
+                for c in calls
+                if c.get("task_id") == parent_task and c.get("delegate_role") == target
+            ]
+
         try:
             result = str(await invoke(nested_ctx, json.dumps(enriched)))
             required = required_evidence_providers(question, target)
-            missing = missing_evidence_providers(
-                run.tool_calls_log[evidence_start:], required, question
-            )
+            missing = missing_evidence_providers(delegated_calls(), required, question)
+            missing -= failed_evidence_providers(delegated_calls(), missing)
             if missing:
                 state.setdefault("trace", []).append(
                     {
@@ -364,10 +452,9 @@ def guarded_delegation(  # noqa: C901
                     "agent_task",
                     f"{target.replace('_', ' ').title()} is retrieving the missing source evidence",
                 )
-                retry_start = len(run.tool_calls_log)
                 result = str(await invoke(nested_ctx, json.dumps(retry_input)))
                 missing = missing_evidence_providers(
-                    run.tool_calls_log[retry_start:], required, question
+                    delegated_calls(), missing, question
                 )
                 if missing:
                     result += (
@@ -380,6 +467,7 @@ def guarded_delegation(  # noqa: C901
                 run.tool_calls_log
             )
         finally:
+            delegate_role.reset(role_token)
             current_request_context.reset(token)
             active.discard(identity)
             active_roles.discard(target)

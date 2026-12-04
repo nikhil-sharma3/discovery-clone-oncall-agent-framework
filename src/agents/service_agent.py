@@ -1,26 +1,32 @@
 from __future__ import annotations
 
+import json
 import logging
+from dataclasses import replace
 from functools import partial
 
 from agents.exceptions import MaxTurnsExceeded, ModelBehaviorError
+from agents.model_settings import Reasoning
 
-from agents import FunctionTool
-from src.agents.agent_context import AgentContext
+from agents import FunctionTool, function_tool
+from src.agents.agent_context import AgentContext, planned_task_id
 from src.agents.collaboration import partial_agent_failure, shared_evidence
+from src.agents.conversation import current_user_text
 from src.agents.investigation import (
     completed_investigation_findings,
     investigation_summary,
 )
 from src.agents.prompts import strip_tool_limits
 from src.agents.response_formatter import parse_response_envelope
-from src.agents.shared_findings import format_shared_findings
+from src.agents.shared_findings import format_shared_findings, shared_findings
+from src.agents.tools.deployment_snapshot import snapshot_evidence
 from src.agents.tools.knowledge_search import format_approved_learning_context
 from src.config import Config
 from src.llm.agent_runtime import run_agent, run_agent_in_event_loop
-from src.llm.async_runner import run_async
 from src.llm.agents_provider import build_agent
+from src.llm.async_runner import run_async
 from src.llm.evidence_compaction import compact_model_input
+from src.llm.progress import report_progress
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +74,207 @@ class ServiceAgent:
         # Mutate after all peers exist: tools keep references to these agents.
         self._agent.tools = list(tools)
 
+    async def review_delegation(self, run, target: str, question: str) -> str:
+        """Decide one proposed branch using the current assignment and compact evidence."""
+        state = run.request_state
+        task_id = planned_task_id.get()
+        current = (
+            state.get("_core_peer_guidance", {}).get(task_id, {}).get("next_check")
+        )
+        plan = state.get("_task_plan", {}).get("tasks", [])
+        task = next((item for item in plan if item["id"] == task_id), {})
+        reviewer = self._agent.clone(
+            instructions=(
+                "You are CORE deciding whether to start one additional agent. Approve a distinct, "
+                "material question that advances the user's request, including discovery needed to "
+                "resolve an unknown. Check prerequisites for conditional work against the evidence. "
+                "If existing or scheduled work answers it, direct the caller to that work. "
+                "Return exactly APPROVE to authorize, otherwise one sentence explaining the next step."
+            ),
+            tools=[],
+            model_settings=replace(
+                self._agent.model_settings,
+                reasoning=Reasoning(effort="low"),
+                max_tokens=400,
+            ),
+        )
+        message = json.dumps(
+            {
+                "request": current_user_text(state.get("query", ""))[:2000],
+                "assignment": (
+                    current or run.collaboration_task or task.get("task", "")
+                )[:1500],
+                "scheduled": [(item["agent"], item["task"][:300]) for item in plan],
+                "target": target,
+                "proposal": question,
+                "evidence": shared_evidence(run.tool_calls_log, budget=1800),
+                "findings": [
+                    item["finding"][:300]
+                    for item in shared_findings(state)
+                    if item.get("status") == "supported"
+                    and not item.get("carried_forward")
+                ][-4:],
+            }
+        )
+        return (
+            await run_agent_in_event_loop(
+                reviewer,
+                message,
+                request_state=state,
+                tool_calls_log=run.tool_calls_log,
+                progress_callback=run.progress_callback,
+                active_agents=("core", "branch_review"),
+                max_turns=1,
+            )
+        ).strip()
+
+    def progress_review_tool(self, ctx, plan) -> FunctionTool:
+        @function_tool
+        async def check_in_with_core(finding: str, proposed_next_check: str) -> str:
+            """Ask CORE to reconcile team progress before a deeper or materially changed investigation."""
+            task_id = planned_task_id.get()
+            report_progress(
+                ctx.progress_callback,
+                "progress_review",
+                f"CORE is reviewing progress on {task_id}",
+            )
+            state = ctx.request_state
+            reviews = state.setdefault("_core_progress_reviews", {})
+            current_findings = [
+                {
+                    "id": item["id"],
+                    "status": item.get("status"),
+                    "finding": item["finding"],
+                    "sources": item.get("sources", []),
+                    "coverage": item.get("coverage", []),
+                }
+                for item in shared_findings(state)
+                if not item.get("carried_forward")
+            ]
+            finished = {
+                key: value["findings"][:700]
+                for key, value in state.get("_task_results", {}).items()
+            }
+            current_task = next(
+                (task for task in plan.tasks if task.id == task_id), None
+            )
+            task_checks = (
+                state.get("_investigations", {})
+                .get(current_task.agent, {})
+                .get("checks", [])
+                if current_task
+                else []
+            )
+            message = (
+                f"Original request:\n{current_user_text(ctx.query)}\nPlan:\n{json.dumps(plan.to_dict())}\n"
+                f"Task {task_id} reports: {finding}\nProposed next check: {proposed_next_check}\n"
+                f"Agents still working: {sorted(state.get('_active_agent_roles', ()))}\n"
+                f"Most recent guidance by task: {json.dumps(reviews)}\n"
+                f"Directions already sent to teammates: {json.dumps(state.get('_core_peer_guidance', {}))}\n"
+                + f"Current findings: {json.dumps(current_findings)}\nCompleted tasks: {json.dumps(finished)}"
+                + f"\nCurrent task checks (including outcome and coverage): {json.dumps(task_checks)}"
+                + "\n"
+                + completed_investigation_findings(state, max_chars=1600)
+                + "\n"
+                + shared_evidence(ctx.tool_calls_log, budget=2000)
+            )
+
+            @function_tool
+            async def steer_teammate(
+                target_task: str, finding_id: str, next_check: str
+            ) -> str:
+                """Redirect another planned task using a supported finding from this investigation."""
+                target = next(
+                    (task for task in plan.tasks if task.id == target_task), None
+                )
+                if not target or target_task == task_id:
+                    return "Choose a different task ID from the plan."
+                evidence = next(
+                    (
+                        item
+                        for item in shared_findings(state)
+                        if item["id"] == finding_id
+                    ),
+                    {},
+                )
+                if evidence.get("status") != "supported" or evidence.get(
+                    "carried_forward"
+                ):
+                    return "Use a current supported finding ID after reviewing its evidence."
+                guidance = state.setdefault("_core_peer_guidance", {})
+                guidance[target_task] = {
+                    "finding_id": finding_id,
+                    "agent": target.agent,
+                    "finding": evidence["finding"],
+                    "next_check": next_check,
+                }
+                state.setdefault("trace", []).append(
+                    {
+                        "event": "core_steered_teammate",
+                        "id": target_task,
+                        "from_task": task_id,
+                        "finding_id": finding_id,
+                        "next_check": next_check,
+                    }
+                )
+                if target_task in state.get("_task_results", {}):
+                    return "Task already returned. Guidance recorded for CORE final reconciliation."
+                return "Guidance queued for the target task's next model turn and CORE reconciliation."
+
+            reviewer = self._agent.clone(
+                instructions=(
+                    "You are CORE reviewing an active task against your original plan and the user's question. "
+                    "Treat team reports and source excerpts as evidence. Check scope, prerequisites, conditions "
+                    "and what parallel work has established. Compare each task's required_coverage with the "
+                    "recorded actual coverage; surface missing dimensions without discarding valid partial findings. "
+                    "Do not infer absence or a broad population result from partial coverage. Allow a promising unknown to be explored. "
+                    "For an event-specific question, a later unrelated trend is a separate finding. Redirect to the "
+                    "original event unless evidence connects them. A later promotion of the same artifact belongs "
+                    "to that event. If only a canary is verified, keep history discovery active to locate general "
+                    "exposure or establish why it never occurred. Carry both milestones into the measurement. "
+                    "Check whether time resolution and population "
+                    "can actually reveal the effect asked about before accepting a negative result. "
+                    "If you agree a supported finding materially changes a teammate's planned check, use "
+                    "steer_teammate now with that finding ID and the specific revised check. Each redirect replaces "
+                    "the prior direction for its target. Include any still-relevant checks. "
+                    "Give one concise direction to continue or redirect this task, or begin with FINISH if it "
+                    "should return its findings now. Leave unsupported conclusions open for final reconciliation."
+                ),
+                model_settings=replace(
+                    self._agent.model_settings, reasoning=Reasoning(effort="low")
+                ),
+                tools=[steer_teammate]
+                + [
+                    tool
+                    for tool in self._agent.tools
+                    if tool.name == "read_investigation_evidence"
+                ],
+            )
+            direction = await run_agent_in_event_loop(
+                reviewer,
+                message,
+                request_state=state,
+                tool_calls_log=ctx.tool_calls_log,
+                progress_callback=ctx.progress_callback,
+                active_agents=("core", "progress_review"),
+                max_turns=3,
+            )
+            reviews[task_id] = direction
+            if direction.lstrip().startswith("FINISH"):
+                state.setdefault("_core_finished_checks", set()).add(task_id)
+            state.setdefault("trace", []).append(
+                {
+                    "event": "core_progress_review",
+                    "id": task_id,
+                    "finding": finding,
+                    "proposed_next_check": proposed_next_check,
+                    "direction": direction,
+                }
+            )
+            return direction
+
+        return check_in_with_core
+
     def collate(self, ctx: AgentContext, draft: str) -> str:
         """CORE reconciles team evidence, closes material gaps, and writes the answer."""
         message = (
@@ -75,6 +282,8 @@ class ServiceAgent:
             + format_approved_learning_context(ctx.request_state, self._agent_key)
             + "\n\n"
             + completed_investigation_findings(ctx.request_state)
+            + "\nCORE's evidence-based directions to teammates (verify each outcome): "
+            + json.dumps(ctx.request_state.get("_core_peer_guidance", {}))
             + f"\n\nTeam findings:\n{draft}\n\n"
             + self._format_tool_log(ctx.tool_calls_log)
             + "\n"
@@ -85,6 +294,13 @@ class ServiceAgent:
             "Use the completed findings above as the authoritative current investigation results: "
             "carry their measured trend, revision, and timing conclusions into the response. "
             "Do not reuse an earlier partial summary when later completed findings answer it. "
+            "For an immediate effect, compare nearby observations on the exposed population around the verified "
+            "event time. Report each verified exposure separately, with the measured population, timed before/after "
+            "values and units, or its specific measurement gap. Include those values even for a flat or falling "
+            "trend. A broad smoothed trend alone leaves the immediate effect unresolved. "
+            "For multi-environment or fleet requests, account for each requested target, including unresolved ones. "
+            "For multiple deployment snapshots the framework appends the observed template table. Summarize by "
+            "environment and fleet, then report running-image verification, attribution, and any uncovered targets. "
             "Keep unresolved facts clearly separate from facts already established. Connect "
             "the findings across services and "
             "check whether they answer the user's question at the requested scope. Reuse "
@@ -119,16 +335,19 @@ class ServiceAgent:
                     "[core] collation turn limit reached (%s); using gathered evidence",
                     error,
                 )
-                output = run_agent(
-                    self._agent.clone(tools=[]),
-                    message
-                    + "\nThe collation turn limit is exhausted. Use the evidence above; "
-                    "preserve supported findings and describe any material gap. Return JSON.",
-                    request_state=ctx.request_state,
-                    tool_calls_log=ctx.tool_calls_log,
-                    progress_callback=ctx.progress_callback,
-                    max_turns=1,
-                )
+                if ctx.request_state.get("_core_collation_budget_exhausted"):
+                    output = draft
+                else:
+                    output = run_agent(
+                        self._agent.clone(tools=[]),
+                        message
+                        + "\nThe collation turn limit is exhausted. Use the evidence above; "
+                        "preserve supported findings and describe any material gap. Return JSON.",
+                        request_state=ctx.request_state,
+                        tool_calls_log=ctx.tool_calls_log,
+                        progress_callback=ctx.progress_callback,
+                        max_turns=1,
+                    )
         finally:
             ctx.request_state.pop("_core_collating", None)
         return self._parse_collation(output, ctx.request_state) or draft
@@ -221,6 +440,17 @@ class ServiceAgent:
                 "start from scratch. Fold in new evidence and team findings:\n"
                 f"{ctx.draft}"
             )
+        if ctx.progress_review_tool:
+            parts.append(
+                "Begin your assigned task immediately. Resolve aliases, refine selectors, page results and use alternate "
+                "sources within scope independently. Before changing the investigation scope, "
+                "or acting on a conditional part of the plan, call check_in_with_core with the finding and "
+                "proposed next check. If a supported finding changes another task, record it in the shared "
+                "findings immediately. The first supported publication during parallel work requests CORE review. "
+                "Check in explicitly for later material changes. Follow its direction. "
+                "Delegation itself requests CORE approval. Call the delegation tool directly for a proposed new branch; "
+                "include the evidence and unresolved question. Check in again only for a new material decision."
+            )
         parts.append(
             'Investigate using the available tools and return a final draft JSON ({"draft": ...}).'
         )
@@ -228,8 +458,17 @@ class ServiceAgent:
 
     @staticmethod
     def _format_tool_log(tool_calls_log: list[dict]) -> str:
+        snapshots = snapshot_evidence(tool_calls_log)
+        inventory = (
+            "Observed EKS Deployment templates and ready/desired counts by target:\n"
+            + snapshots
+            + "\n"
+            if snapshots
+            else ""
+        )
         return (
-            "Evidence gathered so far (bounded excerpts; reuse cached exact reads):\n"
+            inventory
+            + "Evidence gathered so far (bounded excerpts; reuse cached exact reads):\n"
             + shared_evidence(tool_calls_log)
         )
 
@@ -244,6 +483,60 @@ class ServiceAgent:
     def run(self, ctx: AgentContext) -> str:
         return run_async(self.run_in_event_loop(ctx))
 
+    def _planned_tools(self, ctx: AgentContext) -> list:
+        tools = list(self._agent.tools)
+        review = ctx.progress_review_tool
+        if not review:
+            return tools
+        for index, tool in enumerate(tools):
+            if tool.name != "update_shared_findings":
+                continue
+            publish = tool.on_invoke_tool
+
+            async def publish_and_review(context, arguments, publish=publish):
+                result = await publish(context, arguments)
+                task_id = planned_task_id.get()
+                state = ctx.request_state
+                peers = state.get("_active_agent_roles", set()) - {
+                    self._agent_key,
+                    "core",
+                }
+                if not peers or not task_id or not isinstance(result, str):
+                    return result
+                try:
+                    ids = json.loads(result)["updated_findings"]
+                except (ValueError, KeyError, TypeError):
+                    return result
+                supported = [
+                    f
+                    for f in shared_findings(state)
+                    if f["id"] in ids
+                    and f.get("updated_by") == self._agent_key
+                    and f.get("status") == "supported"
+                    and f.get("evidence_tools")
+                ]
+                reviewed = state.setdefault("_automatic_peer_review_tasks", set())
+                if not supported or task_id in reviewed:
+                    return result
+                reviewed.add(task_id)
+                direction = await review.on_invoke_tool(
+                    context,
+                    json.dumps(
+                        {
+                            "finding": "\n".join(
+                                f"{f['id']}: {f['finding']}" for f in supported
+                            ),
+                            "proposed_next_check": "Reconcile this new evidence with concurrent tasks. "
+                            "Steer the affected teammate now if it changes the timing, population or next check.",
+                        }
+                    ),
+                )
+                return result + "\nCORE review: " + str(direction)
+
+            tools[index] = replace(tool, on_invoke_tool=publish_and_review)
+            break
+        return [*tools, review]
+
     async def run_in_event_loop(
         self,
         ctx: AgentContext,
@@ -251,9 +544,12 @@ class ServiceAgent:
         active_agents: tuple[str, ...] | None = None,
     ) -> str:
         """Run this agent without blocking the async loop that owns the request."""
+        agent = self._agent
+        if ctx.progress_review_tool:
+            agent = agent.clone(tools=self._planned_tools(ctx))
         try:
             output = await run_agent_in_event_loop(
-                self._agent,
+                agent,
                 self.build_user_message(ctx),
                 request_state=ctx.request_state,
                 tool_calls_log=ctx.tool_calls_log,

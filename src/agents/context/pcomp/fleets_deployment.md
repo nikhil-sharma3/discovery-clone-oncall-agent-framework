@@ -30,7 +30,7 @@ The prod3/prod alias is the owner's name for hs-eks-prod-api-apse1.
 PComp __resources/app_configs/prod-sgp-fleet-{1,2,3,4}.json descriptions agree with
 watch, ads-widget, start/freshstart and CVD intent. Do not substitute fleet-watch
 or fleet-ads for the FLEET config selector when reading the code's config files.
-Load and other regions have their own overrides. Do not infer all fleets exist
+For all-environment coverage, inspect the siblings of sgp.yaml in the same inventory directory. develop.yaml, qa.yaml and preprod.yaml identify separate nonprod configurations. eu.yaml sets APP_ENV to prod-mena. Load has base and per-fleet overrides, and prism-npd.yaml is an additional inventory entry. Confirm current placement and live status; an override alone does not prove an active Deployment. Do not infer all fleets exist
 in every cluster; cells/canaries and shared dependencies may differ.
 
 config/config.go loads base/environment configuration and merges the FLEET file.

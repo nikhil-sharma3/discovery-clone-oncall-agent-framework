@@ -3,12 +3,14 @@
 import base64
 import json
 import re
+import threading
 from urllib.parse import quote
 
 from src.integrations.github_actions_read_client import GitHubActionsReadClient
 from src.integrations.read_only_mcp_client import _validate_scope
 from src.integrations.repository_cache import APPROVED_REPOSITORIES
 from src.integrations.repository_diagnostics import repository_diagnostic
+from src.llm.run_context import current_request_context
 
 _ALLOWED = {*APPROVED_REPOSITORIES, "core-oncall-agent-framework"}
 
@@ -19,11 +21,46 @@ def _key(value):
     return value
 
 
+def pat_repo_denied(owner, repo):
+    run = current_request_context.get(None)
+    return bool(
+        run and (owner, repo) in run.request_state.get("_github_denied_repos", set())
+    )
+
+
 class GitHubReadClient(GitHubActionsReadClient):
+    def _check_repo_visibility(self, path):
+        match = re.fullmatch(r"(/repos/([^/]+)/([^/]+))/.+", path)
+        run = current_request_context.get(None)
+        if not match or not run:
+            return
+        base, owner, repo = match.groups()
+        key = owner, repo
+        state = run.request_state
+        lock = state.setdefault("_github_visibility_locks", {}).setdefault(
+            key, threading.Lock()
+        )
+        with lock:
+            checked = state.setdefault("_github_visibility_checked", set())
+            if key in checked:
+                return
+            with self._get(base) as probe:
+                if probe.status_code in {403, 404}:
+                    state.setdefault("_github_denied_repos", set()).add(key)
+                if probe.status_code in {200, 403, 404}:
+                    checked.add(key)
+
     def request(self, path, params=None, *, accept="application/vnd.github+json"):
+        repository = re.match(r"/repos/([^/]+)/([^/]+)(?:/|$)", path)
+        if repository and pat_repo_denied(*repository.groups()):
+            raise ValueError(
+                "GitHub PAT repository read already denied in this investigation"
+            )
         response = self._get(path, params=params, accept=accept)
         try:
             if response.status_code != 200:
+                if response.status_code in {403, 404}:
+                    self._check_repo_visibility(path)
                 message = ""
                 for chunk in response.iter_content(2048):
                     try:
@@ -40,7 +77,9 @@ class GitHubReadClient(GitHubActionsReadClient):
             for part in response.iter_content(16384):
                 size += len(part)
                 if size > 4 * 1024 * 1024:
-                    raise ValueError("GitHub response exceeds the bounded 4 MiB transfer; narrow the resource/page")
+                    raise ValueError(
+                        "GitHub response exceeds the bounded 4 MiB transfer; narrow the resource/page"
+                    )
                 parts.append(part)
             return b"".join(parts), 'rel="next"' in response.headers.get("Link", "")
         finally:
@@ -56,7 +95,11 @@ class GitHubReadClient(GitHubActionsReadClient):
         base = f"/repos/{owner}/{repo}"
         if operation == "get_file_contents":
             path = args.get("path", "")
-            if path.startswith("/") or "\\" in path or any(part in {".", ".."} for part in path.split("/")):
+            if (
+                path.startswith("/")
+                or "\\" in path
+                or any(part in {".", ".."} for part in path.split("/"))
+            ):
                 raise ValueError("Use a safe repository-relative file path")
             ref = args.get("sha") or args.get("ref")
             params = {"ref": ref} if ref and ref != "HEAD" else None
@@ -65,13 +108,20 @@ class GitHubReadClient(GitHubActionsReadClient):
             if isinstance(data, dict) and data.get("type") == "file":
                 if data.get("encoding") == "none":
                     body, _ = self.request(
-                        base + "/contents/" + quote(path, safe="/"), params, accept="application/vnd.github.raw+json"
+                        base + "/contents/" + quote(path, safe="/"),
+                        params,
+                        accept="application/vnd.github.raw+json",
                     )
                 else:
                     body = base64.b64decode(data.get("content", ""))
                 if len(body) > 2_000_000 or b"\x00" in body:
-                    raise ValueError("File is binary or exceeds the 2 MB code evidence bound")
-                return f"successfully downloaded text file (SHA: {data.get('sha', '')})\n" + body.decode("utf-8")
+                    raise ValueError(
+                        "File is binary or exceeds the 2 MB code evidence bound"
+                    )
+                return (
+                    f"successfully downloaded text file (SHA: {data.get('sha', '')})\n"
+                    + body.decode("utf-8")
+                )
             return json.dumps(data)
         raise ValueError("Unsupported repository operation")
 
@@ -80,7 +130,12 @@ class GitHubReadClient(GitHubActionsReadClient):
         if error:
             raise ValueError(error)
         raw, more = self.request(
-            "/search/code", {"q": args["query"], "per_page": min(20, args.get("perPage") or 5), "page": args.get("page", 1)}
+            "/search/code",
+            {
+                "q": args["query"],
+                "per_page": min(20, args.get("perPage") or 5),
+                "page": args.get("page", 1),
+            },
         )
         data = json.loads(raw)
         return json.dumps(
@@ -89,18 +144,26 @@ class GitHubReadClient(GitHubActionsReadClient):
                 "has_next_page": more,
                 "incomplete_results": data.get("incomplete_results", False),
                 "items": [
-                    {key: item[key] for key in ("name", "path", "sha", "html_url") if key in item}
+                    {
+                        key: item[key]
+                        for key in ("name", "path", "sha", "html_url")
+                        if key in item
+                    }
                     for item in data.get("items", [])
                 ],
             }
         )
 
-    def read_resource(self, repo, resource, number=None, ref="HEAD", page=1, per_page=20):
+    def read_resource(
+        self, repo, resource, number=None, ref="HEAD", page=1, per_page=20
+    ):
         if not self._token:
             raise ValueError("GITHUB_PAT is not configured")
         _key(repo)
-        if repo not in _ALLOWED:
-            raise ValueError("Use an approved Hotstar repository for detailed GitHub reads")
+        if repo not in _ALLOWED and resource != "commit":
+            raise ValueError(
+                "Use an approved Hotstar repository for detailed GitHub reads"
+            )
         base = f"/repos/hotstar/{repo}"
         paths = {
             "repository": "",
@@ -114,21 +177,40 @@ class GitHubReadClient(GitHubActionsReadClient):
             "tags": "/tags",
             "pull_requests": "/pulls",
         }
-        if resource in {"pull_request", "pr_files", "pr_comments", "pr_review_comments", "pr_reviews", "pr_diff"}:
+        if resource in {
+            "pull_request",
+            "pr_files",
+            "pr_comments",
+            "pr_review_comments",
+            "pr_reviews",
+            "pr_diff",
+        }:
             if not number or number < 1:
                 raise ValueError("A positive pull request number is required")
             path = (
                 f"/issues/{number}/comments"
                 if resource == "pr_comments"
                 else f"/pulls/{number}"
-                + {"pr_files": "/files", "pr_review_comments": "/comments", "pr_reviews": "/reviews"}.get(resource, "")
+                + {
+                    "pr_files": "/files",
+                    "pr_review_comments": "/comments",
+                    "pr_reviews": "/reviews",
+                }.get(resource, "")
             )
         elif resource in paths:
             path = paths[resource]
         else:
-            raise ValueError("Unsupported GitHub read resource; no write endpoints are available")
-        accept = "application/vnd.github.diff" if resource == "pr_diff" else "application/vnd.github+json"
-        raw, more = self.request(base + path, {"page": page, "per_page": per_page}, accept=accept)
+            raise ValueError(
+                "Unsupported GitHub read resource; no write endpoints are available"
+            )
+        accept = (
+            "application/vnd.github.diff"
+            if resource == "pr_diff"
+            else "application/vnd.github+json"
+        )
+        raw, more = self.request(
+            base + path, {"page": page, "per_page": per_page}, accept=accept
+        )
         return raw.decode("utf-8"), more
 
     def named(self, name, args):
@@ -141,7 +223,9 @@ class GitHubReadClient(GitHubActionsReadClient):
         if scope_error:
             raise ValueError(scope_error)
         if args.get("owner", "hotstar") != "hotstar":
-            raise ValueError("Use the MCP metadata fallback for external repository ownership")
+            raise ValueError(
+                "Use the MCP metadata fallback for external repository ownership"
+            )
         resource = {
             "get_commit": "commit",
             "list_branches": "branches",
@@ -176,15 +260,22 @@ class GitHubReadClient(GitHubActionsReadClient):
             )
         )
         if operation in {"list_commits", "list_pull_requests"}:
-            params = {"page": args.get("page", 1), "per_page": min(50, args.get("perPage") or args.get("per_page") or 20)}
+            params = {
+                "page": args.get("page", 1),
+                "per_page": min(50, args.get("perPage") or args.get("per_page") or 20),
+            }
             filters = (
                 ("sha", "author", "since", "until", "path")
                 if operation == "list_commits"
                 else ("state", "head", "base", "sort", "direction")
             )
-            params.update({key: args[key] for key in filters if args.get(key) is not None})
+            params.update(
+                {key: args[key] for key in filters if args.get(key) is not None}
+            )
             endpoint = "/commits" if operation == "list_commits" else "/pulls"
-            raw_bytes, more = self.request(f"/repos/hotstar/{_key(args['repo'])}" + endpoint, params)
+            raw_bytes, more = self.request(
+                f"/repos/hotstar/{_key(args['repo'])}" + endpoint, params
+            )
             raw = raw_bytes.decode("utf-8")
         # Preserve API pagination in the response rather than silently stopping.
         try:

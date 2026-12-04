@@ -8,10 +8,7 @@ from pydantic import ValidationError
 from src.agents.agent_context import AgentRole
 from src.agents.agent_routing_config import SERVICE_AGENT_PROMPTS
 from src.agents.agent_team import AgentTeam
-from src.agents.tools.layout_context import (
-    LayoutContextArgs,
-    create_layout_context_tools,
-)
+from src.agents.tools.layout_context import create_layout_context_tools
 from src.agents.tools.remote_mcp_tools import (
     OPERATIONAL_REFERENCE_REPOSITORIES,
     SERVICE_REPOSITORIES,
@@ -25,7 +22,9 @@ class LayoutContextTests(unittest.TestCase):
         self.tool = create_layout_context_tools()[0]
 
     def test_selected_topics_do_not_load_other_references(self):
-        result = self.tool.invoke({"topics": ["portals", "datastores_revamp", "portals"]})
+        result = self.tool.invoke(
+            {"topics": ["portals", "datastores_revamp", "portals"]}
+        )
         self.assertEqual(result.count("Topic: portals"), 1)
         self.assertIn("postgres_config.enabled", result)
         self.assertIn("Formerly Content Ops Dashboard", result)
@@ -38,7 +37,9 @@ class LayoutContextTests(unittest.TestCase):
                 self.tool.invoke({"topics": topics})
 
     def test_every_advertised_topic_is_bundled_and_bounded(self):
-        topics = LayoutContextArgs.model_json_schema()["properties"]["topics"]["items"]["enum"]
+        topics = self.tool.args_schema.model_json_schema()["properties"]["topics"][
+            "items"
+        ]["enum"]
         for topic in topics:
             result = self.tool.invoke({"topics": [topic]})
             self.assertIn("Topic: " + topic, result)
@@ -46,7 +47,9 @@ class LayoutContextTests(unittest.TestCase):
             self.assertLess(len(result), 6500)
 
     def test_only_layout_loads_overview_and_other_service_agents_can_read_topics(self):
-        overview = (Path(__file__).resolve().parents[1] / "src/agents/context/layout_service.md").read_text()
+        overview = (
+            Path(__file__).resolve().parents[1] / "src/agents/context/layout_service.md"
+        ).read_text()
         self.assertIn(overview, SERVICE_AGENT_PROMPTS["layout_service"])
         for role in get_args(AgentRole):
             if role != "layout_service":
@@ -60,9 +63,14 @@ class LayoutContextTests(unittest.TestCase):
 
     def test_repository_access_includes_proxy_and_shared_retool_sources(self):
         for role in ("layout_service", "core", "deployment"):
-            allowed = set(SERVICE_REPOSITORIES[role]) | set(OPERATIONAL_REFERENCE_REPOSITORIES)
+            allowed = set(SERVICE_REPOSITORIES[role]) | set(
+                OPERATIONAL_REFERENCE_REPOSITORIES
+            )
             for repo, path in (
-                ("hs-core-layout-service-nginx", "nginx/prod/templates/layout_service_nginx.conf.template"),
+                (
+                    "hs-core-layout-service-nginx",
+                    "nginx/prod/templates/layout_service_nginx.conf.template",
+                ),
                 (
                     "retool-applications",
                     "apps/hs-core/Hotstar Page Portal (HoPP) (Formerly Content Ops Dashboard)/functions.rsx",
@@ -87,5 +95,9 @@ class LayoutContextTests(unittest.TestCase):
         self.assertIsNotNone(key)
         self.assertIsNone(output)
         state["_read_tool_cache"][key] = "Nginx reference"
-        self.assertEqual(_dedup_result(self.tool, args, state, log, cache)[1], "Nginx reference")
-        self.assertIn("cached result", _dedup_result(self.tool, args, state, log, cache)[1])
+        self.assertEqual(
+            _dedup_result(self.tool, args, state, log, cache)[1], "Nginx reference"
+        )
+        self.assertIn(
+            "cached result", _dedup_result(self.tool, args, state, log, cache)[1]
+        )

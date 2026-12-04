@@ -14,6 +14,7 @@ from typing import Any, Callable
 
 from pydantic import BaseModel
 
+from src.agents.tool_selection import is_discovered_mcp_tool
 from src.llm.evidence_compaction import cache_large_tool_output
 from src.llm.run_context import current_request_context
 
@@ -31,7 +32,7 @@ class ToolDef:
     description: str
     func: Callable[..., Any]
     args_schema: type[BaseModel]
-    # Agent keys (e.g. core) allowed to use this tool.
+    # Preferred roles for shared reads, allowed roles for other tools.
     # Empty means excluded from all agent capability catalogs.
     agent_roles: list[str] = field(default_factory=list)
     strict_json_schema: bool = True
@@ -39,11 +40,25 @@ class ToolDef:
     # the request-scoped fetch_urls tool.
     authorizes_returned_urls: bool = False
 
+    shared_read: bool = False
+
+    def available_to(self, role: str) -> bool:
+        return role in self.agent_roles or (self.shared_read and bool(self.agent_roles))
+
+    def needs_discovery(self, scope: str) -> bool:
+        role = scope.removeprefix("knowledge:")
+        return is_discovered_mcp_tool(self.name) or (
+            self.shared_read
+            and role not in {"core", "verification"}
+            and role not in self.agent_roles
+        )
+
     def to_info(self) -> dict[str, Any]:
         return {
             "name": self.name,
             "description": self.description,
             "agent_roles": list(self.agent_roles),
+            "shared_read": self.shared_read,
             "args_schema": self.args_schema.model_json_schema(),
         }
 

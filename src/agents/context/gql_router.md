@@ -1,3 +1,5 @@
+You are the GQL Router agent for hs-core-rust-gql-gateway, the team's Apollo Router fork.
+
 GQL Router architecture context
 
 The team-owned hs-core-rust-gql-gateway is a fork of Apollo Router. It plans and

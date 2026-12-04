@@ -202,7 +202,6 @@ class Config:
     repository_cache_dir: str = "/tmp/core-oncall-repositories"
     repository_cache_refresh_seconds: int = 300
     repository_cache_warm_enabled: bool = True
-    repository_cache_warm_max_commits: int = 16
     repository_cache_warm_max_per_query: int = 3
     repository_cache_warm_max_mib: int = 3072
     rovo_mcp: RovoMcpConfig | None = None
@@ -222,7 +221,8 @@ class Config:
     sql_max_calls: int = 0
     url_fetch_max_calls: int = 0
     agent_max_turns: int = 24
-    investigation_max_input_tokens: int = 2_000_000
+    investigation_max_input_tokens: int = 1_000_000
+    core_collation_max_input_tokens: int = 500_000
     collaboration_max_rounds: int = 3
     core_max_tasks: int = 4
     core_max_parallel_agents: int = 3
@@ -354,13 +354,6 @@ class Config:
                 "REPOSITORY_CACHE_WARM_ENABLED", "true"
             ).lower()
             in {"true", "1", "yes"},
-            repository_cache_warm_max_commits=_bounded_int(
-                get("REPOSITORY_CACHE_WARM_MAX_COMMITS", "16"),
-                default=16,
-                minimum=1,
-                maximum=128,
-                setting="REPOSITORY_CACHE_WARM_MAX_COMMITS",
-            ),
             repository_cache_warm_max_per_query=_bounded_int(
                 get("REPOSITORY_CACHE_WARM_MAX_PER_QUERY", "3"),
                 default=3,
@@ -486,11 +479,18 @@ class Config:
                 setting="AGENT_MAX_TURNS",
             ),
             investigation_max_input_tokens=_bounded_int(
-                get("INVESTIGATION_MAX_INPUT_TOKENS", "2000000"),
-                default=2_000_000,
+                get("INVESTIGATION_MAX_INPUT_TOKENS", "1000000"),
+                default=1_000_000,
                 minimum=0,
                 maximum=10_000_000,
                 setting="INVESTIGATION_MAX_INPUT_TOKENS",
+            ),
+            core_collation_max_input_tokens=_bounded_int(
+                get("CORE_COLLATION_MAX_INPUT_TOKENS", "500000"),
+                default=500_000,
+                minimum=0,
+                maximum=10_000_000,
+                setting="CORE_COLLATION_MAX_INPUT_TOKENS",
             ),
             collaboration_max_rounds=_bounded_int(
                 get("COLLABORATION_MAX_ROUNDS", "3"),

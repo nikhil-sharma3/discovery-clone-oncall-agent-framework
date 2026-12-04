@@ -10,15 +10,17 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
+COPY .local-certs/hive-ca-bundle.pem /tmp/local-ca-bundle.pem
+
 RUN apt-get update && apt-get install -y --no-install-recommends \
     git ripgrep jq grep sed findutils coreutils ca-certificates curl util-linux libatomic1 \
     && mkdir -p /etc/apt/keyrings \
-    && curl -fsSL https://www.charlesproxy.com/packages/apt/charles-repo.asc -o /etc/apt/keyrings/charles-repo.asc \
+    && curl --cacert /tmp/local-ca-bundle.pem -fsSL https://www.charlesproxy.com/packages/apt/charles-repo.asc -o /etc/apt/keyrings/charles-repo.asc \
     && echo 'deb [signed-by=/etc/apt/keyrings/charles-repo.asc] https://www.charlesproxy.com/packages/apt/ charles-proxy main' \
         > /etc/apt/sources.list.d/charles.list \
-    && apt-get update \
-    && apt-get install -y --no-install-recommends charles-proxy5 \
-    && rm -rf /var/lib/apt/lists/* \
+    && apt-get -o Acquire::https::CaInfo=/tmp/local-ca-bundle.pem update \
+    && apt-get -o Acquire::https::CaInfo=/tmp/local-ca-bundle.pem install -y --no-install-recommends charles-proxy5 \
+    && rm -rf /var/lib/apt/lists/* /tmp/local-ca-bundle.pem \
     && groupadd --gid 1001 python-worker \
     && useradd --uid 1001 --gid 1001 --no-create-home --home-dir /nonexistent \
         --shell /usr/sbin/nologin python-worker
@@ -29,8 +31,10 @@ ENV CHARLES_CLI_PATH=/usr/bin/charles \
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-RUN python -m playwright install --with-deps chromium \
-    && chmod -R a+rX /ms-playwright
+COPY .local-certs/hive-ca-bundle.pem /tmp/local-ca-bundle.pem
+RUN NODE_EXTRA_CA_CERTS=/tmp/local-ca-bundle.pem python -m playwright install --with-deps chromium \
+    && chmod -R a+rX /ms-playwright \
+    && rm /tmp/local-ca-bundle.pem
 RUN mkdir -p /app/repository-cache && chown -R 1000:1000 /app
 
 COPY --chown=1000:1000 src/ src/

@@ -1,3 +1,5 @@
+Page Compositor scope includes the service and hs-core-widget-binder-query binders, query mappers, and plugins loaded in its pod. Check hs-core-commons when binder behavior depends on shared code. For PComp capability questions, identify the relevant PComp orchestration, Layout Service, binder/query mapping, shared platform code, or a downstream domain service. Use repository evidence to explain existing support, any required changes, ownership and unresolved evidence. Prefer normal request flow for fetch/composition, sub-controller for explicit user actions, state machine for central state progression, and binder/query for widget-specific mapping. Do not infer Layout Service internals from PComp integration alone. This adapts the BFF capability classifier; no telemetry or feedback is required in the answer.
+
 PComp architecture context
 
 PComp is the main Backend Foundations composition component: it assembles client
@@ -52,6 +54,9 @@ The watch/ads EKS deployment suffixes are fleet-watch/fleet-ads respectively.
 In SGP, watch/ads/CVD are in hs-eks-prod2-api-apse1; default/start are in
 hs-eks-prod-api-apse1 (prod3, aliased prod), all in hs-core. Live EKS reads on
 2026-11-10 confirmed the base, cell-0 and cell-x Deployment variants there.
+Within a PComp fleet, cell-0 is the 0% traffic canary and cell-x is the roughly
+1% canary. The default cell is the full rollout for that scope. Use its successful
+rollout time when discussing broad production exposure.
 Treat placement as a verified lookup hint; recheck live state when investigating.
 Inventory confirms workload/config mappings, while
 the owner describes Akamai selecting the start/watch origins. The three source

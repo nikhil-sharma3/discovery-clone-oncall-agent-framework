@@ -2,27 +2,16 @@
 
 from typing import Literal
 
-LaunchDarklyProject = Literal[
-    "hs-core-page-composi",
-    "core-server-cache",
-    "seceng-gateway-np",
-    "seceng-gateway-prod",
-    "hs-core-pc-error-lib",
-    "error-library",
-    "entitlement-prod",
-    "entitlement-np",
-]
+from src.agents.team_context import optional_profile_json
 
-SERVICE_PROJECTS = {
-    "hs-core-page-composi": "PComp and widget binders, prod and nonprod",
-    "core-server-cache": "PComp server-side caching",
-    "seceng-gateway-np": "Auth services, nonprod",
-    "seceng-gateway-prod": "Auth services, prod",
-    "hs-core-pc-error-lib": "Error library, prod (display name hs-core-pc-error-library-prod)",
-    "error-library": "Error library, nonprod",
-    "entitlement-prod": "Entitlement dependency, prod",
-    "entitlement-np": "Entitlement dependency, nonprod",
-}
+SERVICE_PROJECTS = optional_profile_json("launchdarkly_projects.json") or {}
+if not SERVICE_PROJECTS or not all(
+    k.strip() and isinstance(v, str) for k, v in SERVICE_PROJECTS.items()
+):
+    raise ValueError(
+        "launchdarkly_projects.json must map approved project keys to service descriptions"
+    )
+LaunchDarklyProject = Literal[*SERVICE_PROJECTS]
 
 
 def project_guidance() -> str:

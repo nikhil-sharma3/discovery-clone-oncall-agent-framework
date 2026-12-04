@@ -10,6 +10,7 @@ from src.agents.tools.learning_facts import LearningFact, facts_content, grounde
 from src.agents.tools.learning_quality import evaluate_learning_quality
 from src.agents.tools.tool_def import ToolDef
 from src.integrations.repository_diagnostics import repository_diagnostic
+from src.llm.run_context import current_request_context
 from src.services.memory.agent_memory_postgres import KNOWLEDGE_DB_KEY
 from src.services.memory.learning_limits import (
     ExistingLearning,
@@ -103,6 +104,9 @@ def create_knowledge_tools(  # noqa: C901
             return f"Error searching knowledge: {exc}"
 
     def save_learning(title: str, facts: list[dict], when_to_use: str = "") -> str:
+        context = current_request_context.get(None)
+        if context and context.request_state.get("_refining_learning"):
+            return "Learning refinement is read-only. Return evidence for the reviewer."
         if not memory_db:
             return "Error: memory DB not available"
         try:

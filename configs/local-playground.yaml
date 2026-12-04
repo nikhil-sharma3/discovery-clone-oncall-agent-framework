@@ -1,4 +1,5 @@
 # Local-only playground settings. Secrets stay in the environment / .env file.
+REPOSITORY_CACHE_DIR: /app/repository-cache
 DATABASE_ENABLED: true
 POSTGRES_HOST: playground-db
 POSTGRES_PORT: 5432

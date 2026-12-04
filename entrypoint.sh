@@ -13,6 +13,10 @@ fi
 
 # Keep arbitrary generated Python in its own unprivileged UID even though it
 # shares the application container. It receives no application environment.
+# A tmpfs mount can hide the worker-owned directory from the image.
+if [ "$(stat -c %u:%g /work)" != "1001:1001" ]; then
+    chown 1001:1001 /work
+fi
 setpriv --reuid=1001 --regid=1001 --clear-groups --no-new-privs \
     /usr/bin/env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/tmp \
     PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \

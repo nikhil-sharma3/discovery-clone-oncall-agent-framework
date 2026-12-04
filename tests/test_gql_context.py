@@ -1,31 +1,36 @@
 import unittest
-from types import SimpleNamespace
 from typing import get_args
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from pydantic import ValidationError
 
 from src.agents.agent_context import AgentRole
 from src.agents.agent_routing_config import SERVICE_AGENT_PROMPTS
 from src.agents.agent_team import AgentTeam
-from src.agents.tools.gql_context import GqlTopic, create_gql_context_tools
+from src.agents.tools.gql_context import create_gql_context_tools
+from src.agents.tools.hive_schema import create_hive_schema_tools
 
 
 class GqlContextTests(unittest.TestCase):
     def test_every_topic_is_available_with_small_selected_reads(self):
         tool = create_gql_context_tools()[0]
-        for topic in get_args(GqlTopic):
+        topic_schema = tool.args_schema.model_json_schema()["properties"]["topics"][
+            "items"
+        ]
+        for topic in topic_schema["enum"]:
             output = tool.invoke({"topics": [topic]})
             self.assertIn("Topic: " + topic, output)
             self.assertLess(len(output), 6000)
         self.assertEqual(
-            tool.invoke({"topics": ["hive_schema", "hive_schema"]}).count("Topic: hive_schema"),
+            tool.invoke({"topics": ["hive_schema", "hive_schema"]}).count(
+                "Topic: hive_schema"
+            ),
             1,
         )
         with self.assertRaises(ValidationError):
             tool.invoke({"topics": ["../.env"]})
         with self.assertRaises(ValidationError):
-            tool.invoke({"topics": list(get_args(GqlTopic))})
+            tool.invoke({"topics": topic_schema["enum"]})
 
     def test_only_gql_preloads_overview_and_all_peers_can_read_topics(self):
         marker = "GQL Router architecture context"
@@ -38,9 +43,15 @@ class GqlContextTests(unittest.TestCase):
                 patch("src.agents.agent_team.load_api_tools", return_value=[]),
                 patch("src.agents.agent_team.create_native_sql_tools", return_value=[]),
             ):
-                hive = SimpleNamespace(name="read_hive_schema", agent_roles=list(get_args(AgentRole)))
-                tools = AgentTeam._build_direct_tools(role, None, None, None, None, [], hive_tools=[hive])
-                self.assertTrue({"read_gql_context", "read_hive_schema"}.issubset({t.name for t in tools}))
+                hive = create_hive_schema_tools(Mock())[0]
+                tools = AgentTeam._build_direct_tools(
+                    role, None, None, None, None, [], hive_tools=[hive]
+                )
+                self.assertTrue(
+                    {"read_gql_context", "read_hive_schema"}.issubset(
+                        {t.name for t in tools}
+                    )
+                )
 
     def test_context_separates_schema_source_from_live_loaded_state(self):
         tool = create_gql_context_tools()[0]

@@ -3,7 +3,9 @@
 .env
 .env.*
 !.env.example
-.local-certs
+.local-certs/*
+!.local-certs/
+!.local-certs/hive-ca-bundle.pem
 __pycache__
 *.pyc
 env.sh

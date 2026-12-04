@@ -2,7 +2,7 @@ import unittest
 
 from pydantic import ValidationError
 
-from src.agents.tools.auth_context import AuthContextArgs, create_auth_context_tools
+from src.agents.tools.auth_context import create_auth_context_tools
 from src.agents.tools.remote_mcp_tools import SERVICE_REPOSITORIES
 from src.integrations.read_only_mcp_client import _validate_scope
 
@@ -40,7 +40,7 @@ class AuthContextTests(unittest.TestCase):
                 self.tool.invoke({"topics": topics})
 
     def test_every_advertised_topic_is_packaged_and_readable(self):
-        schema = AuthContextArgs.model_json_schema()
+        schema = self.tool.args_schema.model_json_schema()
         topics = schema["properties"]["topics"]["items"]["enum"]
         for topic in topics:
             result = self.tool.invoke({"topics": [topic]})

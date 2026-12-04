@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+from dataclasses import replace
 from typing import Any
 
 from src.agents.agent_context import AgentContext, AgentRole
@@ -85,6 +86,13 @@ class CoreCoordinator:
     def execute_plan(self, ctx: Any, plan: TaskPlan) -> str:
         from src.agents.task_plan import execute_plan
 
+        if len(plan.tasks) > 1 or plan.tasks[0].agent != "core":
+            ctx = replace(
+                ctx,
+                progress_review_tool=self._agents["core"].progress_review_tool(
+                    ctx, plan
+                ),
+            )
         return execute_plan(
             ctx,
             plan,

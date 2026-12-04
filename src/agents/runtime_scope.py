@@ -149,7 +149,7 @@ def create_runtime_scope_tools() -> list[ToolDef]:
             normalized_excerpt in _normalize_excerpt(source) for source in source_pool
         ):
             return (
-                "Scope not resolved: source_excerpt must "
+                "Error: Scope not resolved: source_excerpt must "
                 "match wording in the original user question or a successful "
                 "tool result. Use a short literal excerpt (whitespace and quote "
                 "formatting may differ); task-plan paraphrases are not user evidence. "

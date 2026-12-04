@@ -80,7 +80,7 @@ class KnowledgeAgent:
             ),
             *(mcp_tools or []),
         ]
-        tools = [tool for tool in tools if agent_role in tool.agent_roles]
+        tools = [tool for tool in tools if tool.available_to(agent_role)]
         self._tool_defs = tools
         quotas = configured_quotas(config, [tool.name for tool in tools])
         quotas["save_learning"] = (3, "learning_saves", "learning saves")

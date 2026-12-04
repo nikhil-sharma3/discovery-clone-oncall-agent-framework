@@ -83,8 +83,8 @@ class CoralogixPromqlInstantInput(BaseModel):
         max_length=2048,
         description=(
             "PromQL expression evaluated at one point in time. Follow the relevant "
-            "kube-grafana panel's label convention: application metrics may use "
-            "datacenter (for example sgp or eu), while Kubernetes resource metrics "
+            "dashboard panel's label convention: application metrics may use "
+            "datacenter, while Kubernetes resource metrics "
             "commonly use source_cluster and namespace. Resolve service label values "
             "from the selected dashboard/metric; they may differ across clusters."
         ),
@@ -101,8 +101,8 @@ class CoralogixPromqlRangeInput(BaseModel):
         max_length=2048,
         description=(
             "PromQL expression evaluated over a bounded time range. Follow the "
-            "relevant kube-grafana panel's label convention: application metrics may "
-            "use datacenter (for example sgp or eu), while Kubernetes resource metrics "
+            "relevant dashboard panel's label convention: application metrics may "
+            "use datacenter, while Kubernetes resource metrics "
             "commonly use source_cluster and namespace. Resolve service label values "
             "from the selected dashboard/metric; they may differ across clusters."
         ),
@@ -195,7 +195,7 @@ def create_coralogix_tools(client) -> list[ToolDef]:  # noqa: C901
         )
         if "promql" in remote_name.lower():
             description += (
-                " Follow the relevant kube-grafana panel's label convention: "
+                " Follow the relevant dashboard panel's label convention: "
                 "application metrics may use datacenter, while Kubernetes resource "
                 "metrics commonly use source_cluster and namespace. Service label "
                 "values may differ across clusters; resolve them from the dashboard "
@@ -219,7 +219,7 @@ def create_coralogix_tools(client) -> list[ToolDef]:  # noqa: C901
                 name=f"query_coralogix_{env_label}_promql_instant",
                 description=(
                     f"Query {env_label} Coralogix Prometheus metrics at one point "
-                    f"in time. {environment_text} Follow the relevant kube-grafana "
+                    f"in time. {environment_text} Follow the relevant dashboard "
                     "panel's labels: application metrics may use datacenter, while "
                     "Kubernetes resource metrics commonly use source_cluster and "
                     "namespace. Resolve service label values from the panel or metric "
@@ -239,7 +239,7 @@ def create_coralogix_tools(client) -> list[ToolDef]:  # noqa: C901
                     f"Query {env_label} Coralogix Prometheus metrics over a bounded "
                     f"time range. {environment_text} Choose a step size that keeps "
                     "the result to a useful number of samples. Follow the relevant "
-                    "kube-grafana panel's labels: application metrics may use "
+                    "dashboard panel's labels: application metrics may use "
                     "datacenter, while Kubernetes resource metrics commonly use "
                     "source_cluster and namespace. Resolve service label values from "
                     "the panel or metric evidence; they may differ across clusters. "

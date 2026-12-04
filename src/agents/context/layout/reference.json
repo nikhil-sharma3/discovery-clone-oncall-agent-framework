@@ -1,0 +1,16 @@
+{
+  "description": "Read selected local Layout Service references without network calls: serving_resolution, entities_ingestion, portals (active HoPP/older portal versus HoPP 2.0 export), nginx_cache, client_cache (PComp/commons), datastores_revamp (MySQL/Postgres coexistence), lifecycle_revamp, targeting_revamp, permissions_audit, troubleshooting_deployment. Use for orientation; known exact source can be read directly.",
+  "intro": "Bundled Layout reference, reviewed 2026-11-10. This is not current runtime evidence or a live Retool/DB session. Recheck deployed code/configuration and API/datastore generation during LS revamp; source exports can drift from live apps.",
+  "topics": {
+    "client_cache": "client_cache.md",
+    "datastores_revamp": "datastores_revamp.md",
+    "entities_ingestion": "entities_ingestion.md",
+    "lifecycle_revamp": "lifecycle_revamp.md",
+    "nginx_cache": "nginx_cache.md",
+    "permissions_audit": "permissions_audit.md",
+    "portals": "portals.md",
+    "serving_resolution": "serving_resolution.md",
+    "targeting_revamp": "targeting_revamp.md",
+    "troubleshooting_deployment": "troubleshooting_deployment.md"
+  }
+}

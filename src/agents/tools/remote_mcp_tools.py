@@ -9,7 +9,14 @@ from typing import Any, Literal, Union
 from pydantic import BaseModel, ConfigDict, Field, create_model
 
 from src.agents.agent_context import AgentRole
+from src.agents.team_context import DEPLOYMENT, REPOSITORIES
+from src.agents.tools.deployment_snapshot import deployment_snapshot_tool
 from src.agents.tools.tool_def import ToolDef
+from src.agents.tools.repository_tools import (
+    cached_github_file,
+    cached_sourcebot_range,
+    remember_github_file,
+)
 from src.agents.tools.slack_links import create_slack_link_tools
 from src.integrations.read_only_mcp_client import ReadOnlyMcpClient
 
@@ -29,74 +36,15 @@ def _slack_read_arguments(arguments: dict, fields: frozenset) -> dict:
 def _eks_region_for_cluster(cluster_name: str) -> str | None:
     """Known cluster suffix conventions; an explicit caller region takes precedence."""
     suffix = cluster_name.rsplit("-", 1)[-1]
-    return {"apse1": "ap-southeast-1", "aps1": "ap-south-1", "euw1": "eu-west-1"}.get(
-        suffix
-    )
+    return DEPLOYMENT["cluster_regions"].get(suffix)
 
 
-SERVICE_REPOSITORIES: dict[AgentRole, tuple[str, ...]] = {
-    "pcomp": (
-        "hs-core-page-compositor",
-        "hs-core-widget-binder-query",
-        "hs-core-commons",
-    ),
-    "gql_router": ("hs-core-rust-gql-gateway",),
-    "layout_service": ("hs-core-layout-service", "hs-core-layout-service-nginx"),
-    "auth_services": (
-        "um-token-validator",
-        "seceng-gateway-enrich-service",
-        "seceng-gateway-enforce-builder-service",
-        "um-token-enforcer",
-        "seceng-gateway-dummy-service",
-    ),
-    "core": (
-        "hs-core-page-compositor",
-        "hs-core-widget-binder-query",
-        "hs-core-commons",
-        "hs-core-layout-service",
-        "hs-core-layout-service-nginx",
-        "hs-core-rust-gql-gateway",
-        "um-token-validator",
-        "seceng-gateway-enrich-service",
-        "seceng-gateway-enforce-builder-service",
-        "um-token-enforcer",
-        "seceng-gateway-dummy-service",
-    ),
+SERVICE_REPOSITORIES = {
+    role: tuple(repos) for role, repos in REPOSITORIES["roles"].items()
 }
 
-# Deployment investigates versions across every supported service.
-SERVICE_REPOSITORIES["deployment"] = SERVICE_REPOSITORIES["core"]
-SERVICE_REPOSITORIES["launchdarkly"] = SERVICE_REPOSITORIES["core"]
-SERVICE_REPOSITORIES["atlassian"] = SERVICE_REPOSITORIES["core"]
-SERVICE_REPOSITORIES["coralogix"] = SERVICE_REPOSITORIES["core"]
-
-# Team-owned shared libraries that service agents may inspect when source
-# or dependency evidence shows they are relevant.
-SHARED_OWNED_REPOSITORIES = (
-    "hs-core-commons",
-    "hs-core-error-lib",
-    "hs-core-state-machine",
-    "hs-core-layout-service-protos",
-    "hs-core-config-store",
-    "hs-core-proto-schemas",
-    "hs-core-ui-models-go",
-    "hs-core-api-go",
-    "hs-core-compositor-binder-common",
-    "hs-core-apis-panic-framework",
-    "hs-core-client-prefetch-protos",
-    "hs-core-tracer-service",
-    "hs-core-layout-rule-engine",
-    "hs-core-layout-rule-generator",
-)
-
-# Read-only operational references. Inclusion grants investigation access only;
-# it does not imply Backend Foundations ownership.
-OPERATIONAL_REFERENCE_REPOSITORIES = (
-    "retool-applications",
-    "kube-grafana",
-    "hs-k8s-app-inventory",
-    "harness-ng-projects",
-)
+SHARED_OWNED_REPOSITORIES = tuple(REPOSITORIES["shared"])
+OPERATIONAL_REFERENCE_REPOSITORIES = tuple(REPOSITORIES["references"])
 
 _SCALAR_TYPES: dict[str, type] = {
     "string": str,
@@ -216,8 +164,7 @@ def create_remote_mcp_tools(  # noqa: C901
             base += (
                 "Start with team-owned repositories and approved references. These scopes are search priorities, "
                 "not access allowlists: when evidence points elsewhere, read/search that explicitly named repository "
-                "through this read-only MCP. Never use the local cache or GitHub PAT for repositories "
-                "outside the cache registry. "
+                "with repository tools first for Hotstar source. Use this MCP for remote fallback and other owners. "
             )
         if client.config.server == "github" and canonical_name == "search_code":
             base += (
@@ -240,7 +187,7 @@ def create_remote_mcp_tools(  # noqa: C901
                 "when their target stage may have completed. Request compact stage and input details; omit logs "
                 "and full YAML unless a specific unresolved failure or input requires them. "
                 "For history without exact execution IDs, resolve missing org/project/pipeline identifiers from "
-                "hotstar/harness-ng-projects, then list executions for the exact pipeline with a bounded time filter. "
+                f"{DEPLOYMENT['harness_repository']}, then list executions for the exact pipeline with a bounded time filter. "
                 "The local list tool returns compact fields and fetches bounded pages automatically by default; "
                 "check pagination.complete and continue from nextPage when needed. Never reread a completed page. "
                 "Scan timestamps first and stop paging once the oldest record is before the requested time range. "
@@ -326,11 +273,28 @@ def create_remote_mcp_tools(  # noqa: C901
                 except (TypeError, ValueError):
                     requested = 20
                 arguments["max_per_type"] = max(1, min(requested, 20))
-            return client.call_tool(
+            if client.config.server == "sourcebot" and _canonical_name == "read_file":
+                cached = cached_sourcebot_range(arguments)
+                if cached is not None:
+                    return cached
+            if (
+                client.config.server == "github"
+                and _canonical_name == "get_file_contents"
+            ):
+                cached = cached_github_file(arguments)
+                if cached is not None:
+                    return cached
+            result = client.call_tool(
                 _remote_name,
                 arguments,
                 allowed_repositories=_allowed,
             )
+            if (
+                client.config.server == "github"
+                and _canonical_name == "get_file_contents"
+            ):
+                remember_github_file(arguments, result)
+            return result
 
         result.append(
             ToolDef(
@@ -343,6 +307,12 @@ def create_remote_mcp_tools(  # noqa: C901
                     list(SERVICE_REPOSITORIES) if agent_role is None else [agent_role]
                 ),
             )
+        )
+    if client.config.server == "eks":
+        result.extend(
+            deployment_snapshot_tool(t)
+            for t in list(result)
+            if t.name == "eks_filter_resources"
         )
     if client.config.server == "slack":
         result.extend(create_slack_link_tools(result))

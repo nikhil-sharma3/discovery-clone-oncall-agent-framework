@@ -12,6 +12,7 @@ from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 from agents import RunContextWrapper
+from src.agents.agent_context import planned_task_id
 from src.agents.tool_selection import is_discovered_mcp_tool, mcp_provider_for_tool
 from src.agents.tools.tool_def import ToolDef
 from src.llm.progress import report_progress
@@ -48,13 +49,23 @@ _HTTP_URL_RE = re.compile(r"https?://[^\s<>\"'`]+", re.IGNORECASE)
 
 
 def _cache_key(tool_name: str, arguments: dict[str, Any]) -> str:
-    payload = json.dumps(arguments, sort_keys=True, ensure_ascii=False, default=str)
+    normalized = {k: v for k, v in arguments.items() if v is not None}
+    if tool_name.startswith("sourcebot_") and "repo" in normalized:
+        normalized["repo"] = (
+            str(normalized["repo"])
+            .removeprefix("https://")
+            .removeprefix("github.com/")
+            .removeprefix("hotstar/")
+        )
+    payload = json.dumps(normalized, sort_keys=True, ensure_ascii=False, default=str)
     digest = hashlib.sha1(payload.encode()).hexdigest()[:16]
     return f"{tool_name}::{digest}"
 
 
 def _known_learning_notice(learnings: dict[str, str]) -> str:
-    items = "\n".join(f"- {title} (id={learning_id})" for learning_id, title in learnings.items())
+    items = "\n".join(
+        f"- {title} (id={learning_id})" for learning_id, title in learnings.items()
+    )
     return (
         "These approved learnings are already available to the top-level "
         "agent; their full content is not resent:\n"
@@ -126,12 +137,7 @@ def _dedup_result(
     if tool.name not in _DEDUPABLE_TOOLS and not is_discovered_mcp_tool(tool.name):
         return None, None
 
-    normalized = {k: v for k, v in arguments.items() if v is not None}
-    if tool.name.startswith("sourcebot_") and "repo" in normalized:
-        normalized["repo"] = (
-            str(normalized["repo"]).removeprefix("https://").removeprefix("github.com/").removeprefix("hotstar/")
-        )
-    key = _cache_key(tool.name, normalized)
+    key = _cache_key(tool.name, arguments)
     shared_cache = state.setdefault("_read_tool_cache", {})
     cached = shared_cache.get(key)
     if cached is None:
@@ -141,7 +147,9 @@ def _dedup_result(
     first_in_context = key not in cache
     cache[key] = cached
     if first_in_context:
-        tool_log.append({"tool": tool.name, "input": arguments, "output": cached, "dedup": True})
+        tool_log.append(
+            {"tool": tool.name, "input": arguments, "output": cached, "dedup": True}
+        )
         return key, cached
 
     known = state.get("known_learnings", {})
@@ -178,7 +186,19 @@ def _consume_quota(tool_name: str, quotas: QuotaMap | None, state: dict) -> str 
     return None
 
 
-async def invoke_tool(  # noqa: C901
+async def invoke_tool(ctx, tool, arguments, *, quotas):
+    # Serialize only identical cacheable reads within this investigation. The
+    # waiter rechecks the result cache, so transient failures remain retryable.
+    state, _, _ = _request_data(ctx)
+    if tool.name in _DEDUPABLE_TOOLS or is_discovered_mcp_tool(tool.name):
+        key = _cache_key(tool.name, arguments)
+        locks = state.setdefault("_tool_read_locks", {})
+        async with locks.setdefault(key, asyncio.Lock()):
+            return await _invoke_tool(ctx, tool, arguments, quotas=quotas)
+    return await _invoke_tool(ctx, tool, arguments, quotas=quotas)
+
+
+async def _invoke_tool(  # noqa: C901
     ctx: RunContextWrapper[AgentRunContext],
     tool: ToolDef,
     arguments: dict[str, Any],
@@ -186,6 +206,18 @@ async def invoke_tool(  # noqa: C901
     quotas: QuotaMap | None,
 ) -> str:
     state, tool_log, cache = _request_data(ctx)
+    guidance = state.get("_core_peer_guidance", {}).get(planned_task_id.get())
+    roles = getattr(ctx.context, "active_agents", ())
+    if (
+        guidance
+        and roles
+        and roles[-1] == guidance["agent"]
+        and not guidance.get("delivered")
+    ):
+        return (
+            "CORE redirected this task after the model turn began. This tool call was skipped. "
+            "Apply the updated direction on the next turn."
+        )
     cache_key, cached_result = _dedup_result(tool, arguments, state, tool_log, cache)
     if cached_result is not None:
         return cached_result
@@ -212,10 +244,15 @@ async def invoke_tool(  # noqa: C901
         )
         logger.error("Tool %s failed: %s", tool.name, exc, exc_info=True)
         result = f"Tool error ({tool.name}): {exc}"
-        tool_log.append({
-            "tool": tool.name, "input": arguments, "output": result,
-            **({"internal": True} if tool.name == "discover_tools" else {}),
-        })
+        tool_log.append(
+            {
+                "tool": tool.name,
+                "input": arguments,
+                "output": result,
+                "duration_ms": round((time.monotonic() - started) * 1000),
+                **({"internal": True} if tool.name == "discover_tools" else {}),
+            }
+        )
         return result
 
     result_lower = result.lstrip().lower()
@@ -227,7 +264,14 @@ async def invoke_tool(  # noqa: C901
 
     status = (
         "failure"
-        if result_lower.startswith(("error:", "tool error(", "mcp tool reported an error", "tool execution failed"))
+        if result_lower.startswith(
+            (
+                "error:",
+                "tool error(",
+                "mcp tool reported an error",
+                "tool execution failed",
+            )
+        )
         else "success"
     )
     track_tool_call(tool.name, status, time.monotonic() - started)
@@ -247,10 +291,15 @@ async def invoke_tool(  # noqa: C901
         f"Finished {tool.name.replace('_', ' ')} ({status})",
     )
 
-    tool_log.append({
-        "tool": tool.name, "input": arguments, "output": result,
-        **({"internal": True} if tool.name == "discover_tools" else {}),
-    })
+    tool_log.append(
+        {
+            "tool": tool.name,
+            "input": arguments,
+            "output": result,
+            "duration_ms": round((time.monotonic() - started) * 1000),
+            **({"internal": True} if tool.name == "discover_tools" else {}),
+        }
+    )
     if cache_key is not None and status == "success":
         cache[cache_key] = result
         state.setdefault("_read_tool_cache", {})[cache_key] = result

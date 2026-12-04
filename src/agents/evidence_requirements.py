@@ -26,8 +26,6 @@ _LIVE_DEPLOYMENT_PATTERNS = (
     r"\bcurrent(?:ly)?\b",
     r"\brunning\b",
     r"\bdeployment status\b",
-    r"\bdeployed (?:image|version)\b",
-    r"\b(?:pod|workload|replica|readiness)\b",
     r"\brollout status\b",
 )
 
@@ -42,17 +40,22 @@ def required_evidence_providers(query: str, agent_role: str | None = None) -> se
         for provider in ("harness", "coralogix", "eks")
         if re.search(rf"\b{provider}\b", source_text)
     }
+    if agent_role == "launchdarkly" and re.search(
+        r"\b(targeting|variations?|fallthrough)\b", text
+    ):
+        providers.add("launchdarkly")
     if agent_role == "coralogix":
         providers.add("coralogix")
-    if agent_role == "deployment" and any(
-        re.search(pattern, text) for pattern in _HARNESS_HISTORY_PATTERNS
-    ):
+    history = any(re.search(pattern, text) for pattern in _HARNESS_HISTORY_PATTERNS)
+    if agent_role == "deployment" and history:
         providers.add("harness")
-    if agent_role == "deployment" and any(
-        re.search(pattern, text) for pattern in _LIVE_DEPLOYMENT_PATTERNS
-    ):
+    live = any(re.search(pattern, text) for pattern in _LIVE_DEPLOYMENT_PATTERNS)
+    deployment_subject = re.search(
+        r"\b(?:deployed (?:image|version)|pod|workload|replica|readiness)\b", text
+    )
+    if agent_role == "deployment" and (live or (deployment_subject and not history)):
         providers.add("eks")
-    if "kubernetes" in text or "live workload" in text:
+    if ("kubernetes" in text and not history) or "live workload" in text:
         providers.add("eks")
     return providers
 
@@ -78,13 +81,30 @@ def failed_evidence_providers(calls: list[dict], required: set[str]) -> set[str]
     return {
         provider
         for call in calls
-        if not call.get("internal") and failed_call(call)
+        if not call.get("internal") and failed_call(call) and not _repairable_read(call)
         if (provider := mcp_provider_for_tool(str(call.get("tool", "")))) in required
     }
 
 
+def _repairable_read(call: dict) -> bool:
+    message = str(call.get("output", "")).lower()
+    return any(
+        hint in message
+        for hint in (
+            "scope not resolved",
+            "invalid jq expression",
+            "not found",
+            "resolve_runtime_scope",
+            "resource key not found",
+            "not cached",
+        )
+    )
+
+
 def _call_matches_task_evidence(call: dict, provider: str, query: str) -> bool:
     name = str(call.get("tool", "")).casefold()
+    if provider == "launchdarkly":
+        return name.endswith(("_get_flag", "_get_feature_flag"))
     if provider == "harness":
         return not any(part in name for part in ("_search", "_describe", "_schema"))
     if provider == "coralogix":

@@ -13,6 +13,7 @@ class AgentRunContext:
     audit_current_request: dict[str, Any] | None = None
     audit_prev_request: dict[str, Any] | None = None
     audit_tool_log_offset: int = 0
+    audit_started: float | None = None
     audit_input_offset: int = 0
     progress_callback: ProgressCallback | None = None
     active_agents: tuple[str, ...] = ()

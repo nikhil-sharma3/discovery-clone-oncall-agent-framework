@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
@@ -270,7 +271,92 @@ def cache_large_tool_output(state: dict, evidence_id: str, output: str) -> str:
     return _evidence_page(evidence_id, output)
 
 
-def compact_model_input(data):  # noqa: C901
+def _under_budget_pressure(state):
+    budget = state.get("_investigation_max_input_tokens") or 0
+    spent = state.get("_investigation_budget_reserved_input_tokens") or 0
+    return budget > 0 and spent >= budget // 2
+
+
+def _compact_repeated_history(items, state):
+    """Keep user turns and the latest answer inline; page older answers under budget pressure."""
+    query = state.get("query") or ""
+    _, marker, tail = query.partition("## Prior thread (reference only)\n")
+    history, current, _ = tail.rpartition("\n\n## Current question\n")
+    if not marker or not current or len(history) < _COMPACTION_THRESHOLD_CHARS:
+        return False
+    turns = re.split(
+        r"\n(?=\[(?:user|assistant|assistant investigation notes|latest investigation findings))",
+        history,
+    )
+    answers = [i for i, turn in enumerate(turns) if turn.startswith("[assistant")]
+    latest_answer = answers[-1] if answers else None
+    key = "thread-" + hashlib.sha256(history.encode()).hexdigest()[:24]
+    for i, turn in enumerate(turns):
+        if (
+            (turn.startswith("[assistant") and i != latest_answer)
+            or turn.startswith("[latest investigation findings")
+        ) and len(turn) > 800:
+            turns[i] = (
+                turn[:500] + f"… [full prior thread: read_investigation_evidence {key}]"
+            )
+    short = "\n".join(turns)
+    if len(short) >= len(history):
+        return False
+    changed = False
+    for i, item in enumerate(items):
+        if isinstance(item, dict) and item.get("role") == "user":
+            content = item.get("content")
+            if isinstance(content, str) and history in content:
+                items[i] = {**item, "content": content.replace(history, short)}
+                changed = True
+    if changed and key not in state.get("_evidence_outputs", {}):
+        state.setdefault("_evidence_outputs", {})[key] = history
+        state.setdefault("trace", []).append(
+            {
+                "event": "thread_history_compacted",
+                "evidence_id": key,
+                "characters_saved": len(history) - len(short),
+            }
+        )
+    return changed
+
+
+def compact_model_input(data):
+    model_data = _compact_model_input(data)
+    run = getattr(data.context, "context", data.context)
+    state = getattr(run, "request_state", {})
+    if not state.get("_core_peer_guidance"):
+        return model_data
+    from src.agents.agent_context import planned_task_id
+
+    task_id = planned_task_id.get()
+    guidance = state["_core_peer_guidance"].get(task_id)
+    if (
+        not guidance
+        or data.agent.name != guidance["agent"]
+        or "progress_review" in getattr(run, "active_agents", ())
+    ):
+        return model_data
+    if not guidance.get("delivered"):
+        guidance["delivered"] = True
+        state.setdefault("trace", []).append(
+            {
+                "event": "core_direction_delivered",
+                "id": task_id,
+                "finding_id": guidance["finding_id"],
+                "next_check": guidance["next_check"],
+            }
+        )
+    directions = f"{guidance['finding']}\nCORE requests: {guidance['next_check']}"
+    return ModelInputData(
+        input=model_data.input,
+        instructions=(model_data.instructions or "")
+        + "\nCurrent direction from CORE. It supersedes conflicting earlier checks. "
+        "Reuse existing evidence and stop work on superseded checks:\n" + directions,
+    )
+
+
+def _compact_model_input(data):  # noqa: C901
     run = data.context
     if hasattr(run, "context"):
         run = run.context
@@ -292,7 +378,8 @@ def compact_model_input(data):  # noqa: C901
         return data.model_data
     compacted = list(items)
     saved = 0
-    changed = False
+    pressure = _under_budget_pressure(run.request_state)
+    changed = pressure and _compact_repeated_history(compacted, run.request_state)
     cache = run.request_state.setdefault("_evidence_outputs", {})
     evidence_batches = run.request_state.setdefault("_evidence_batches", {})
     batched_calls = run.request_state.setdefault("_evidence_batched_calls", set())
@@ -306,6 +393,9 @@ def compact_model_input(data):  # noqa: C901
 
     # Page large outputs immediately, including the newest result, so a large
     # tool response is never passed to the model as one oversized input.
+    inline_limit = (
+        _COMPACTION_THRESHOLD_CHARS if pressure else _MAX_INLINE_TOOL_RESULT_CHARS
+    )
     for index, item in outputs:
         output = item["output"]
         if output.startswith(_BATCH_MARKER):
@@ -313,7 +403,7 @@ def compact_model_input(data):  # noqa: C901
         key = item.get("call_id")
         if not key:
             continue
-        if len(output) <= _MAX_INLINE_TOOL_RESULT_CHARS:
+        if len(output) <= inline_limit:
             continue
         cached = cache.get(key)
         if cached is None:
@@ -340,15 +430,20 @@ def compact_model_input(data):  # noqa: C901
                 }
             )
 
-    if sum(len(item["output"]) for _, item in outputs) <= _COMPACTION_THRESHOLD_CHARS:
+    if (
+        not pressure
+        and sum(len(item["output"]) for _, item in outputs)
+        <= _COMPACTION_THRESHOLD_CHARS
+    ):
         return (
             ModelInputData(input=compacted, instructions=data.model_data.instructions)
             if changed
             else data.model_data
         )
 
-    for index, item in outputs[:-_RECENT_OUTPUT_COUNT]:
-        output = item["output"]
+    recent_count = 1 if pressure else _RECENT_OUTPUT_COUNT
+    for index, item in outputs[:-recent_count]:
+        output = compacted[index]["output"]
         if (
             len(output) <= _COMPACTED_OUTPUT_CHARS
             or output.startswith(_BATCH_MARKER)
@@ -391,7 +486,9 @@ def evidence_slice(
     if batch is not None:
         batch_data = state.get("_evidence_batches", {}).get(evidence_id)
         if batch_data is None:
-            return "Error: this evidence does not have record batches; use pattern or character offset."
+            return _evidence_page(
+                evidence_id, output, max(0, batch) * _EVIDENCE_BATCH_CHARS
+            )
         return _render_batch(evidence_id, batch_data, batch)
     start = max(0, offset)
     if pattern:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import get_args
+from typing import Literal, get_args
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -19,21 +19,31 @@ class HarnessScopeInput(BaseModel):
     org_id: str = Field(
         default="",
         max_length=128,
-        description="Required Harness organization identifier, for example hotstar.",
+        description="Required Harness organization identifier.",
     )
     project_id: str = Field(
         default="",
         max_length=128,
-        description="Required Harness project identifier, for example bff.",
+        description="Required Harness project identifier.",
     )
     account_id: str = Field(
         default="",
         max_length=128,
-        description="Optional account ID override; normally derived from the PAT.",
+        description=(
+            "Optional exact opaque Harness account ID override. Do not put the org name here. "
+            "Leave blank to use HARNESS_ACCOUNT_ID or derive it from the PAT."
+        ),
     )
 
 
 class HarnessExecutionListInput(HarnessScopeInput):
+    view: Literal["details", "rollouts"] = Field(
+        default="details",
+        description=(
+            "Use rollouts for cross-execution timelines. Returns target stages grouped by exact service, "
+            "environment and artifact, with timestamps. Use details for other metadata."
+        ),
+    )
     pipeline_identifier: str = Field(default="", max_length=128)
     pipeline_name: str = Field(
         default="", max_length=200, description="Optional partial pipeline-name filter."
@@ -194,13 +204,13 @@ def create_harness_api_tools(  # noqa: C901
                 "status, timestamps, service, and primary artifact; these are distinct from pipeline target options. "
                 "For CD deployment history, leave module unset: module=CD returned zero despite matching runs. "
                 "Exact service/environment filters can narrow results; if they return zero, retry without those "
-                "filters while keeping the exact pipeline and time scope. If a pipeline-identifier query returns "
-                "zero, retry with the exact display name from the repository mapping. Do not automatically remove "
-                "both pipeline filters; project/time scans are only for requests that explicitly cover unknown or "
-                "all pipelines. Select matches from actual pipeline identifiers and deploymentStages. "
+                "filters while keeping the project and time window. Preserve an explicitly requested pipeline. "
+                "After an inferred pipeline yields zero, discover candidates with a bounded project/time query. "
+                "Verify service, environment and outcomes from deploymentStages, including failed runs. "
                 "all_pages defaults to true and fetches consecutive bounded pages; "
                 "pagination reports the fetched page range, returnedCount, and nextPage; check pagination.complete and "
-                "continue from nextPage when false. Leave statuses empty for deployment history so failed, expired, "
+                "continue with the returned nextPage and pageSize when false. Leave statuses empty for deployment history "
+                "so failed, expired, "
                 "and rolled-back executions remain included. Provide exact org_id and project_id; "
                 "account_id is normally derived from the PAT. "
                 "This is a read-only query; it cannot execute, rerun, retry, approve, abort, or modify pipelines."

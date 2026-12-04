@@ -23,7 +23,7 @@ def mcp_provider_for_tool(name: str) -> str:
         return "coralogix"
     if name.startswith("local_harness_"):
         return "harness"
-    if name.startswith("harness_launchdarkly_"):
+    if name.startswith(("ld_", "launchdarkly_", "harness_launchdarkly_")):
         # The MCP gateway can expose LaunchDarkly tools under its Harness
         # namespace. They are not Harness pipeline/history readers and must
         # not consume the small Harness schema preload budget.

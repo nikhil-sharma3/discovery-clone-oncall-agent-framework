@@ -10,6 +10,11 @@ from flask import Response, jsonify, render_template, request
 from src.api.query_jobs import JobCapacityError, JobConflictError
 from src.api.types import AgentFlask
 from src.integrations.code_index_graph import cached_repositories, code_index_graph
+from src.integrations.repository_sessions import (
+    close_repository_session,
+    resolve_snapshot,
+    snapshot_reader,
+)
 from src.services.memory.agent_memory_postgres import KNOWLEDGE_DB_KEY
 from src.services.memory.learning_repository import (
     ExistingLearning,
@@ -55,21 +60,33 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
 
     @app.get("/learnings/graph/code-index/data")
     def code_index_graph_data():
-        cache = getattr(
-            getattr(app.services.agent, "_team", None), "_repository_cache", None
-        )
-        repo = request.args.get("repo", "").strip()
+        team = getattr(app.services.agent, "_team", None)
+        cache = getattr(team, "_repository_cache", None)
+        repo = request.args.get("repo", "").strip().removeprefix("hotstar/")
+        ref = request.args.get("ref", "HEAD")
+        state = {}
         if cache is None:
             return jsonify({"error": "Repository cache is disabled."}), 503
         if not repo:
             return jsonify({"error": "Select a cached repository."}), 400
         try:
-            return jsonify(code_index_graph(cache, repo))
+            commit = resolve_snapshot(
+                cache,
+                getattr(team, "_repository_sessions", None),
+                repo,
+                ref,
+                state,
+                getattr(team, "_github_reader", None),
+            )
+            cache = snapshot_reader(cache, state, repo, commit)
+            return jsonify(code_index_graph(cache, repo, commit=commit))
         except ValueError as error:
             return jsonify({"error": str(error)}), 400
         except Exception:
             logger.exception("[code_index] failed to build graph for repo=%s", repo)
             return jsonify({"error": "Could not build the code index graph."}), 500
+        finally:
+            close_repository_session(state)
 
     memory_db = app.services.memory_db_manager.get()
     jobs = app.extensions.get("core_query_jobs")
@@ -227,7 +244,7 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
 
         fact = {
             "kind": "inference",
-            "statement": "User-reported, unverified: " + statement,
+            "statement": "User-reported: " + statement,
             "evidence": [
                 {
                     "tool": "user_query",
@@ -266,7 +283,7 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
         try:
             learning_id = memory_db.save_learning(
                 title,
-                "User-reported, unverified: " + statement,
+                "User-reported: " + statement,
                 category.strip(),
                 "agent",
                 when_to_use.strip(),

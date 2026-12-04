@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 MAX_SHARED_FINDINGS = 32
@@ -37,7 +37,7 @@ def upsert_shared_findings(
                 f"Error: the shared findings pad holds at most {MAX_SHARED_FINDINGS} entries. "
                 "Update an existing finding ID or replace an obsolete entry."
             )
-        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        now = datetime.now(UTC).isoformat(timespec="seconds")
         for finding in findings:
             items[finding["id"]] = {
                 **finding,
@@ -76,8 +76,22 @@ def format_shared_findings(state: dict[str, Any]) -> str:
             f"{' [historical; recheck if time-sensitive]' if finding.get('carried_forward') else ''} "
             f"{finding.get('id')}: {finding.get('finding', '')}"
         )
+        if finding.get("carried_forward") and len(findings) > 8:
+            lines.append(
+                "  Sources and reasoning are available through read_shared_findings."
+            )
+            continue
         if finding.get("reasoning_chain"):
             lines.append("  Evidence links: " + " → ".join(finding["reasoning_chain"]))
+        if finding.get("coverage"):
+            details = []
+            for item in finding["coverage"]:
+                values = ", ".join(item.get("values", [])) or "unspecified"
+                detail = f"{item.get('dimension', 'scope')}={values} ({item.get('status', 'unknown')})"
+                if item.get("notes"):
+                    detail += f": {item['notes']}"
+                details.append(detail)
+            lines.append("  Coverage: " + "; ".join(details))
         if finding.get("evidence_tools") or finding.get("sources"):
             sources = [*finding.get("evidence_tools", []), *finding.get("sources", [])]
             lines.append("  Sources: " + "; ".join(sources))

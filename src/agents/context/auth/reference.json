@@ -1,0 +1,14 @@
+{
+  "description": "Read local Auth Services debugging references, without MCP/network calls: token_validation, request_decisions (block/allow/Passport), token_refresh, enrichment (cohort/segment/AB/location), selective_enrichment, tenants (Cricinfo/platform differences), deployment (inventory/cluster/service aliases), enforcement (Kafka/Redis/Cuckoo/S3). Load relevant topics before broad searches; verify live facts using code and operational tools.",
+  "intro": "Bundled debugging reference, reviewed 2026-11-09. Use source locators to verify revision-sensitive details; this is not current runtime evidence.",
+  "topics": {
+    "deployment": "deployment.md",
+    "enforcement": "enforcement.md",
+    "enrichment": "enrichment.md",
+    "request_decisions": "request_decisions.md",
+    "selective_enrichment": "selective_enrichment.md",
+    "tenants": "tenants.md",
+    "token_refresh": "token_refresh.md",
+    "token_validation": "token_validation.md"
+  }
+}

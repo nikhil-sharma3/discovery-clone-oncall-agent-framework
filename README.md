@@ -1,6 +1,6 @@
 # Core On-call Agent
 
-An on-call assistant for Backend Foundations and related team queries. CORE coordinates specialist agents, preserves shared findings, and produces one verified response. The bot handles debugging, deployment/status checks, operations, architecture, capabilities, and other questions.
+An on-call assistant for Backend Foundations and related team queries. CORE coordinates agents, preserves shared findings, and brings their work into one response. Agents share a catalog of read tools. Each role guides the context an agent starts with, which tools it prefers, and how it approaches a task. The bot handles debugging, deployment/status checks, operations, architecture, capabilities, and other questions.
 
 ## Architecture
 
@@ -59,13 +59,19 @@ Use the playground Compose override to run an isolated pgvector database in a na
 podman compose -f compose.yaml -f compose.playground.yaml up -d
 ```
 
-Set `POSTGRES_PASSWORD` in `.env` before starting. If your network uses Zscaler TLS inspection, create the local trusted CA bundle first with `.venv/bin/python scripts/setup-hive-local-ca.py`; Compose uses it for verified outbound requests. The override bind-mounts the current source tree, so code and UI edits are picked up by rebuilding/restarting the agent container without baking local config into the image. If the local agent image does not exist yet, build it once with `podman compose build agent`. Open [http://localhost:8080/playground](http://localhost:8080/playground), review proposals at `/learnings/review`, and explore either graph at `/learnings/graph`. The local database uses the persistent `playground-learning-data` volume. Use `podman compose -f compose.yaml -f compose.playground.yaml down -v` only when you want to delete that volume and its data.
+Set `POSTGRES_PASSWORD` in `.env` before starting. If your network uses Netskope or Zscaler TLS inspection, create the local trusted CA bundle first with `.venv/bin/python scripts/setup-hive-local-ca.py`; Compose uses it for verified outbound requests. The override bind-mounts the current source tree, so code and UI edits are picked up by rebuilding/restarting the agent container without baking local config into the image. If the local agent image does not exist yet, build it once with `podman compose build agent`. Open [http://localhost:8080/playground](http://localhost:8080/playground), review proposals at `/learnings/review`, and explore either graph at `/learnings/graph`. The local database uses the persistent `playground-learning-data` volume. Use `podman compose -f compose.yaml -f compose.playground.yaml down -v` only when you want to delete that volume and its data.
+
+Repository tools read team repositories from the shared Git cache first. An explicitly named Hotstar dependency accessible to the configured GitHub credential can also be fetched for an investigation without joining the trunk refresh list. With historical fetching enabled, missing tags, branches and commits are shallow-fetched into a bare repository for the current investigation. Reads, searches, listings and diffs reuse that snapshot until the investigation ends. The service removes the temporary directory on completion and checks for abandoned directories at startup and every five minutes. Active investigations hold filesystem locks across processes.
+
+The refresh worker checks Git connectivity on initial load and daily. On a local integrity failure or a persistent Git lock, it builds and verifies a clean copy before publishing it. Active investigations retain a lease on their original copy. Later refresh cycles reclaim retired copies after their readers finish. Monitor `oncall_agent_repository_cache_last_success_timestamp_seconds` by repository and the `stale` state of `oncall_agent_repository_cache_repositories` for snapshots whose refresh failed. Authentication and network failures retain the cached data and are retried on the normal schedule.
+
+
 
 ## Environment values
 
 Put credentials only in `.env` locally or inject them from Vault in deployment. Keep URLs, feature switches, model settings, environments, and database host/port in `configs/default.yaml`. `.env.example` lists supported secret names; only configure integrations the service should use.
 
-The investigation research-call budget uses `INVESTIGATION_MAX_INPUT_TOKENS`, which defaults to 2,000,000 cumulative input tokens. When reached, agents stop making research calls and collate the evidence already gathered.
+The investigation research-call budget uses `INVESTIGATION_MAX_INPUT_TOKENS`, which defaults to 1,000,000 cumulative input tokens shared across the whole investigation and all agents. CORE's final synthesis has a separate `CORE_COLLATION_MAX_INPUT_TOKENS` budget, defaulting to 500,000 cumulative input tokens across CORE's collation calls. These are investigation-level limits, not per-agent allowances. A single model request can cross a threshold because its exact token usage is only known after the response; the framework then stops further calls in that budget category.
 
 Read-only tool responses are capped at 500,000 characters. Responses over 100,000 characters are cached. Structured records are ranked against the investigation, delegated task, and tool filters, then sent in batches of about 20,000 characters without splitting records where possible. Oversized records or unstructured text are split into smaller pieces. Agents can retrieve more by evidence ID and batch index; each batch reports its position and whether more results remain.
 
@@ -89,7 +95,7 @@ Read-only tool responses are capped at 500,000 characters. Responses over 100,00
 
 ## Playground and learning review
 
-- **Playground:** `/playground`. CORE automatically routes each query; there is no manual specialist selector. Submit a query, follow up in the same thread, and inspect progress and run details.
+- **Playground:** `/playground`. CORE assigns agent roles automatically for each query. Submit a query, follow up in the same thread, and inspect progress and run details.
 - **Learning review:** `/learnings/review`. Browse all statuses by default, or filter to pending, approved, and rejected entries. Create a learning from a rough note and CORE will make a first-pass refinement using relevant read-only sources. User-provided claims remain attributed, pending inferences until approved. You can refine the suggestion in the discussion, apply a revision, and separately approve or reject it; approved entries can inform later investigations. The service learns durable clues such as service/pipeline names, working Coralogix/EKS query patterns, architecture, flag meanings, and useful document references—not unsupported root-cause guesses or naked transient values.
 - **Graphs:** `/learnings/graph` switches between the learning graph and code index graph. The learning graph shows approved, evidence-checked facts with their citations. The code index graph is generated from cached repository source at a resolved commit, with file/symbol relationships and compact summaries from source docstrings and comments; it does not require learning approval. Both views support search, filtering, selection, drag, and zoom.
 - If the review page reports database disabled, enable/configure PostgreSQL and restart the service.
@@ -105,6 +111,14 @@ readiness before querying preprod. Run the runner locally against a local or dep
 
 ```bash
 python evals/run.py --base-url http://localhost:8080
+```
+
+The rollout and memory case checks successful Harness and Coralogix calls and a completed
+CORE check-in while the assigned task is active. To test final reconciliation after the
+research budget is exhausted, run the isolated live-clock eval in the local agent container:
+
+```bash
+podman compose -f compose.yaml -f compose.playground.yaml exec -T agent python - < evals/post_budget_collation.py
 ```
 
 Eval requests use the deployment's configured model and tools, so this workflow is separate
@@ -123,3 +137,20 @@ python3 update_bundle.py
 ```
 
 Commit the updated `go.mod`, `go.sum`, `src/integrations/proto_descriptor_set.bin`, and `src/integrations/proto_descriptor_set.json` together. The manifest records exactly which versions the runtime bundle uses.
+
+### Porting the agent roles to another team
+
+Copy `src/agents/context/` to a team-owned directory. Set `AGENT_TEAM_CONTEXT_DIR` to its path **inside the agent container** and restart the service. For example, mount the directory read-only at `/app/team-context` and set `AGENT_TEAM_CONTEXT_DIR=/app/team-context`. With the existing Playground source mount, a profile under `src/team-context/` is already visible at `/app/src/team-context`. The bundled Backend Foundations profile is the default.
+
+| To change | Edit in the team profile |
+| --- | --- |
+| Ownership and routing descriptions seen by CORE | `catalog.json`, `core.md` and `core_role.md`. Keep the registered role IDs and the `{{architecture}}` marker. |
+| A role’s service knowledge | Its role-named Markdown file, for example `deployment.md` for rollout conventions and Harness mappings. Topic subdirectories supply the on-demand references. Their `reference.json` files describe each tool and its source context. |
+| Harness configuration repository and EKS region suffixes | `deployment.json` |
+| Cluster and fleet topology shared by deployment and telemetry | `coralogix/topology.md` |
+| Telemetry vocabulary and dashboard references | `coralogix.md` and `coralogix/`. The environment terms file supplies hints for preloading tools. |
+| Shared source hints and repositories | `shared.md` and `repositories.json`. The latter defines role priorities, shared libraries, operational references and the scheduled cache refresh list. |
+| Approved LaunchDarkly projects | `launchdarkly_projects.json`. Its keys drive both tool validation and prompt guidance. |
+| Team-mapped HTTP APIs such as Gamepad | Supply `api_tools.yaml` in the custom profile. Copy `configs/api_tools.yaml` as a starting point or omit it to register no mapped APIs. |
+
+The framework supplies the common EKS, Harness, Coralogix, LaunchDarkly and Atlassian investigation workflows. Keep service aliases, environment names and local exceptions in the profile. Configure connector endpoints and credentials separately in the deployment configuration. The profile reuses the existing agent and tool IDs.

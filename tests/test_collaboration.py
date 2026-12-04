@@ -49,6 +49,27 @@ def evidence(output="image:v1"):
 
 
 class DelegationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_branch_review_reuses_denial_and_core_can_delegate_directly(self):
+        ctx = context()
+        ctx.context.active_agents = ("core", "deployment")
+        review = AsyncMock(return_value="Resolve the rollout first.")
+        invoke = AsyncMock(return_value="source finding")
+        delegate = guarded_delegation(
+            SimpleNamespace(name="delegate_to_pcomp", on_invoke_tool=invoke),
+            target="pcomp",
+            maximum=3,
+            review_delegation=review,
+        )
+        question = '{"input":"Compare the two commits"}'
+        first = await delegate.on_invoke_tool(ctx, question)
+        self.assertEqual(await delegate.on_invoke_tool(ctx, question), first)
+        invoke.assert_not_awaited()
+        review.assert_awaited_once()
+        ctx.context.active_agents = ("core",)
+        self.assertEqual(await delegate.on_invoke_tool(ctx, question), "source finding")
+        review.assert_awaited_once()
+        invoke.assert_awaited_once()
+
     async def test_task_learning_search_runs_before_agent_work(self):
         ctx = context()
         captured = {}

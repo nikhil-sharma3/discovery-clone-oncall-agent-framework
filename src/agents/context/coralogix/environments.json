@@ -1,0 +1,16 @@
+{
+  "production": [
+    "production",
+    "prod-",
+    "prod_",
+    " sgp"
+  ],
+  "nonproduction": [
+    "nonprod",
+    "non-prod",
+    "preprod",
+    "pre-prod",
+    "staging",
+    "qa"
+  ]
+}

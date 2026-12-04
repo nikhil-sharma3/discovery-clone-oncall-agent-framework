@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+from math import gcd
 import os
 import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timezone
 from urllib.parse import quote, urlsplit
 
 import requests
@@ -187,6 +189,70 @@ def _compact_deployment_stages(  # noqa: C901
     return stages
 
 
+def _execution_trigger_fields(trigger: object) -> dict:
+    if not isinstance(trigger, dict):
+        return {}
+    fields = {}
+    trigger_type = _first_value(trigger, ("triggerType",))
+    if trigger_type is not None:
+        fields["triggerType"] = trigger_type
+    actor = trigger.get("triggeredBy")
+    if isinstance(actor, dict):
+        identity = {
+            key: value
+            for key in (
+                "name",
+                "identifier",
+                "email",
+                "triggerName",
+                "triggerIdentifier",
+            )
+            if (value := _first_value(actor, (key,)))
+        }
+        if identity:
+            fields["triggeredBy"] = identity
+    return fields
+
+
+def _stage_outcomes(item: dict) -> tuple[dict, list]:
+    layout = item.get("layoutNodeMap")
+    if not isinstance(layout, dict):
+        return {}, []
+    nodes = [node for node in layout.values() if isinstance(node, dict)]
+    matrices = {
+        node["nodeIdentifier"]: node
+        for node in nodes
+        if node.get("nodeType") == "MATRIX" and node.get("nodeIdentifier")
+    }
+    outcomes = {}
+    rollouts = []
+    for node in nodes:
+        identifier = node.get("nodeIdentifier")
+        if node.get("nodeType") == "Deployment":
+            # Harness retains an unstarted template beside its executed matrix.
+            if (
+                identifier in matrices
+                and node.get("status") == "NotStarted"
+                and not node.get("startTs")
+            ):
+                continue
+        elif node.get("nodeType") == "MATRIX" and node.get("nodeGroup") == "STRATEGY":
+            end = node.get("endTs")
+            stage = {"stage": node.get("name"), "status": node.get("status")}
+            if isinstance(end, (int, float)):
+                stage["endUTC"] = datetime.fromtimestamp(
+                    end / 1000, timezone.utc
+                ).isoformat(timespec="seconds")
+            rollouts.append(stage)
+        else:
+            continue
+        name = _first_value(node, ("name", "nodeIdentifier"))
+        status = _first_value(node, ("status",))
+        if name and status:
+            outcomes.setdefault(status, []).append(name)
+    return outcomes, rollouts
+
+
 def _compact_execution(
     item: object, environment_identifiers: list[str] | None = None
 ) -> dict:
@@ -197,16 +263,15 @@ def _compact_execution(
         item, _EXECUTION_FIELDS["planExecutionId"]
     ):
         item = nested_data
+    summary = item.get("pipelineExecutionSummary")
+    if isinstance(summary, dict):
+        item = {**item, **summary}
     compact = {
         output: value
         for output, aliases in _EXECUTION_FIELDS.items()
         if (value := _first_value(item, aliases)) is not None
     }
-    trigger = item.get("executionTriggerInfo")
-    if isinstance(trigger, dict):
-        trigger_type = _first_value(trigger, ("triggerType",))
-        if trigger_type is not None:
-            compact["triggerType"] = trigger_type
+    compact.update(_execution_trigger_fields(item.get("executionTriggerInfo")))
     module_info = item.get("moduleInfo")
     cd_info = module_info.get("cd") if isinstance(module_info, dict) else None
     service_ids = (
@@ -218,6 +283,12 @@ def _compact_execution(
         )
         if services:
             compact["services"] = services
+
+    outcomes, rollouts = _stage_outcomes(item)
+    if rollouts:
+        compact["matrixStageOutcomes"] = rollouts
+    if outcomes:
+        compact["executionStageNamesByStatus"] = outcomes
 
     deployment_stages = _compact_deployment_stages(item, environment_identifiers)
     if deployment_stages:
@@ -281,6 +352,55 @@ def _pagination_data(result: object) -> tuple[dict, list]:  # noqa: C901 - norma
     if total_pages is not None:
         meta["totalPages"] = total_pages
     return meta, content
+
+
+def _rollout_view(row: dict, service_ids: list[str]) -> dict:
+    """Keep stage-to-artifact associations when comparing multiple executions."""
+    groups = {}
+    for stage in row.get("deploymentStages", []):
+        service = stage.get("serviceIdentifier")
+        if service_ids and service not in service_ids:
+            continue
+        identity = {
+            k: stage[k]
+            for k in (
+                "serviceIdentifier",
+                "environmentIdentifier",
+                "image",
+                "artifactTag",
+                "artifactDigest",
+            )
+            if k in stage
+        }
+        group = groups.setdefault(tuple(identity.items()), {**identity, "stages": []})
+        milestone = {
+            field: stage[field]
+            for field in ("stage", "infrastructureIdentifier", "status")
+            if field in stage
+        }
+        for source, target in (("startTs", "startUTC"), ("endTs", "endUTC")):
+            timestamp = stage.get(source)
+            if isinstance(timestamp, (int, float)):
+                milestone[target] = datetime.fromtimestamp(
+                    timestamp / 1000, timezone.utc
+                ).isoformat(timespec="milliseconds")
+            elif timestamp is not None:
+                milestone[source] = timestamp
+        group["stages"].append(milestone)
+    return {
+        **{
+            k: row[k]
+            for k in (
+                "planExecutionId",
+                "pipelineIdentifier",
+                "status",
+                "startTs",
+                "endTs",
+            )
+            if k in row
+        },
+        "rollouts": list(groups.values()),
+    }
 
 
 def _compact_graph(graph: object) -> list[dict]:  # noqa: C901 - traverses inconsistent execution graph payloads
@@ -356,7 +476,13 @@ class ReadOnlyHarnessApiClient:
     def _scope(
         self, org_id: str, project_id: str, account_id: str = ""
     ) -> dict[str, str]:
-        account = account_id.strip() or self._account_id
+        supplied_account = account_id.strip()
+        # Harness account identifiers are opaque IDs, not organization names.
+        # If a caller repeats the org name in this field, use the account tied
+        # to the configured PAT (or HARNESS_ACCOUNT_ID) instead.
+        if supplied_account.casefold() == org_id.strip().casefold():
+            supplied_account = ""
+        account = supplied_account or self._account_id
         if not account:
             raise ValueError(
                 "Could not resolve Harness account ID. Configure HARNESS_ACCOUNT_ID in "
@@ -488,6 +614,110 @@ class ReadOnlyHarnessApiClient:
             body=body,
         )
 
+    def _opening_rollouts(self, query: dict, result: dict) -> dict:
+        """Expose the start of a long, newest-first history without walking every page."""
+        start, end = query["start_time"], query["end_time"]
+        window_ms = 48 * 60 * 60 * 1000
+        if (
+            start is None
+            or end - start <= window_ms
+            or query["page"]
+            or result["pagination"]["complete"]
+            or not result["data"]["content"]
+            or not (query["pipeline_identifier"] or query["service_identifiers"])
+        ):
+            return {}
+        opening = {**query, "end_time": start + window_ms, "page": 0, "size": 10}
+        try:
+            meta, records = _pagination_data(self.list_executions(**opening))
+        except ValueError:
+            return {}
+        # Never displace original rows or change their continuation cursor.
+        remaining = (
+            _MAX_OUTPUT_CHARS - len(json.dumps(result, ensure_ascii=False)) - 1000
+        )
+        if remaining < 500:
+            return {}
+        preview = []
+        for record in records:
+            row = _compact_execution(record, query["environment_identifiers"])
+            item = _rollout_view(row, query["service_identifiers"])
+            cost = len(json.dumps(item, ensure_ascii=False)) + 2
+            if cost > remaining:
+                break
+            preview.append(item)
+            remaining -= cost
+        return {
+            "openingWindow": {
+                "startTs": start,
+                "endTs": opening["end_time"],
+                "complete": len(preview) == len(records)
+                and meta.get("totalPages", 2) <= 1,
+                "executions": preview,
+            }
+        }
+
+    def _discover_service_executions(self, query: dict, page_limit: int) -> dict:
+        """Find candidate runs across pipelines without feeding unrelated stage graphs to the model."""
+        service_ids = set(query["service_identifiers"])
+        scope = {
+            key: query[key]
+            for key in ("account_id", "org_id", "project_id", "start_time", "end_time")
+        }
+        candidates = []
+        preview_budget = _MAX_OUTPUT_CHARS // 2
+        complete = False
+        size = 10
+        for page in range(page_limit):
+            metadata, records = _pagination_data(
+                self.list_executions(**scope, page=page, size=size)
+            )
+            for record in records:
+                row = _compact_execution(record)
+                services = set(row.get("services", []))
+                services.add(row.get("serviceIdentifier"))
+                services.update(
+                    stage.get("serviceIdentifier")
+                    for stage in row.get("deploymentStages", [])
+                )
+                if services & service_ids:
+                    candidate = {
+                        key: row[key]
+                        for key in ("pipelineIdentifier", "planExecutionId", "status")
+                        if key in row
+                    }
+                    preview = {
+                        "matrixStageOutcomes": row.get("matrixStageOutcomes", []),
+                        "serviceArtifactTags": sorted(
+                            {
+                                stage["artifactTag"]
+                                for stage in row.get("deploymentStages", [])
+                                if stage.get("serviceIdentifier") in service_ids
+                                and stage.get("artifactTag")
+                            }
+                        ),
+                    }
+                    cost = len(json.dumps(preview, ensure_ascii=False))
+                    if cost <= preview_budget:
+                        candidate.update(
+                            {key: value for key, value in preview.items() if value}
+                        )
+                        preview_budget -= cost
+                    candidates.append(candidate)
+            total = metadata.get("totalPages")
+            if page + 1 >= total if isinstance(total, int) else len(records) < size:
+                complete = True
+                break
+        return {
+            "scope": "Same project and time window, matching recorded service identifiers across pipelines. "
+            "Verify the requested targets in execution details.",
+            "executions": candidates,
+            "pagesScanned": page + 1,
+            "complete": complete,
+            "nextProjectPage": None if complete else page + 1,
+            "projectPageSize": size,
+        }
+
     def execution_details(
         self,
         *,
@@ -561,6 +791,11 @@ class ReadOnlyHarnessApiClient:
                     _compact_execution(item, query["environment_identifiers"])
                     for item in content
                 ]
+                if arguments.get("view") == "rollouts":
+                    compact_page = [
+                        _rollout_view(row, query["service_identifiers"])
+                        for row in compact_page
+                    ]
                 total_pages = page_meta.get("totalPages")
                 if isinstance(total_pages, int):
                     page_has_more = page + 1 < total_pages
@@ -595,19 +830,17 @@ class ReadOnlyHarnessApiClient:
                     json.dumps(_sanitize(candidate), ensure_ascii=False)
                 )
                 if candidate_chars > _MAX_OUTPUT_CHARS and not rows:
-                    # A large initial request may exceed the tool-output limit
-                    # after projection. Retry page 0 with smaller slices.
-                    # Preserve page size for later cursors because changing it
-                    # would change their offset semantics.
-                    if first_page == 0 and page_size > 1:
-                        page_size = max(1, page_size // 2)
+                    # Changing page size changes the page index. Preserve the
+                    # absolute record offset, including on continuation calls.
+                    if page_size > 1:
+                        offset = page * page_size
+                        page_size = gcd(offset, max(1, page_size // 2))
+                        first_page = page = offset // page_size
                         continue
-                    raise ValueError(
-                        "A single Harness execution page exceeds the local output limit; "
-                        "restart from page 0 with a smaller size."
-                    )
+                    # One execution cannot be subdivided by Harness pagination.
+                    # Deliver its sanitized projection via normal evidence paging.
                 # Keep pages whole so callers can resume without losing or duplicating rows.
-                if candidate_chars > _MAX_OUTPUT_CHARS:
+                if candidate_chars > _MAX_OUTPUT_CHARS and rows:
                     has_more = True
                     next_page = page
                     break
@@ -642,6 +875,7 @@ class ReadOnlyHarnessApiClient:
                     "reportedTotalPages": meta.get("totalPages"),
                 },
             }
+            result = {**self._opening_rollouts(query, result), **result}
             if not rows and (
                 query["pipeline_identifier"]
                 or query["pipeline_name"]
@@ -649,11 +883,25 @@ class ReadOnlyHarnessApiClient:
                 or query["environment_identifiers"]
             ):
                 warnings.append(
-                    "The scoped query matched no executions. If a pipeline identifier was supplied, retry once "
-                    "with the exact display name from the repository mapping while keeping the time scope. "
-                    "Do not automatically remove pipeline filters; use a bounded project/time scan only when "
-                    "the requested scope explicitly includes unknown or all pipelines."
+                    "The scoped query matched no executions. Preserve any pipeline the user explicitly named, "
+                    "including when retrying by verified display name. "
+                    "If the pipeline was inferred, discover candidates with bounded pages in the same project "
+                    "and time window. Verify service, environment and outcome from actual deployment stages."
                 )
+            if (
+                not rows
+                and first_page == 0
+                and query["service_identifiers"]
+                and query["start_time"] is not None
+            ):
+                try:
+                    result["serviceDiscovery"] = self._discover_service_executions(
+                        query, page_limit
+                    )
+                except (ValueError, TypeError) as error:
+                    warnings.append(
+                        f"Supplemental project history lookup failed: {error}"
+                    )
             if warnings:
                 result["warnings"] = warnings
         elif operation == "execution_details":
@@ -741,7 +989,8 @@ class ReadOnlyHarnessApiClient:
         if self._api_key and self._api_key in rendered:
             rendered = rendered.replace(self._api_key, _REDACTED)
             sanitized = json.loads(rendered)
-        if len(rendered) > _MAX_OUTPUT_CHARS:
+        single_execution = operation == "executions" and len(rows) == 1
+        if len(rendered) > _MAX_OUTPUT_CHARS and not single_execution:
             raise ValueError(
                 f"Compact Harness result is still {len(rendered)} characters; reduce page size or batch size."
             )

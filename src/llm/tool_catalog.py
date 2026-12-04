@@ -7,7 +7,6 @@ from pydantic import BaseModel, Field
 
 from src.agents.research_policy import knowledge_source_enabled
 from src.agents.tool_selection import (
-    is_discovered_mcp_tool,
     mcp_provider_for_tool,
     select_mcp_tool_names,
 )
@@ -33,7 +32,7 @@ class DiscoverToolsInput(BaseModel):
 
 
 def create_tool_catalog(tools: list[ToolDef], scope: str) -> ToolDef:
-    catalog = {tool.name: tool for tool in tools if is_discovered_mcp_tool(tool.name)}
+    catalog = {tool.name: tool for tool in tools if tool.shared_read or tool.needs_discovery(scope)}
     page_size = 6
     stop_words = {
         "a",
@@ -104,6 +103,7 @@ def create_tool_catalog(tools: list[ToolDef], scope: str) -> ToolDef:
         matches.sort(
             key=lambda item: (
                 -relevance(item["name"], permitted[item["name"]]),
+                scope.removeprefix("knowledge:") not in permitted[item["name"]].agent_roles,
                 item["name"],
             )
         )

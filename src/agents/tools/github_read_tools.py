@@ -9,7 +9,9 @@ from pydantic import BaseModel, Field
 
 from src.agents.agent_context import AgentRole
 from src.agents.tools.tool_def import ToolDef
+from src.agents.tools.repository_tools import cached_github_file, remember_github_file
 from src.integrations.repository_diagnostics import repository_diagnostic
+from src.integrations.github_read_client import pat_repo_denied
 from src.llm.run_context import current_request_context
 
 
@@ -40,7 +42,16 @@ class GitHubResourceInput(BaseModel):
 
 def _fallback_response(reason, result):
     failed = (
-        result.lstrip().lower().startswith(("error", "tool error", "mcp tool reported an error", "authentication required"))
+        result.lstrip()
+        .lower()
+        .startswith(
+            (
+                "error",
+                "tool error",
+                "mcp tool reported an error",
+                "authentication required",
+            )
+        )
     )
     prefix = "Error: " if failed else ""
     return prefix + f"PAT read failed: {reason}\nGitHub MCP fallback:\n" + result
@@ -60,7 +71,14 @@ def create_github_read_tools(client, mcp_tools):
                         "hooks": [
                             {
                                 key: item[key]
-                                for key in ("id", "name", "active", "events", "created_at", "updated_at")
+                                for key in (
+                                    "id",
+                                    "name",
+                                    "active",
+                                    "events",
+                                    "created_at",
+                                    "updated_at",
+                                )
                                 if key in item
                             }
                             for item in json.loads(raw)
@@ -92,7 +110,15 @@ def create_github_read_tools(client, mcp_tools):
                 remote.get("github_get_commit")
                 if resource == "commit"
                 else remote.get("github_pull_request_read")
-                if resource in {"pull_request", "pr_files", "pr_comments", "pr_review_comments", "pr_reviews", "pr_diff"}
+                if resource
+                in {
+                    "pull_request",
+                    "pr_files",
+                    "pr_comments",
+                    "pr_review_comments",
+                    "pr_reviews",
+                    "pr_diff",
+                }
                 else None
             )
             reason = repository_diagnostic(str(error), client._token)
@@ -150,6 +176,25 @@ _PAT_NAMES = {
 }
 
 
+def _file_or_metadata_evidence(raw, provider):
+    run = current_request_context.get(None)
+    evidence_id = "github-rest-" + hashlib.sha256(raw.encode()).hexdigest()[:24]
+    if run is not None:
+        run.request_state.setdefault("_evidence_outputs", {})[evidence_id] = raw
+    if len(raw) <= 12000:
+        return raw
+    return json.dumps(
+        {
+            "provider": provider,
+            "excerpt": raw[:12000],
+            "characters": len(raw),
+            "excerpt_shortened": True,
+            "evidence_id": evidence_id if run else None,
+            "read_more": "Use read_investigation_evidence; complete response is retained for this investigation.",
+        }
+    )
+
+
 def pat_first_github_tools(tools, client):
     result = []
     for tool in tools:
@@ -159,28 +204,29 @@ def pat_first_github_tools(tools, client):
 
         def invoke(_tool=tool, **args):
             try:
-                raw = client.named(_tool.name, args)
-                run = current_request_context.get(None)
-                evidence_id = "github-rest-" + hashlib.sha256(raw.encode()).hexdigest()[:24]
-                if run is not None:
-                    run.request_state.setdefault("_evidence_outputs", {})[evidence_id] = raw
-                if len(raw) <= 12000:
-                    return raw
-                return json.dumps(
-                    {
-                        "provider": "github_pat",
-                        "excerpt": raw[:12000],
-                        "characters": len(raw),
-                        "excerpt_shortened": True,
-                        "evidence_id": evidence_id if run else None,
-                        "read_more": "Use read_investigation_evidence; complete response is retained for this investigation.",
-                    }
+                raw = (
+                    cached_github_file(args)
+                    if _tool.name == "github_get_file_contents"
+                    else None
                 )
+                if raw is not None:
+                    return _file_or_metadata_evidence(raw, "investigation_cache")
+                if pat_repo_denied(args.get("owner", "hotstar"), args.get("repo", "")):
+                    return _tool.invoke(args)
+                raw = client.named(_tool.name, args)
+                if _tool.name == "github_get_file_contents":
+                    remember_github_file(args, raw)
+                return _file_or_metadata_evidence(raw, "github_pat")
             except Exception as error:
                 reason = repository_diagnostic(str(error), client._token)
                 return _fallback_response(reason, _tool.invoke(args))
 
         result.append(
-            replace(tool, func=invoke, description="PAT-first GET reader; GitHub MCP only on PAT failure. " + tool.description)
+            replace(
+                tool,
+                func=invoke,
+                description="PAT-first GET reader; GitHub MCP only on PAT failure. "
+                + tool.description,
+            )
         )
     return result

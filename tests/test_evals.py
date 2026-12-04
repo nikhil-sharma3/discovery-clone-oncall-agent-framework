@@ -2,10 +2,53 @@ import json
 import unittest
 from unittest.mock import patch
 
-from evals.run import evaluate_case
+from evals.run import (
+    _has_delivered_peer_direction,
+    _has_in_progress_review,
+    evaluate_case,
+)
 
 
 class GoldenQueryEvalTests(unittest.TestCase):
+    def test_check_in_requires_a_direction_while_the_same_task_is_active(self):
+        start = {"id": "deployment", "event": "planned_task_started"}
+        end = {**start, "event": "planned_task_finished"}
+        review = {
+            **start,
+            "event": "core_progress_review",
+            "finding": "Canary finished",
+            "proposed_next_check": "Trace the change",
+            "direction": "Check the full rollout first",
+        }
+        self.assertTrue(_has_in_progress_review([start, review, end]))
+        for trace in (
+            [start, end, review],
+            [start, {**review, "id": "another"}],
+            [start, {**review, "direction": ""}],
+        ):
+            self.assertFalse(_has_in_progress_review(trace))
+
+    def test_peer_steering_requires_delivery_of_the_latest_direction(self):
+        start = {"id": "a", "event": "planned_task_started"}
+        receiver = {**start, "id": "b"}
+        steer = {
+            "id": "b",
+            "event": "core_steered_teammate",
+            "from_task": "a",
+            "finding_id": "f",
+            "next_check": "recheck time",
+        }
+        delivery = {**steer, "event": "core_direction_delivered"}
+        prefix = [start, receiver, steer]
+        self.assertTrue(_has_delivered_peer_direction(prefix + [delivery]))
+        for trace in (
+            prefix,
+            [start, receiver, delivery],
+            prefix + [{**steer, "next_check": "new scope"}, delivery],
+            prefix + [{**receiver, "event": "planned_task_finished"}, delivery],
+        ):
+            self.assertFalse(_has_delivered_peer_direction(trace))
+
     @patch("evals.run.urlopen")
     def test_expected_phrases_and_verification_are_reported(self, urlopen):
         class Response:
@@ -90,12 +133,15 @@ class GoldenQueryEvalTests(unittest.TestCase):
                 "id": "readiness",
                 "question": "Which probe endpoint?",
                 "expected_phrases": ["/readyz"],
+                "expected_phrase_groups": [["06:44", "06:45"], ["live", "healthz"]],
             },
             timeout=5,
         )
 
         self.assertFalse(result["passed"])
-        self.assertEqual(result["missing_expected_phrases"], ["/readyz"])
+        self.assertEqual(
+            result["missing_expected_phrases"], ["/readyz", "06:44 or 06:45"]
+        )
 
 
 if __name__ == "__main__":

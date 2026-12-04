@@ -36,20 +36,59 @@ _NON_EVIDENCE_TOOL_NAMES = {
 }
 
 
+class EvidenceCoverage(BaseModel):
+    dimension: str = Field(
+        min_length=1,
+        max_length=64,
+        description=(
+            "Evidence dimension, such as environment, time_window, rollout_stage, "
+            "population, metric, aggregation, units, repository_revision, or request_context."
+        ),
+    )
+    values: list[Annotated[str, Field(max_length=180)]] = Field(
+        default_factory=list,
+        max_length=12,
+        description="Specific values or entities actually covered by the evidence.",
+    )
+    status: Literal["complete", "partial", "unknown"] = "unknown"
+    notes: str = Field(default="", max_length=240)
+
+
 class EvidenceCheck(BaseModel):
     id: str = Field(min_length=1, max_length=60)
     question: str = Field(min_length=1, max_length=300)
     status: Literal["open", "checked", "blocked", "needs_clarification"]
+    outcome: Literal["supports", "contradicts", "inconclusive"] | None = Field(
+        default=None,
+        description=(
+            "For a checked hypothesis, record what the evidence says. Use supports or "
+            "contradicts only when the check's stated scope was actually covered; otherwise use inconclusive."
+        ),
+    )
+    evidence_call_numbers: list[int] = Field(
+        default_factory=list,
+        max_length=8,
+        description="Optional exact call numbers from shared evidence. Cite these when reusing another task's read.",
+    )
     evidence_tools: list[str] = Field(
         default_factory=list,
         max_length=8,
         description=(
-            "Successful tool names supporting a checked finding. User-provided service, "
+            "Successful reads recorded in this investigation. Keep a check open when prior notes are the only support. "
+            "User-provided service, "
             "environment, and date constraints are task inputs, not evidence tool names."
         ),
     )
     finding: str = Field(default="", max_length=700)
     next_check: str = Field(default="", max_length=400)
+    coverage: list[EvidenceCoverage] = Field(
+        default_factory=list,
+        max_length=12,
+        description=(
+            "What this check actually covers, by dimension. Record values and whether "
+            "coverage is complete, partial, or unknown; do not imply unqueried scope."
+        ),
+    )
     missing_capability: (
         Literal[
             "github_actions",
@@ -116,6 +155,14 @@ class SharedFindingInput(BaseModel):
         default_factory=list,
         max_length=6,
         description="Short URLs, commit refs, or other source identifiers",
+    )
+    coverage: list[EvidenceCoverage] = Field(
+        default_factory=list,
+        max_length=12,
+        description=(
+            "Evidence scope and completeness for this finding. Record material dimensions "
+            "such as time window, rollout milestone, population, metric, aggregation and units."
+        ),
     )
 
 
@@ -185,7 +232,17 @@ def completed_investigation_findings(state: dict, *, max_chars: int = 12_000) ->
                 continue
             finding = str(check.get("finding") or "").strip()
             if finding:
-                lines.append(f"- [{role}/{check.get('id', 'check')}] {finding}")
+                coverage = check.get("coverage") or []
+                coverage_text = " | coverage: not recorded"
+                if coverage:
+                    coverage_text = " | coverage: " + "; ".join(
+                        f"{item.get('dimension')}={','.join(item.get('values', [])) or 'unspecified'} "
+                        f"({item.get('status', 'unknown')})"
+                        for item in coverage
+                    )
+                lines.append(
+                    f"- [{role}/{check.get('id', 'check')}] {finding}{coverage_text}"
+                )
     if len(lines) == 1:
         return "No completed agent findings are recorded."
     summary = "\n".join(lines)
@@ -232,7 +289,7 @@ def completion_gap(ctx) -> dict | None:
     return None
 
 
-def create_investigation_tools() -> list[ToolDef]:  # noqa: C901
+def create_investigation_tools() -> list[ToolDef]:
     def update(question_type, checks):
         run = current_request_context.get()
         names = successful_evidence_tool_names(run.tool_calls_log)
@@ -242,6 +299,15 @@ def create_investigation_tools() -> list[ToolDef]:  # noqa: C901
         if len(ids) != len(set(ids)):
             return "Error: check IDs must be unique."
         for item in checks:
+            numbers = item.get("evidence_call_numbers", [])
+            if any(n < 1 or n > len(run.tool_calls_log) for n in numbers):
+                return "Error: cite only call numbers present in this investigation."
+            if numbers and item["status"] == "checked":
+                cited = [run.tool_calls_log[n - 1] for n in numbers]
+                if len(successful_calls(cited)) != len(cited) or set(
+                    item["evidence_tools"]
+                ) != successful_evidence_tool_names(cited):
+                    return "Error: cited calls must support the listed evidence tools."
             if item["status"] == "checked" and any(
                 name.casefold() in {"user", "user_request"}
                 for name in item["evidence_tools"]
@@ -333,6 +399,15 @@ def create_investigation_tools() -> list[ToolDef]:  # noqa: C901
         run = current_request_context.get()
         successful = successful_evidence_tool_names(run.tool_calls_log)
         validated = [SharedFindingInput.model_validate(finding) for finding in findings]
+        # Formatting a timestamp is ancillary to the source that reported it.
+        # Never accept a conversion on its own or erase a failed/missing source read.
+        for finding in validated:
+            if successful.intersection(finding.evidence_tools):
+                finding.evidence_tools = [
+                    name
+                    for name in finding.evidence_tools
+                    if name not in {"epoch_to_time", "time_to_epoch"}
+                ]
         identifiers = [finding.id for finding in validated]
         if len(identifiers) != len(set(identifiers)):
             return "Error: finding IDs must be unique within one update."
@@ -410,7 +485,8 @@ def create_investigation_tools() -> list[ToolDef]:  # noqa: C901
                 "same IDs as evidence arrives or a "
                 "dependency/override is discovered. Do not "
                 "drop an unresolved check. Checked items cite "
-                "successful tool names. User-provided timeframe, service, and "
+                "successful tool names and record actual coverage dimensions as complete, partial, or unknown. "
+                "User-provided timeframe, service, and "
                 "environment define the task scope; do not create a checked "
                 "evidence item for them or list the user as an evidence tool. "
                 "blocked/needs_clarification explain the "
@@ -460,6 +536,7 @@ def create_investigation_tools() -> list[ToolDef]:  # noqa: C901
             description=(
                 "Add or update concise request-wide findings for every agent to reuse. "
                 "Include short evidence-to-conclusion links and successful source/tool names; "
+                "record actual coverage dimensions and whether each is complete, partial, or unknown; "
                 "use stable IDs to revise a finding as evidence changes. Do not write private "
                 "chain-of-thought; write the checkable evidence links. Keep unresolved items "
                 "as open and mark contradictions explicitly."

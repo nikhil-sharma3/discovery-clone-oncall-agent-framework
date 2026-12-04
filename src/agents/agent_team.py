@@ -3,6 +3,7 @@ from __future__ import annotations
 import atexit
 import logging
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from typing import Any
 
 from src.agents.agent_context import AgentRole
@@ -54,7 +55,7 @@ from src.integrations.hive_schema_client import HiveSchemaClient
 from src.integrations.launchdarkly_read_client import ReadOnlyLaunchDarklyClient
 from src.integrations.read_only_mcp_client import ReadOnlyMcpClient
 from src.integrations.repository_cache import RepositoryCache
-from src.integrations.repository_revision_warmer import RepositoryRevisionWarmer
+from src.integrations.repository_sessions import RepositorySessions
 from src.integrations.rovo_mcp_client import RovoMcpClient
 from src.llm.agent_audit_hooks import LLMUsageAuditHooks
 from src.llm.tool_quotas import configured_quotas as _quotas_for
@@ -135,10 +136,12 @@ class AgentTeam:
         self._llm = llm
         self._repository_cache = None
         self._repository_sync = None
-        self._revision_warmer = None
+        self._repository_sessions = None
         if config.repository_cache_enabled:
             self._repository_cache = RepositoryCache(
-                config.repository_cache_dir, read_only=True
+                config.repository_cache_dir,
+                refresh_seconds=config.repository_cache_refresh_seconds,
+                read_only=True,
             )
             if config.github_pat:
                 self._repository_sync = RepositoryCache(
@@ -148,10 +151,9 @@ class AgentTeam:
                     read_only=False,
                 )
                 if config.repository_cache_warm_enabled:
-                    self._revision_warmer = RepositoryRevisionWarmer(
+                    self._repository_sessions = RepositorySessions(
                         self._repository_sync,
-                        max_commits=config.repository_cache_warm_max_commits,
-                        max_per_query=config.repository_cache_warm_max_per_query,
+                        max_refs=config.repository_cache_warm_max_per_query,
                         max_bytes=config.repository_cache_warm_max_mib * 1024**2,
                     )
                 self._repository_sync.start()
@@ -223,11 +225,11 @@ class AgentTeam:
                 for tool in create_remote_mcp_tools(client)
             ),
             *create_playground_attachment_tools(),
-            *create_python_execution_tools(),
             *create_search_tools(rovo_mcp),
             *create_github_actions_tools(GitHubActionsReadClient(config.github_pat)),
         ]
         github_reader = GitHubReadClient(config.github_pat)
+        self._github_reader = github_reader if config.github_pat else None
         repository_fallback_tools = list(self._mcp_tool_defs)
         if config.github_pat:
             self._mcp_tool_defs = pat_first_github_tools(
@@ -241,28 +243,15 @@ class AgentTeam:
                 repository_fallback_tools,
                 self._repository_cache,
                 github_reader=github_reader if config.github_pat else None,
-                warm_revision=self._revision_warmer.ensure
-                if self._revision_warmer
-                else None,
+                sessions=self._repository_sessions,
             )
         )
+        self._mcp_tool_defs = [
+            replace(tool, shared_read=True) for tool in self._mcp_tool_defs
+        ]
+        self._mcp_tool_defs.extend(create_python_execution_tools())
         self._mcp_tool_defs.extend(create_runtime_scope_tools())
         self._mcp_tool_defs.extend(create_investigation_tools())
-        self._knowledge = {
-            agent_role: KnowledgeAgent(
-                config=config,
-                llm=llm,
-                memory_db=memory_db,
-                agent_role=agent_role,
-                mcp_tools=[
-                    *self._mcp_tool_defs,
-                    *self._ld_tools,
-                    *self._hive_tools,
-                    *self._harness_api_tools,
-                ],
-            )
-            for agent_role in AGENT_ROLES
-        }
         self._direct_tool_defs = {
             agent_role: self._build_direct_tools(
                 agent_role,
@@ -274,6 +263,24 @@ class AgentTeam:
                 hive_tools=self._hive_tools,
                 launchdarkly_tools=self._ld_tools,
                 harness_api_tools=self._harness_api_tools,
+            )
+            for agent_role in AGENT_ROLES
+        }
+        mcp_names = {tool.name for tool in self._mcp_tool_defs}
+        self._knowledge = {
+            agent_role: KnowledgeAgent(
+                config=config,
+                llm=llm,
+                memory_db=memory_db,
+                agent_role=agent_role,
+                mcp_tools=[
+                    *self._mcp_tool_defs,
+                    *(
+                        tool
+                        for tool in self._direct_tool_defs[agent_role]
+                        if tool.shared_read and tool.name not in mcp_names
+                    ),
+                ],
             )
             for agent_role in AGENT_ROLES
         }
@@ -415,10 +422,10 @@ class AgentTeam:
     ) -> list[ToolDef]:
         # CORE is the investigation owner and needs the complete registered
         # surface to reconcile cross-agent findings and close material gaps.
-        # Other service agents retain their configured role scopes.
+        # Database bindings and non-read capabilities keep their configured role scope.
         is_core = agent_role == "core"
-        api_tools = load_api_tools(None if is_core else agent_role)
-        tools = [
+        reads = [
+            *load_api_tools(),
             *create_auth_context_tools(),
             *create_pcomp_context_tools(),
             *create_layout_context_tools(),
@@ -427,6 +434,10 @@ class AgentTeam:
             *(hive_tools or []),
             *(launchdarkly_tools or []),
             *(harness_api_tools or []),
+            *create_url_tools(),
+        ]
+        tools = [
+            *(replace(tool, shared_read=True) for tool in reads),
             *create_native_sql_tools(
                 registry,
                 llm,
@@ -434,15 +445,13 @@ class AgentTeam:
                 config,
                 agent_role=None if is_core else agent_role,
             ),
-            *api_tools,
             *mcp_tool_defs,
             *create_time_tools(),
-            *create_url_tools(),
         ]
         return (
             tools
             if is_core
-            else [tool for tool in tools if agent_role in tool.agent_roles]
+            else [tool for tool in tools if tool.available_to(agent_role)]
         )
 
     def service_agent_tools(
@@ -473,6 +482,9 @@ class AgentTeam:
                 knowledge_tool,
                 target="knowledge",
                 maximum=self._config.collaboration_max_rounds,
+                review_delegation=service_agents["core"].review_delegation
+                if service_agents
+                else None,
                 learning_search=self.search_task_learnings,
             ),
             *self._direct_tools[agent_role],
@@ -492,6 +504,9 @@ class AgentTeam:
                     ),
                     target=key,
                     maximum=self._config.collaboration_max_rounds,
+                    review_delegation=service_agents["core"].review_delegation
+                    if service_agents
+                    else None,
                     learning_search=self.search_task_learnings,
                 )
                 for key, agent in service_agents.items()
@@ -520,6 +535,9 @@ class AgentTeam:
                     ),
                     target=role,
                     maximum=self._config.collaboration_max_rounds,
+                    review_delegation=service_agents["core"].review_delegation
+                    if service_agents
+                    else None,
                     learning_search=self.search_task_learnings,
                 )
             )

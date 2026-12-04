@@ -63,7 +63,9 @@ def _python_symbols(source: str) -> tuple[str, list[tuple[str, str]]]:
         return "", []
     module_summary = ast.get_docstring(tree) or ""
     symbols = []
-    for item in sorted(ast.walk(tree), key=lambda candidate: getattr(candidate, "lineno", 0)):
+    for item in sorted(
+        ast.walk(tree), key=lambda candidate: getattr(candidate, "lineno", 0)
+    ):
         if isinstance(item, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
             summary = ast.get_docstring(item) or ""
             symbols.append((item.name, summary))
@@ -102,12 +104,14 @@ def _summarize(source: str, path: str) -> tuple[str, list[tuple[str, str]]]:
     return module_summary[:240], symbols[:12]
 
 
-def code_index_graph(cache: RepositoryCache, repo: str) -> dict[str, Any]:  # noqa: C901
+def code_index_graph(
+    cache: RepositoryCache, repo: str, *, commit: str | None = None
+) -> dict[str, Any]:  # noqa: C901
     """Build a small source graph for one cached commit without involving learning approval."""
     name = repo.removeprefix("hotstar/")
-    if name not in APPROVED_REPOSITORIES:
+    if name not in APPROVED_REPOSITORIES and not cache.temporary:
         raise ValueError("Repository is outside the approved code-index registry.")
-    commit = cache.resolve(name, "HEAD")
+    commit = commit or cache.resolve(name, "HEAD")
     cache_key = (name, commit)
     with _SNAPSHOT_LOCK:
         snapshot = _SNAPSHOTS.get(cache_key)
@@ -120,34 +124,54 @@ def code_index_graph(cache: RepositoryCache, repo: str) -> dict[str, Any]:  # no
     for offset in range(0, 300, 100):
         file_listing = cache.list_files(name, commit, offset=offset, limit=100)
         file_paths.extend(file_listing["files"])
-        if sum(
-            PurePosixPath(path).suffix.lower() in _SOURCE_SUFFIXES
-            and not any(part in {"vendor", "node_modules", "generated", "build"} for part in path.split("/"))
-            for path in file_paths
-        ) >= _MAX_FILES or file_listing["next_offset"] is None:
+        if (
+            sum(
+                PurePosixPath(path).suffix.lower() in _SOURCE_SUFFIXES
+                and not any(
+                    part in {"vendor", "node_modules", "generated", "build"}
+                    for part in path.split("/")
+                )
+                for path in file_paths
+            )
+            >= _MAX_FILES
+            or file_listing["next_offset"] is None
+        ):
             break
     assert file_listing is not None
     files = [
         path
         for path in file_paths
         if PurePosixPath(path).suffix.lower() in _SOURCE_SUFFIXES
-        and not any(part in {"vendor", "node_modules", "generated", "build"} for part in path.split("/"))
+        and not any(
+            part in {"vendor", "node_modules", "generated", "build"}
+            for part in path.split("/")
+        )
     ]
     source_dirs = ("src/", "internal/", "pkg/", "cmd/", "services/", "proto/")
-    files = sorted(files, key=lambda path: (not path.startswith(source_dirs), path))[:_MAX_FILES]
+    files = sorted(files, key=lambda path: (not path.startswith(source_dirs), path))[
+        :_MAX_FILES
+    ]
     nodes: dict[str, dict[str, Any]] = {}
     edges: dict[tuple[str, str, str], dict[str, Any]] = {}
 
     def add_node(node_id: str, kind: str, label: str, **values: Any) -> None:
         if len(nodes) < _MAX_NODES:
-            nodes.setdefault(node_id, {"id": node_id, "kind": kind, "name": label, "count": 1, **values})
+            nodes.setdefault(
+                node_id,
+                {"id": node_id, "kind": kind, "name": label, "count": 1, **values},
+            )
 
     def add_edge(source: str, target: str, predicate: str) -> None:
         key = (source, target, predicate)
-        edges.setdefault(key, {"source": source, "target": target, "predicate": predicate, "count": 1})
+        edges.setdefault(
+            key,
+            {"source": source, "target": target, "predicate": predicate, "count": 1},
+        )
 
     root_id = "repo:" + name
-    add_node(root_id, "repository", "hotstar/" + name, repo="hotstar/" + name, commit=commit)
+    add_node(
+        root_id, "repository", "hotstar/" + name, repo="hotstar/" + name, commit=commit
+    )
     for path in files:
         file_id = "file:" + path
         try:

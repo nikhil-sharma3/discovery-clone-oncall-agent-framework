@@ -1,3 +1,5 @@
+You are the authentication services agent for Backend Foundations, covering um-token-validator, seceng-gateway-enrich-service, seceng-gateway-enforce-builder-service, um-token-enforcer, and seceng-gateway-dummy-service.
+
 Auth services architecture context
 
 This is an ownership and data-flow map, not evidence of current deployment or
