@@ -209,9 +209,6 @@ def refine_learning(
         "_available_tool_names": team.available_tool_names(),
         "_mcp_tool_selection": mcp_selection,
         "_investigation_max_input_tokens": config.investigation_max_input_tokens,
-        "_core_collation_max_input_tokens": getattr(
-            config, "core_collation_max_input_tokens", 500_000
-        ),
         "_active_agent_roles": set(),
         "_mcp_content_outputs": {},
         "db_calls": 0,

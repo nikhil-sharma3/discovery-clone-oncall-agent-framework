@@ -292,9 +292,7 @@ async def _execute_plan(
         state.pop("_planned_agent_roles", None)
         for task in plan.tasks:
             state.get("_active_agent_roles", set()).discard(task.agent)
-    return "\n\n".join(
-        f"{task.agent} — {task.task}\n{completed[task.id]}" for task in plan.tasks
-    )
+    return "\n\n".join(completed[task.id] for task in plan.tasks)
 
 
 async def _run_task(

@@ -44,8 +44,7 @@ class SettingsTests(unittest.TestCase):
         (self.root / "default.yaml").write_text("")
         with patch.dict(os.environ, {}, clear=True):
             config = Config.load()
-        self.assertEqual(config.investigation_max_input_tokens, 1_000_000)
-        self.assertEqual(config.core_collation_max_input_tokens, 500_000)
+        self.assertEqual(config.investigation_max_input_tokens, 2_000_000)
 
     def test_secret_keys_are_rejected_even_when_empty(self):
         for key in [

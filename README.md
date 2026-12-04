@@ -71,7 +71,7 @@ The refresh worker checks Git connectivity on initial load and daily. On a local
 
 Put credentials only in `.env` locally or inject them from Vault in deployment. Keep URLs, feature switches, model settings, environments, and database host/port in `configs/default.yaml`. `.env.example` lists supported secret names; only configure integrations the service should use.
 
-The investigation research-call budget uses `INVESTIGATION_MAX_INPUT_TOKENS`, which defaults to 1,000,000 cumulative input tokens shared across the whole investigation and all agents. CORE's final synthesis has a separate `CORE_COLLATION_MAX_INPUT_TOKENS` budget, defaulting to 500,000 cumulative input tokens across CORE's collation calls. These are investigation-level limits, not per-agent allowances. A single model request can cross a threshold because its exact token usage is only known after the response; the framework then stops further calls in that budget category.
+The investigation research-call budget uses `INVESTIGATION_MAX_INPUT_TOKENS`, which defaults to 2,000,000 cumulative input tokens shared across the whole investigation and all agents. CORE's final synthesis has no separate token budget, so it can finish reconciling gathered evidence after research stops. Collation remains bounded by the agent turn limit. The framework reports collation token usage for visibility; those tokens do not count against the shared research budget.
 
 Read-only tool responses are capped at 500,000 characters. Responses over 100,000 characters are cached. Structured records are ranked against the investigation, delegated task, and tool filters, then sent in batches of about 20,000 characters without splitting records where possible. Oversized records or unstructured text are split into smaller pieces. Agents can retrieve more by evidence ID and batch index; each batch reports its position and whether more results remain.
 
@@ -103,7 +103,7 @@ Read-only tool responses are capped at 500,000 characters. Responses over 100,00
 ## Agent evaluations
 
 The golden-query runner checks live `/query` responses against expected phrases in
-`evals/cases.jsonl`. GitHub Actions runs it daily at 02:00 UTC and after each PR merge to
+`evals/cases.jsonl`. GitHub Actions runs it weekly on Mondays at 02:00 UTC and after each PR merge to
 `master`. Production images expose their baked source SHA at `/version`. After a merge, the
 workflow checks preprod once per minute for up to 15 checks (15 minutes), and only runs evals
 after the merged commit is reported and `/readyz` succeeds. Scheduled and manual runs check

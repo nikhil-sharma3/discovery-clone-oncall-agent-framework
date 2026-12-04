@@ -45,16 +45,7 @@ async def run_with_investigation_budget(
             "_investigation_budget_reserved_input_tokens",
             tracker.get_totals().get("total_input_tokens", 0),
         )
-        if is_core_collation:
-            maximum = int(state.get("_core_collation_max_input_tokens", 0) or 0)
-            used = int(state.get("_core_collation_input_tokens", 0) or 0)
-            if maximum and used >= maximum:
-                state["_core_collation_budget_exhausted"] = True
-                raise InvestigationBudgetExceeded(
-                    f"CORE final collation budget ({maximum} cumulative input tokens) was reached. "
-                    "Use the evidence already gathered and state any material remaining gap."
-                )
-        else:
+        if not is_core_collation:
             check_investigation_budget(tools)
         response = await request()
         usage = getattr(response, "raw_usage", None) or {}

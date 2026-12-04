@@ -2,7 +2,7 @@ name: Agent evals
 
 on:
   schedule:
-    - cron: '0 2 * * *'
+    - cron: '0 2 * * 1'
   pull_request:
     types: [closed]
     branches: [master]

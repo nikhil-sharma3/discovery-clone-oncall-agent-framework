@@ -335,19 +335,16 @@ class ServiceAgent:
                     "[core] collation turn limit reached (%s); using gathered evidence",
                     error,
                 )
-                if ctx.request_state.get("_core_collation_budget_exhausted"):
-                    output = draft
-                else:
-                    output = run_agent(
-                        self._agent.clone(tools=[]),
-                        message
-                        + "\nThe collation turn limit is exhausted. Use the evidence above; "
-                        "preserve supported findings and describe any material gap. Return JSON.",
-                        request_state=ctx.request_state,
-                        tool_calls_log=ctx.tool_calls_log,
-                        progress_callback=ctx.progress_callback,
-                        max_turns=1,
-                    )
+                output = run_agent(
+                    self._agent.clone(tools=[]),
+                    message
+                    + "\nThe collation turn limit is exhausted. Use the evidence above; "
+                    "preserve supported findings and describe any material gap. Return JSON.",
+                    request_state=ctx.request_state,
+                    tool_calls_log=ctx.tool_calls_log,
+                    progress_callback=ctx.progress_callback,
+                    max_turns=1,
+                )
         finally:
             ctx.request_state.pop("_core_collating", None)
         return self._parse_collation(output, ctx.request_state) or draft

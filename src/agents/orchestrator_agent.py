@@ -180,9 +180,6 @@ class OrchestratorAgent:
                 "verify_followups_requested": 0,
                 "_available_tool_names": self._team.available_tool_names(),
                 "_investigation_max_input_tokens": self._config.investigation_max_input_tokens,
-                "_core_collation_max_input_tokens": getattr(
-                    self._config, "core_collation_max_input_tokens", 500_000
-                ),
                 "_playground_attachments": attachment_entries,
                 "_mcp_content_outputs": content_outputs,
             },
@@ -364,14 +361,8 @@ class OrchestratorAgent:
             "research_budget": {
                 "max_input_tokens": self._config.investigation_max_input_tokens,
                 "exhausted": bool(ctx.request_state.get("_research_budget_exhausted")),
-                "core_collation_max_input_tokens": getattr(
-                    self._config, "core_collation_max_input_tokens", 500_000
-                ),
                 "core_collation_input_tokens": int(
                     ctx.request_state.get("_core_collation_input_tokens", 0) or 0
-                ),
-                "core_collation_exhausted": bool(
-                    ctx.request_state.get("_core_collation_budget_exhausted")
                 ),
                 "collation_continued_after_limit": bool(
                     ctx.request_state.get("_core_collation_after_limit")
