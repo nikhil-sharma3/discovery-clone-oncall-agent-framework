@@ -1,4 +1,24 @@
 version: 1
+client_profiles:
+  layout_service_direct:
+    environment_param: environment
+    include_response_metadata: true
+    base_url_config_by_environment:
+      dev: LAYOUT_SERVICE_BASE_URL_DEV
+      qa: LAYOUT_SERVICE_BASE_URL_QA
+      pp: LAYOUT_SERVICE_BASE_URL_PP
+    headers:
+      Accept: application/json
+  layout_service_nginx:
+    environment_param: environment
+    include_response_metadata: true
+    base_url_config_by_environment:
+      dev: LAYOUT_SERVICE_NGINX_BASE_URL_DEV
+      qa: LAYOUT_SERVICE_NGINX_BASE_URL_QA
+      pp: LAYOUT_SERVICE_NGINX_BASE_URL_PP
+    headers:
+      Accept: application/json
+
 tools:
   - name: gamepad_nonprod_get_hs_core_application
     description: >-
@@ -211,3 +231,402 @@ tools:
         type: string
         required: true
         description: Gamepad scaling metric ID.
+
+  # PComp's layout client reads the serving API. The optional api_version
+  # selects the Rule Engine-backed v3 route when that path is enabled.
+  - name: layout_service_get_page
+    nginx_tool_name: layout_service_nginx_get_page
+    description: >-
+      Read the resolved page layout from Layout Service's serving API, using the
+      same request dimensions PComp sends. Supply page name and applicable
+      country/platform/proto/cohort context. Choose v3 only when the caller is
+      known to use the Rule Engine route. This is Layout Service output, before
+      PComp data fetching and final composition. Read-only.
+    agent_roles: [pcomp, gql_router, layout_service, auth_services, deployment, launchdarkly, atlassian, coralogix, core]
+    client_profile: layout_service_direct
+    nginx_client_profile: layout_service_nginx
+    endpoint_map:
+      param: api_version
+      values:
+        v2: /v2/page
+        v3: /v3/page
+    params:
+      api_version:
+        type: string
+        required: false
+        default: v2
+        description: Serving API version. Use v3 only if Rule Engine routing is enabled for the target.
+      page_name:
+        type: string
+        required: true
+        description: Exact Layout Service page name, such as home.
+      country:
+        type: string
+        required: false
+        description: Country value sent in X-Country-Code (for example, in).
+      platform:
+        type: string
+        required: false
+        description: Platform value sent in X-HS-Platform (for example, androidtv).
+      proto_version:
+        type: string
+        required: false
+        description: Proto version sent in X-HS-Proto-Version.
+      cohort_id:
+        type: string
+        required: false
+        description: Cohort sent in X-HS-Cohort-Id.
+      degradation_state:
+        type: string
+        required: false
+        description: Degradation state sent in X-HS-Degradation-State.
+      partner_type:
+        type: string
+        required: false
+        description: Partner type sent in X-HS-Partner-Type.
+      filters:
+        type: string
+        required: false
+        description: Optional page layout filters query value.
+    request_headers:
+      X-Country-Code: country
+      X-HS-Platform: platform
+      X-HS-Proto-Version: proto_version
+      X-HS-Cohort-Id: cohort_id
+      X-HS-Degradation-State: degradation_state
+      X-HS-Partner-Type: partner_type
+    query_params:
+      page_name: page_name
+      filters: filters
+
+  - name: layout_service_get_page_by_id
+    nginx_tool_name: layout_service_nginx_get_page_by_id
+    description: >-
+      Read a resolved Layout Service page by numeric page ID using the same
+      country, platform, and proto request context used by PComp. This returns
+      the LS layout response, not PComp's fully composed client response.
+      Read-only.
+    agent_roles: [pcomp, gql_router, layout_service, auth_services, deployment, launchdarkly, atlassian, coralogix, core]
+    client_profile: layout_service_direct
+    nginx_client_profile: layout_service_nginx
+    endpoint_map:
+      param: api_version
+      values:
+        v2: /v2/pages/{page_id}
+        v3: /v3/pages/{page_id}
+    params:
+      api_version:
+        type: string
+        required: false
+        default: v2
+        description: Serving API version. Use v3 only if Rule Engine routing is enabled for the target.
+      page_id:
+        type: string
+        required: true
+        description: Numeric Layout Service page ID.
+      country:
+        type: string
+        required: false
+        description: Country value sent in X-Country-Code.
+      platform:
+        type: string
+        required: false
+        description: Platform value sent in X-HS-Platform.
+      proto_version:
+        type: string
+        required: false
+        description: Proto version sent in X-HS-Proto-Version.
+    request_headers:
+      X-Country-Code: country
+      X-HS-Platform: platform
+      X-HS-Proto-Version: proto_version
+
+  - name: layout_service_get_space
+    nginx_tool_name: layout_service_nginx_get_space
+    description: >-
+      Read one page space and its widget entries from Layout Service's serving
+      API, following PComp's page/space/widget flow. Requires page and space
+      IDs; provide platform, proto version, and pagination/filter values to
+      match the client request. Read-only.
+    agent_roles: [pcomp, gql_router, layout_service, auth_services, deployment, launchdarkly, atlassian, coralogix, core]
+    client_profile: layout_service_direct
+    nginx_client_profile: layout_service_nginx
+    endpoint_map:
+      param: api_version
+      values:
+        v2: /v2/pages/{page_id}/spaces/{space_id}
+        v3: /v3/pages/{page_id}/spaces/{space_id}
+    params:
+      api_version:
+        type: string
+        required: false
+        default: v2
+        description: Serving API version. Use v3 only if Rule Engine routing is enabled for the target.
+      page_id:
+        type: string
+        required: true
+        description: Numeric Layout Service page ID.
+      space_id:
+        type: string
+        required: true
+        description: Numeric space ID belonging to the page.
+      platform:
+        type: string
+        required: false
+        description: Platform value sent in X-HS-Platform.
+      proto_version:
+        type: string
+        required: false
+        description: Proto version sent in X-HS-Proto-Version.
+      filter_key:
+        type: string
+        required: false
+        default: all
+        description: Widget filter key; use all when matching PComp's normal space read.
+      filter_value:
+        type: string
+        required: false
+        description: Optional widget filter value.
+      next_offset:
+        type: integer
+        required: false
+        default: 0
+        description: Pagination offset for widgets.
+      next_size:
+        type: integer
+        required: false
+        default: 100
+        description: Maximum number of widgets to return in this page.
+    request_headers:
+      X-HS-Platform: platform
+      X-HS-Proto-Version: proto_version
+    query_params:
+      filter_key: filter_key
+      filter_value: filter_value
+      next_offset: next_offset
+      next_size: next_size
+
+  - name: layout_service_get_widget
+    nginx_tool_name: layout_service_nginx_get_widget
+    description: >-
+      Read one widget's Layout Service response by page, space, and widget IDs.
+      This is the LS serving response PComp consumes, before downstream data
+      resolution and binding. Supply platform and proto version when known.
+      Read-only.
+    agent_roles: [pcomp, gql_router, layout_service, auth_services, deployment, launchdarkly, atlassian, coralogix, core]
+    client_profile: layout_service_direct
+    nginx_client_profile: layout_service_nginx
+    endpoint_map:
+      param: api_version
+      values:
+        v2: /v2/pages/{page_id}/spaces/{space_id}/widgets/{widget_id}
+        v3: /v3/pages/{page_id}/spaces/{space_id}/widgets/{widget_id}
+    params:
+      api_version:
+        type: string
+        required: false
+        default: v2
+        description: Serving API version. Use v3 only if Rule Engine routing is enabled for the target.
+      page_id:
+        type: string
+        required: true
+        description: Numeric Layout Service page ID.
+      space_id:
+        type: string
+        required: true
+        description: Numeric space ID belonging to the page.
+      widget_id:
+        type: string
+        required: true
+        description: Numeric widget ID belonging to the space.
+      platform:
+        type: string
+        required: false
+        description: Platform value sent in X-HS-Platform.
+      proto_version:
+        type: string
+        required: false
+        description: Proto version sent in X-HS-Proto-Version.
+    request_headers:
+      X-HS-Platform: platform
+      X-HS-Proto-Version: proto_version
+
+  - name: layout_service_get_widget_type_instance
+    nginx_tool_name: layout_service_nginx_get_widget_type_instance
+    description: >-
+      Read the Layout Service widget-type-instance configuration that PComp
+      consumes, by its exact instance name. Include platform and proto version
+      when they are part of the request context. Read-only.
+    agent_roles: [pcomp, gql_router, layout_service, auth_services, deployment, launchdarkly, atlassian, coralogix, core]
+    client_profile: layout_service_direct
+    nginx_client_profile: layout_service_nginx
+    endpoint_map:
+      param: api_version
+      values:
+        v2: /v2/widget-type-instances/{name}
+        v3: /v3/widget-type-instances/{name}
+    params:
+      api_version:
+        type: string
+        required: false
+        default: v2
+        description: Serving API version. Use v3 only if Rule Engine routing is enabled for the target.
+      name:
+        type: string
+        required: true
+        description: Exact widget type instance name.
+      platform:
+        type: string
+        required: false
+        description: Platform value sent in X-HS-Platform.
+      proto_version:
+        type: string
+        required: false
+        description: Proto version sent in X-HS-Proto-Version.
+    request_headers:
+      X-HS-Platform: platform
+      X-HS-Proto-Version: proto_version
+
+  - name: layout_service_get_widget_configuration
+    nginx_tool_name: layout_service_nginx_get_widget_configuration
+    description: >-
+      Read the Layout Service widget configuration response by widget type
+      instance name from the serving API. This may differ from the dedicated
+      widget-type-instance record; use both when inspecting configuration.
+      Read-only.
+    agent_roles: [pcomp, gql_router, layout_service, auth_services, deployment, launchdarkly, atlassian, coralogix, core]
+    client_profile: layout_service_direct
+    nginx_client_profile: layout_service_nginx
+    endpoint_map:
+      param: api_version
+      values:
+        v2: /v2/widgets/{name}
+        v3: /v3/widgets/{name}
+    params:
+      api_version:
+        type: string
+        required: false
+        default: v2
+        description: Serving API version. Use v3 only if Rule Engine routing is enabled for the target.
+      name:
+        type: string
+        required: true
+        description: Exact widget type instance name.
+      platform:
+        type: string
+        required: false
+        description: Platform value sent in X-HS-Platform.
+      proto_version:
+        type: string
+        required: false
+        description: Proto version sent in X-HS-Proto-Version.
+    request_headers:
+      X-HS-Platform: platform
+      X-HS-Proto-Version: proto_version
+
+  - name: layout_service_get_page_instance
+    nginx_tool_name: layout_service_nginx_get_page_instance
+    description: Read a page instance by page name from LS serving API. Read-only.
+    agent_roles: [pcomp, gql_router, layout_service, auth_services, deployment, launchdarkly, atlassian, coralogix, core]
+    client_profile: layout_service_direct
+    nginx_client_profile: layout_service_nginx
+    endpoint: /v2/page-instances/{page_name}
+    params:
+      page_name:
+        type: string
+        required: true
+        description: Exact page name.
+      country:
+        type: string
+        required: false
+        description: Country value sent in X-Country-Code.
+      platform:
+        type: string
+        required: false
+        description: Platform value sent in X-HS-Platform.
+      proto_version:
+        type: string
+        required: false
+        description: Proto version sent in X-HS-Proto-Version.
+    request_headers:
+      X-Country-Code: country
+      X-HS-Platform: platform
+      X-HS-Proto-Version: proto_version
+
+  - name: layout_service_get_page_instance_by_id
+    nginx_tool_name: layout_service_nginx_get_page_instance_by_id
+    description: Read a page instance by numeric page ID from LS serving API. Read-only.
+    agent_roles: [pcomp, gql_router, layout_service, auth_services, deployment, launchdarkly, atlassian, coralogix, core]
+    client_profile: layout_service_direct
+    nginx_client_profile: layout_service_nginx
+    endpoint: /v2/page-instance/{page_id}
+    params:
+      page_id:
+        type: string
+        required: true
+        description: Numeric Layout Service page ID.
+      country:
+        type: string
+        required: false
+        description: Country value sent in X-Country-Code.
+      platform:
+        type: string
+        required: false
+        description: Platform value sent in X-HS-Platform.
+      proto_version:
+        type: string
+        required: false
+        description: Proto version sent in X-HS-Proto-Version.
+    request_headers:
+      X-Country-Code: country
+      X-HS-Platform: platform
+      X-HS-Proto-Version: proto_version
+
+  - name: layout_service_get_space_instance
+    nginx_tool_name: layout_service_nginx_get_space_instance
+    description: Read a space instance by numeric space ID from LS serving API. Read-only.
+    agent_roles: [pcomp, gql_router, layout_service, auth_services, deployment, launchdarkly, atlassian, coralogix, core]
+    client_profile: layout_service_direct
+    nginx_client_profile: layout_service_nginx
+    endpoint: /v2/space-instances/{space_id}
+    params:
+      space_id:
+        type: string
+        required: true
+        description: Numeric space ID.
+      next_offset:
+        type: integer
+        required: false
+        default: 0
+        description: Pagination offset for space widgets.
+      next_size:
+        type: integer
+        required: false
+        default: 100
+        description: Maximum number of widgets to return in this page.
+    query_params:
+      next_offset: next_offset
+      next_size: next_size
+
+  - name: layout_service_resolve_space_id
+    nginx_tool_name: layout_service_nginx_resolve_space_id
+    description: Resolve a named space to its ID within a page, using a cohort when applicable. Read-only.
+    agent_roles: [pcomp, gql_router, layout_service, auth_services, deployment, launchdarkly, atlassian, coralogix, core]
+    client_profile: layout_service_direct
+    nginx_client_profile: layout_service_nginx
+    endpoint: /v2/pages/{page_id}/resolve/{space_name}
+    params:
+      page_id:
+        type: string
+        required: true
+        description: Numeric Layout Service page ID.
+      space_name:
+        type: string
+        required: true
+        description: Exact space name.
+      cohort_id:
+        type: string
+        required: false
+        description: Cohort ID used when resolving the space.
+    request_headers:
+      X-HS-Cohort-Id: cohort_id

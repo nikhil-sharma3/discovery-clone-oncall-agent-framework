@@ -703,7 +703,7 @@ async def _resolve_linked_resources(session: ClientSession, result: Any) -> Any:
     )
 
 
-def _render_result(
+def _render_result(  # noqa: C901 - renders provider response variants
     result: Any, *, content_store: dict[str, dict[str, str]] | None = None
 ) -> str:  # noqa: C901
     pieces: list[str] = []

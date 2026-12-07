@@ -17,11 +17,22 @@ flowchart LR
     K --> DB[(PostgreSQL<br/>approved learnings)]
     A --> S[Shared read-only sources<br/>repository cache · GitHub · Sourcebot · MCPs]
     O --> S
+    A --> R[Online next-tool ranker<br/>shared across teams]
+    O --> R
+    R <--> RW[(Shared sparse weights<br/>task and outcome features)]
+    R --> M[LLM call<br/>tool schema + recommendation]
+    M --> S
+    S --> E[Tool results]
+    E --> V
+    E --> G
+    V --> G[Online MCP/tool guidance<br/>useful finding links + failures]
+    G <--> GW[(Shared guidance by<br/>MCP/source + tool)]
+    GW --> M
     V --> F[Final response]
     F --> UI
 ```
 
-**Agents:** PComp, GQL Router, Layout, Auth Services, Deployment, LaunchDarkly, Coralogix, Atlassian, Knowledge, and CORE. CORE owns the initial evidence pass and task plan, coordinates collaboration, and collates findings. Verification checks findings against evidence. See the detailed [architecture and source context](docs/core-architecture-sources.md), and [agent diagram](docs/agent-architecture.svg).
+**Agents:** PComp, GQL Router, Layout, Auth Services, Deployment, LaunchDarkly, Coralogix, Atlassian, Knowledge, and CORE. CORE owns the initial evidence pass and task plan, coordinates collaboration, and collates findings. Verification checks findings against evidence. The next-tool ranker and MCP/tool guidance store are shared across agent roles and teams; the ranker still uses task and recent-outcome context, while guidance is keyed by MCP/source and tool. Guidance evolves from calls linked to completed findings and from failures—not from success status alone. See the detailed [architecture and source context](docs/core-architecture-sources.md), and [agent diagram](docs/agent-architecture.svg).
 
 ## Run locally
 
@@ -39,6 +50,25 @@ podman compose up --build
 ```
 
 Open [http://localhost:8080/playground](http://localhost:8080/playground). Health is at [http://localhost:8080/healthz](http://localhost:8080/healthz); API and tool catalog are available at `/query` and `/tools`. Stop with `podman compose down`.
+
+### Layout Service read tools
+
+The agent exposes paired read tools for the direct Layout Service serving API
+and its NGINX proxy/cache. Each tool accepts `dev`, `qa`, or `pp`; configured
+roots are in `configs/default.yaml`
+and can be overridden with the corresponding `LAYOUT_SERVICE_BASE_URL_*` and
+`LAYOUT_SERVICE_NGINX_BASE_URL_*` environment variables. Direct tools are named
+`layout_service_*`; matching proxy tools are named `layout_service_nginx_*`.
+Call the pair with the same environment and request parameters to compare LS
+origin output with the response from the proxy layer. Both return LS
+layout/configuration responses before PComp fetches downstream data and builds
+the client response, along with HTTP status and selected cache-related response
+headers where present.
+
+PComp's commons client can return its own in-process cached value without
+contacting NGINX. A proxy read therefore does not prove the value currently held
+by a particular PComp pod; use PComp runtime evidence when that distinction
+matters.
 
 ### Pod replacement and async work
 
@@ -71,7 +101,7 @@ The refresh worker checks Git connectivity on initial load and daily. On a local
 
 Put credentials only in `.env` locally or inject them from Vault in deployment. Keep URLs, feature switches, model settings, environments, and database host/port in `configs/default.yaml`. `.env.example` lists supported secret names; only configure integrations the service should use.
 
-The investigation research-call budget uses `INVESTIGATION_MAX_INPUT_TOKENS`, which defaults to 2,000,000 cumulative input tokens shared across the whole investigation and all agents. CORE's final synthesis has no separate token budget, so it can finish reconciling gathered evidence after research stops. Collation remains bounded by the agent turn limit. The framework reports collation token usage for visibility; those tokens do not count against the shared research budget.
+The investigation research-call budget uses `INVESTIGATION_MAX_INPUT_TOKENS`, which defaults to 1,200,000 cumulative input tokens shared across the whole investigation and all agents. CORE's final synthesis has no separate token budget, so it can finish reconciling gathered evidence after research stops. Collation remains bounded by the agent turn limit. The framework reports collation token usage for visibility; those tokens do not count against the shared research budget.
 
 Read-only tool responses are capped at 500,000 characters. Responses over 100,000 characters are cached. Structured records are ranked against the investigation, delegated task, and tool filters, then sent in batches of about 20,000 characters without splitting records where possible. Oversized records or unstructured text are split into smaller pieces. Agents can retrieve more by evidence ID and batch index; each batch reports its position and whether more results remain.
 
@@ -96,7 +126,9 @@ Read-only tool responses are capped at 500,000 characters. Responses over 100,00
 ## Playground and learning review
 
 - **Playground:** `/playground`. CORE assigns agent roles automatically for each query. Submit a query, follow up in the same thread, and inspect progress and run details.
-- **Learning review:** `/learnings/review`. Browse all statuses by default, or filter to pending, approved, and rejected entries. Create a learning from a rough note and CORE will make a first-pass refinement using relevant read-only sources. User-provided claims remain attributed, pending inferences until approved. You can refine the suggestion in the discussion, apply a revision, and separately approve or reject it; approved entries can inform later investigations. The service learns durable clues such as service/pipeline names, working Coralogix/EKS query patterns, architecture, flag meanings, and useful document references—not unsupported root-cause guesses or naked transient values.
+- **Learning review:** `/learnings/review`. Browse domain-learning statuses, create a rough note, refine it with read-only sources, and separately approve or reject it. Approved entries can inform later investigations.
+- **Tool ranker:** `/tool-recommender` previews the team-shared online next-tool ranker and its learned weights. Task and recent-outcome features still shape each recommendation.
+- **Tool guidance:** `/tool-guidance` lets you select an MCP/source and tool to inspect concise, cross-team guidance. It evolves from calls linked to useful findings and from failures, with observation counts and input/response patterns visible for inspection.
 - **Graphs:** `/learnings/graph` switches between the learning graph and code index graph. The learning graph shows approved, evidence-checked facts with their citations. The code index graph is generated from cached repository source at a resolved commit, with file/symbol relationships and compact summaries from source docstrings and comments; it does not require learning approval. Both views support search, filtering, selection, drag, and zoom.
 - If the review page reports database disabled, enable/configure PostgreSQL and restart the service.
 

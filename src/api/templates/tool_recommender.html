@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tool ranker · CORE On-call Agent</title>
+  <style>
+    :root{color-scheme:light dark;--bg:#f5f7fb;--surface:#fff;--ink:#192337;--muted:#59677d;--line:#d5deeb;--blue:#345eea;--blue-soft:#e9efff;--teal:#087e75;--amber:#9a5a00}
+    @media(prefers-color-scheme:dark){:root{--bg:#10151e;--surface:#19212d;--ink:#edf2fb;--muted:#adbacd;--line:#354255;--blue:#91aaff;--blue-soft:#202d4d;--teal:#67d3c3;--amber:#ffc36e}}
+    *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+    .shell{width:min(1180px,calc(100% - 40px));margin:30px auto 52px}.topbar{display:flex;justify-content:space-between;align-items:center;gap:20px;margin-bottom:36px}
+    .brand{display:flex;align-items:center;gap:10px;font-weight:650}.brand-mark{display:grid;place-items:center;width:31px;height:31px;border-radius:9px;background:var(--blue);color:white}
+    nav{display:flex;flex-wrap:wrap;gap:4px}nav a{padding:8px 11px;border-radius:8px;color:var(--muted);font-size:13px;text-decoration:none}nav a[aria-current=page]{background:var(--blue-soft);color:var(--blue);font-weight:600}nav a:hover{color:var(--ink)}
+    .eyebrow{margin:0 0 6px;color:var(--teal);font-size:12px;font-weight:650;letter-spacing:.08em;text-transform:uppercase}h1{margin:0 0 6px;font-size:clamp(26px,3vw,36px);letter-spacing:-.03em;font-weight:650}h2{margin:0 0 13px;font-size:17px;font-weight:650}.intro{margin-bottom:23px}.intro p:last-child,.muted{margin:0;color:var(--muted)}
+    .facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:20px 0 26px}.fact,.panel{background:var(--surface);border:1px solid var(--line);border-radius:13px}.fact{padding:15px 17px}.fact strong{display:block;font-size:21px;font-weight:650}.fact span{color:var(--muted);font-size:13px}
+    .panel{padding:20px}.flow{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px}.step{position:relative;padding:14px;background:var(--bg);border-radius:10px;min-height:170px}.step:not(:last-child)::after{content:"→";position:absolute;right:-12px;top:17px;color:var(--muted);z-index:1}.num{display:grid;place-items:center;width:24px;height:24px;margin-bottom:10px;border-radius:50%;background:var(--blue-soft);color:var(--blue);font-size:12px;font-weight:700}.step h3{margin:0 0 6px;font-size:14px;font-weight:650}.step p{margin:0;color:var(--muted);font-size:12px}
+    .table-wrap{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:13px}th,td{padding:11px 9px;text-align:left;border-bottom:1px solid var(--line);vertical-align:middle}th{color:var(--muted);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.04em}td.numcell{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.tool-name{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}.barline{display:flex;align-items:center;gap:9px;min-width:140px}.bar-track{height:8px;flex:1;overflow:hidden;border-radius:999px;background:var(--line)}.bar{height:100%;border-radius:999px;background:var(--blue)}.barline span{min-width:34px;text-align:right;font-variant-numeric:tabular-nums}.empty,.error{padding:16px;border-radius:10px;background:var(--bg);color:var(--muted)}.error{color:var(--amber)}.footnote{margin:14px 0 0;color:var(--muted);font-size:12px}
+    .preview-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.field{display:flex;flex-direction:column;gap:6px}.field.wide{grid-column:1/-1}label{font-size:12px;font-weight:600;color:var(--muted)}select,textarea{width:100%;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);font:inherit;padding:10px 11px}textarea{min-height:100px;resize:vertical}.submit{justify-self:start;border:0;border-radius:8px;background:var(--blue);color:white;padding:10px 15px;font:inherit;font-weight:600;cursor:pointer}.submit:disabled{opacity:.6;cursor:wait}.preview-result{margin-top:16px;padding:16px;border-radius:10px;background:var(--blue-soft)}.preview-result h3{margin:0 0 7px;font-size:18px}.preview-result p{margin:4px 0;color:var(--muted);font-size:13px}.preview-result strong{color:var(--ink)}
+    @media(max-width:1000px){.flow{grid-template-columns:repeat(3,minmax(0,1fr))}.step:nth-child(3)::after{display:none}}
+    @media(max-width:700px){.shell{width:calc(100% - 24px);margin-top:20px}.topbar{align-items:flex-start;flex-direction:column;margin-bottom:27px}.facts{grid-template-columns:1fr}.flow{grid-template-columns:1fr}.step{min-height:0}.step:not(:last-child)::after{content:"↓";right:16px;top:auto;bottom:-16px}.panel{padding:15px}th,td{padding:9px 7px}.preview-form{grid-template-columns:1fr}.field.wide{grid-column:auto}}
+    :root{color-scheme:light;--bg:#f4f3ef;--surface:#fff;--ink:#203027;--muted:#69776e;--line:#dfe4df;--blue:#176b55;--blue-soft:#eaf4ef;--teal:#176b55;--lime:#d7f06a;--amber:#9a5a00}
+    body{background:radial-gradient(ellipse at 12% 0%,#d7f06335,transparent 34rem),var(--bg);font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+    .brand-mark{background:var(--ink);color:var(--lime)}nav a[aria-current=page]{background:var(--ink);color:#fff}
+    .panel,.fact{border-radius:18px;box-shadow:0 18px 48px #202f270a}
+    :focus-visible{outline:3px solid #7cb69f;outline-offset:3px}
+    select{appearance:none;-webkit-appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='m4 6 4 4 4-4' stroke='%23176b55' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 12px center;background-size:16px;padding-right:38px}
+  </style>
+</head>
+<body>
+<main class="shell">
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark">C</span><span>CORE On-call Agent</span></div>
+    <nav aria-label="Workbench">
+      <a href="{{ request.script_root }}/playground">Playground</a>
+      <a href="{{ request.script_root }}/learnings/review">Learnings</a>
+      <a href="{{ request.script_root }}/learnings/graph">Code graph</a>
+      <a href="{{ request.script_root }}/tool-recommender" aria-current="page">Tool ranker</a>
+      <a href="{{ request.script_root }}/tool-guidance">Tool guidance</a>
+    </nav>
+  </header>
+
+  <section class="intro">
+    <p class="eyebrow">Online contextual ranker</p>
+    <h1>How the next-tool ranker learns</h1>
+    <p class="muted">It recommends one eligible next tool to the LLM. The LLM evaluates the suggestion, runs a tool, and the result updates the model.</p>
+  </section>
+
+  <section class="facts" aria-label="Live model totals">
+    <div class="fact"><strong>{{ "{:,}".format(feedback_updates) }}</strong><span>persisted feedback updates</span></div>
+    <div class="fact"><strong>{{ "{:,}".format(tool_count) }}</strong><span>tools with learned weights</span></div>
+    <div class="fact"><strong>{{ "{:,}".format(feature_weights) }}</strong><span>tool and context-feature weight pairs</span></div>
+  </section>
+
+  <section class="panel" style="margin-bottom:18px" aria-labelledby="preview-title">
+    <h2 id="preview-title">Try a next-tool recommendation</h2>
+    <p class="muted" style="margin-bottom:15px">Choose a source, enter the current task context, and optionally provide the previous tool. No previous tool means this previews the first recommendation. This preview only reads weights; it does not execute tools or train the model.</p>
+    {% if not tool_catalog %}<p class="empty">No registered tool catalog is available.</p>{% else %}
+      <form id="preview-form" class="preview-form">
+        <div class="field"><label for="provider">MCP or tool source</label><select id="provider" required>
+          <option value="">Choose a source</option>
+          {% for source in tool_catalog %}<option value="{{ source.provider }}">{{ source.provider }} ({{ source.tools|length }} tools)</option>{% endfor %}
+        </select></div>
+        <div class="field"><label for="previous-tool">Previous tool (optional)</label><select id="previous-tool"><option value="">No previous tool — recommend the first</option></select></div>
+        <div class="field"><label for="previous-outcome">Previous tool outcome</label><select id="previous-outcome" disabled><option value="success">Succeeded</option><option value="failure">Failed</option></select></div>
+        <div class="field wide"><label for="context">Current context</label><textarea id="context" required placeholder="Example: Find the PRs linked to CORE-34274 and inspect their changes."></textarea></div>
+        <button class="submit" id="preview-submit" type="submit">Recommend next tool</button>
+      </form>
+      <div id="preview-result" class="preview-result" role="status" aria-live="polite" hidden></div>
+    {% endif %}
+  </section>
+
+  <section class="panel" aria-labelledby="flow-title">
+    <h2 id="flow-title">Recommendation and learning loop</h2>
+    <div class="flow" role="list" aria-label="Six stages in the model loop">
+      <article class="step" role="listitem"><span class="num">1</span><h3>Read context</h3><p>Query, task plan, approved learning, evidence and recent tool outcomes.</p></article>
+      <article class="step" role="listitem"><span class="num">2</span><h3>Find eligible tools</h3><p>Registered MCP and local tools, respecting existing access and provider blocks.</p></article>
+      <article class="step" role="listitem"><span class="num">3</span><h3>Rank next action</h3><p>Learned sparse weights plus text overlap with tool names, descriptions and schemas.</p></article>
+      <article class="step" role="listitem"><span class="num">4</span><h3>LLM evaluates</h3><p>Recommendation and required schema inputs go into model instructions; the LLM may choose differently.</p></article>
+      <article class="step" role="listitem"><span class="num">5</span><h3>Observe choice</h3><p>Record whether the LLM followed the suggestion and whether the selected tool succeeded.</p></article>
+      <article class="step" role="listitem"><span class="num">6</span><h3>Update weights</h3><p>Apply a lightweight online update and persist it through the bounded background queue.</p></article>
+    </div>
+  </section>
+
+  <section class="panel" style="margin-top:18px" aria-labelledby="weights-title">
+    <h2 id="weights-title">Learned weights by tool</h2>
+    {% if error %}<p class="error" role="status">{{ error }}</p>
+    {% elif not available %}<p class="empty">No database is configured, so persisted model weights are unavailable.</p>
+    {% elif not tools %}<p class="empty">No feedback has been persisted yet. The model can still rank tools using request-to-tool text overlap.</p>
+    {% else %}
+      {% set max_updates = tools | map(attribute='feedback_updates') | max %}
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">Tool</th><th scope="col">Feedback updates</th><th scope="col">Context feature pairs</th><th scope="col">Mean weight</th><th scope="col">Last updated</th></tr></thead>
+          <tbody>
+          {% for row in tools %}
+            <tr>
+              <td class="tool-name">{{ row.tool_name }}</td>
+              <td><div class="barline" role="img" aria-label="{{ row.feedback_updates }} feedback updates for {{ row.tool_name }}"><div class="bar-track"><div class="bar" style="width:{{ (100 * row.feedback_updates / max_updates) if max_updates else 0 }}%"></div></div><span>{{ "{:,}".format(row.feedback_updates) }}</span></div></td>
+              <td class="numcell">{{ "{:,}".format(row.feature_weights) }}</td>
+              <td class="numcell">{{ "%.4f"|format(row.mean_weight or 0) }}</td>
+              <td>{{ row.last_updated.strftime("%Y-%m-%d %H:%M UTC") if row.last_updated else "—" }}</td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <p class="footnote">The mean is the signed average of stored feature weights, not recommendation accuracy. Feedback totals refresh when this page loads.</p>
+    {% endif %}
+  </section>
+</main>
+<script>
+  const toolCatalog = {{ tool_catalog|tojson }};
+  const previewForm = document.getElementById("preview-form");
+  if (previewForm) {
+    const provider = document.getElementById("provider");
+    const previousTool = document.getElementById("previous-tool");
+    const previousOutcome = document.getElementById("previous-outcome");
+    const context = document.getElementById("context");
+    const result = document.getElementById("preview-result");
+    const submit = document.getElementById("preview-submit");
+    const sourceRoot = {{ (request.script_root ~ '/tool-recommender')|tojson }};
+
+    provider.addEventListener("change", () => {
+      previousTool.replaceChildren(new Option("No previous tool — recommend the first", ""));
+      const source = toolCatalog.find(item => item.provider === provider.value);
+      for (const name of source?.tools || []) previousTool.add(new Option(name, name));
+      previousOutcome.disabled = !previousTool.value;
+      result.hidden = true;
+    });
+    previousTool.addEventListener("change", () => {
+      previousOutcome.disabled = !previousTool.value;
+    });
+    previewForm.addEventListener("submit", async event => {
+      event.preventDefault();
+      submit.disabled = true;
+      submit.textContent = "Scoring…";
+      result.hidden = false;
+      result.textContent = "Scoring eligible tools for this context…";
+      try {
+        const response = await fetch(`${sourceRoot}/preview`, {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({
+            provider: provider.value,
+            previous_tool: previousTool.value,
+            previous_succeeded: previousOutcome.value === "success",
+            context: context.value
+          })
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Could not score this context.");
+        const recommendation = data.recommendation;
+        const heading = document.createElement("h3");
+        heading.textContent = `${data.stage === "first" ? "First recommendation" : "Next recommendation"}: ${recommendation.tool}`;
+        const details = document.createElement("p");
+        const prior = data.previous_tool
+          ? `after ${data.previous_tool} (${data.previous_succeeded ? "succeeded" : "failed"})`
+          : "with no previous tool";
+        details.textContent = `${recommendation.provider} · ${prior} · estimated score ${recommendation.probability.toFixed(3)} · ${recommendation.observations} matching learned updates · ${data.candidate_count} eligible tools considered`;
+        const reason = document.createElement("p");
+        reason.textContent = recommendation.matched_terms.length
+          ? `Matched context: ${recommendation.matched_terms.join(", ")}`
+          : "No direct context-term match; ranking uses learned weights and tool descriptions/schema.";
+        const inputs = document.createElement("p");
+        inputs.textContent = `Required inputs: ${recommendation.required_inputs.join(", ") || "none required"}`;
+        result.replaceChildren(heading, details, reason, inputs);
+      } catch (error) {
+        result.textContent = error.message;
+      } finally {
+        submit.disabled = false;
+        submit.textContent = "Recommend next tool";
+      }
+    });
+  }
+</script>
+</body>
+</html>

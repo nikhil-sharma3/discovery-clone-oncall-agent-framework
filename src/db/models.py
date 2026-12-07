@@ -14,6 +14,7 @@ from sqlalchemy import (
     Integer,
     String,
     UniqueConstraint,
+    func,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.ext.declarative import declarative_base
@@ -162,3 +163,40 @@ class PlaygroundConversationRecord(Base):
         DateTime(timezone=True), nullable=False, server_default="CURRENT_TIMESTAMP"
     )
     expires_at = Column(DateTime(timezone=True), nullable=False, index=True)
+
+
+class ToolRecommendationWeight(Base):
+    """Sparse online weights for contextual tool recommendation."""
+
+    __tablename__ = "tool_recommendation_weights"
+
+    tool_name = Column(String(256), primary_key=True)
+    feature_key = Column(String(8), primary_key=True)
+    weight = Column(Float, nullable=False, default=0.0)
+    updates = Column(BigInteger, nullable=False, default=0)
+    updated_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default="CURRENT_TIMESTAMP",
+    )
+
+
+class ToolGuidance(Base):
+    """Cross-team evolving MCP/tool usage guidance and compact outcome counts."""
+
+    __tablename__ = "tool_guidance"
+
+    provider = Column(String(128), primary_key=True)
+    tool_name = Column(String(256), primary_key=True)
+    guidance = Column(String(2000), nullable=False, default="")
+    stats = Column(JSONB, nullable=False, default=dict)
+    observations = Column(BigInteger, nullable=False, default=0)
+    useful = Column(BigInteger, nullable=False, default=0)
+    not_useful = Column(BigInteger, nullable=False, default=0)
+    failures = Column(BigInteger, nullable=False, default=0)
+    updated_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default="CURRENT_TIMESTAMP",
+        onupdate=func.now(),
+    )

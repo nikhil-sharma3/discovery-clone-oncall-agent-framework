@@ -104,7 +104,7 @@ def _summarize(source: str, path: str) -> tuple[str, list[tuple[str, str]]]:
     return module_summary[:240], symbols[:12]
 
 
-def code_index_graph(
+def code_index_graph(  # noqa: C901 - builds and validates the graph query result
     cache: RepositoryCache, repo: str, *, commit: str | None = None
 ) -> dict[str, Any]:  # noqa: C901
     """Build a small source graph for one cached commit without involving learning approval."""

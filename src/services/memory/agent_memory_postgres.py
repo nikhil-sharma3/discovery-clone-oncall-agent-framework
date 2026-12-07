@@ -10,7 +10,11 @@ from src.services.memory.tool_memory_postgres import (
     ToolMemorySearchResult,
 )
 
-__all__ = ["AgentMemoryPostgres", "KNOWLEDGE_DB_KEY", "ToolMemorySearchResult"]
+__all__ = [
+    "AgentMemoryPostgres",
+    "KNOWLEDGE_DB_KEY",
+    "ToolMemorySearchResult",
+]
 
 
 class AgentMemoryPostgres(

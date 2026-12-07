@@ -9,3 +9,9 @@ POSTGRES_SSL_MODE: disable
 HIVE_CDN_CA_BUNDLE: .local-certs/hive-ca-bundle.pem
 REQUESTS_CA_BUNDLE: .local-certs/hive-ca-bundle.pem
 HARNESS_CA_BUNDLE: .local-certs/hive-ca-bundle.pem
+LAYOUT_SERVICE_BASE_URL_DEV: http://layout-service.internal.develop.hotstar.com
+LAYOUT_SERVICE_BASE_URL_QA: http://layout-service.internal.qa.hotstar.com
+LAYOUT_SERVICE_BASE_URL_PP: http://layout-service.internal.preprod.hotstar.com
+LAYOUT_SERVICE_NGINX_BASE_URL_DEV: http://layout-service-nginx-alb-0-int.internal.develop.hotstar.com
+LAYOUT_SERVICE_NGINX_BASE_URL_QA: http://layout-service-nginx-alb-0-int.internal.qa.hotstar.com
+LAYOUT_SERVICE_NGINX_BASE_URL_PP: http://layout-service-nginx-alb-0-int.internal.preprod.hotstar.com

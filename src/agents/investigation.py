@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
@@ -31,9 +32,119 @@ _NON_EVIDENCE_TOOL_NAMES = {
     "resolve_runtime_scope",
     "update_investigation",
     "read_investigation_evidence",
+    "process_investigation_evidence",
     "read_shared_findings",
     "update_shared_findings",
 }
+
+_PROCESSED_EVIDENCE_MAX_CHARS = 20_000
+
+
+def _path_value(value, path: str):
+    current = value
+    for part in path.split(".") if path else []:
+        if not isinstance(current, dict) or part not in current:
+            return False, None
+        current = current[part]
+    return True, current
+
+
+def _process_cached_evidence(  # noqa: C901 - validates and processes bounded JSON filters
+    state: dict,
+    evidence_id: str,
+    collection_path: str,
+    filters: list[dict],
+    fields: list[str],
+    limit: int,
+) -> str:
+    raw = state.get("_evidence_outputs", {}).get(evidence_id)
+    if raw is None:
+        return "Error: unknown evidence_id; use an ID from an older-result excerpt."
+    try:
+        document = json.loads(raw)
+    except (TypeError, json.JSONDecodeError):
+        return "Error: cached evidence is not a single JSON value; use read_investigation_evidence."
+
+    if collection_path:
+        found, records = _path_value(document, collection_path)
+        if not found:
+            return f"Error: collection_path {collection_path!r} was not found in cached JSON."
+        if not isinstance(records, list):
+            return f"Error: collection_path {collection_path!r} does not refer to an array."
+    elif isinstance(document, list):
+        records = document
+    elif isinstance(document, dict):
+        # A top-level object may itself be one record. A single unambiguous
+        # collection is also convenient for common MCP response envelopes.
+        arrays = [value for value in document.values() if isinstance(value, list)]
+        records = arrays[0] if len(arrays) == 1 else [document]
+    else:
+        return "Error: cached JSON root is not an object or array."
+
+    def matches(record: object, condition: dict) -> bool:
+        present, actual = _path_value(record, condition["field"])
+        op = condition["op"]
+        if op == "exists":
+            return present and actual is not None
+        if not present:
+            return False
+        expected = condition.get("value")
+        if op == "eq":
+            return actual == expected and (
+                type(actual) is type(expected)
+                or isinstance(actual, (int, float))
+                and not isinstance(actual, bool)
+                and isinstance(expected, (int, float))
+                and not isinstance(expected, bool)
+            )
+        if op == "contains":
+            return (
+                expected is not None
+                and str(expected).casefold() in str(actual).casefold()
+            )
+        if op == "starts_with":
+            return expected is not None and str(actual).casefold().startswith(
+                str(expected).casefold()
+            )
+        return False
+
+    filtered = [
+        record for record in records if all(matches(record, item) for item in filters)
+    ]
+    projected = []
+    for record in filtered[:limit]:
+        if not fields:
+            projected.append(record)
+            continue
+        item = {}
+        for path in fields:
+            present, value = _path_value(record, path)
+            if present:
+                item[path] = value
+        projected.append(item)
+
+    total = len(filtered)
+    payload = {
+        "evidence_id": evidence_id,
+        "matched_records": total,
+        "returned_records": len(projected),
+        "truncated": total > len(projected),
+        "items": projected,
+    }
+    rendered = json.dumps(
+        payload, ensure_ascii=False, separators=(",", ":"), default=str
+    )
+    while len(rendered) > _PROCESSED_EVIDENCE_MAX_CHARS and projected:
+        projected.pop()
+        payload["items"] = projected
+        payload["returned_records"] = len(projected)
+        payload["truncated"] = True
+        rendered = json.dumps(
+            payload, ensure_ascii=False, separators=(",", ":"), default=str
+        )
+    if len(rendered) > _PROCESSED_EVIDENCE_MAX_CHARS:
+        return "Error: a single projected record exceeds the 20,000-character result limit; select fewer fields."
+    return rendered
 
 
 class EvidenceCoverage(BaseModel):
@@ -69,6 +180,14 @@ class EvidenceCheck(BaseModel):
         default_factory=list,
         max_length=8,
         description="Optional exact call numbers from shared evidence. Cite these when reusing another task's read.",
+    )
+    evidence_usefulness: Literal["useful", "not_useful", "unclear"] = Field(
+        default="unclear",
+        description=(
+            "Whether the cited calls materially helped resolve this check. "
+            "Use not_useful only when the result was explicitly irrelevant or redundant; "
+            "use unclear when contribution cannot be judged."
+        ),
     )
     evidence_tools: list[str] = Field(
         default_factory=list,
@@ -119,13 +238,81 @@ class InvestigationInput(BaseModel):
 
 
 class EvidenceReadInput(BaseModel):
-    evidence_id: str
-    pattern: str = Field(default="", max_length=200)
-    offset: int = Field(default=0, ge=0)
+    evidence_id: str = Field(
+        description="Exact evidence_id from the older-result excerpt or large-result message."
+    )
+    pattern: str = Field(
+        default="",
+        max_length=200,
+        description=(
+            "Literal, case-insensitive text to locate; returns an excerpt "
+            "around the match. A miss means no literal match in cached output; "
+            "it does not prove the source lacks one."
+        ),
+    )
+    offset: int = Field(
+        default=0,
+        ge=0,
+        description="Nonnegative character offset; continue from the prior response's `next_offset`.",
+    )
     batch: int | None = Field(
         default=None,
         ge=0,
-        description="Zero-based relevance-ranked batch index for a large result.",
+        description=(
+            "Zero-based relevance-ranked batch index for a large structured result; "
+            "start at 0 and follow the response's `next_batch` until it is null."
+        ),
+    )
+
+
+class EvidenceFilter(BaseModel):
+    field: str = Field(
+        min_length=1, max_length=200, description="Dot-separated record field path."
+    )
+    op: Literal["eq", "contains", "starts_with", "exists"] = Field(
+        default="eq",
+        description=(
+            "eq compares JSON scalar values; contains performs case-insensitive "
+            "substring matching; starts_with performs a case-insensitive prefix "
+            "match; exists checks for a present non-null value."
+        ),
+    )
+    value: str | int | float | bool | None = Field(
+        default=None,
+        description=(
+            "Scalar JSON value to compare. Required for eq and contains; "
+            "omitted for exists."
+        ),
+    )
+
+
+class ProcessEvidenceInput(BaseModel):
+    evidence_id: str = Field(
+        description="Exact evidence_id from a compacted MCP tool response."
+    )
+    collection_path: str = Field(
+        default="",
+        max_length=200,
+        description=(
+            "Dot-separated path to an array in the cached JSON; leave empty when "
+            "the cached JSON root is an array or object record."
+        ),
+    )
+    filters: list[EvidenceFilter] = Field(
+        default_factory=list,
+        max_length=12,
+        description="All filters must match. Use this to select records by fields such as namespace and workload name.",
+    )
+    fields: list[Annotated[str, Field(max_length=200)]] = Field(
+        default_factory=list,
+        max_length=30,
+        description="Dot-separated fields to return from each matching record. Empty returns each matching record.",
+    )
+    limit: int = Field(
+        default=25,
+        ge=1,
+        le=100,
+        description="Maximum records returned (1–100). Results are truncated to fit the response budget.",
     )
 
 
@@ -200,7 +387,7 @@ def successful_evidence_tool_names(calls: list[dict]) -> set[str]:
 
 def failed_call(call: dict) -> bool:
     output = str(call.get("output", "")).lstrip().lower()
-    return output.startswith(
+    if output.startswith(
         (
             "error",
             "tool error",
@@ -208,7 +395,14 @@ def failed_call(call: dict) -> bool:
             "tool execution failed",
             "authentication required",
         )
-    )
+    ):
+        return True
+    # Provider adapters may wrap the same failure in a source/snippet envelope or JSON.
+    if re.match(
+        r"^\[source: [^\]]+\]\s*(?:snippet:\s*)?mcp tool reported an error", output
+    ):
+        return True
+    return bool(re.search(r'"error"\s*:\s*true', output[:1000]))
 
 
 def investigation_summary(state: dict) -> str:
@@ -289,7 +483,7 @@ def completion_gap(ctx) -> dict | None:
     return None
 
 
-def create_investigation_tools() -> list[ToolDef]:
+def create_investigation_tools() -> list[ToolDef]:  # noqa: C901 - builds related evidence tools
     def update(question_type, checks):
         run = current_request_context.get()
         names = successful_evidence_tool_names(run.tool_calls_log)
@@ -485,7 +679,10 @@ def create_investigation_tools() -> list[ToolDef]:
                 "same IDs as evidence arrives or a "
                 "dependency/override is discovered. Do not "
                 "drop an unresolved check. Checked items cite "
-                "successful tool names and record actual coverage dimensions as complete, partial, or unknown. "
+                "successful tool names and exact evidence call numbers, then record whether the cited "
+                "calls were useful, explicitly not useful, or unclear. Use not_useful only for "
+                "irrelevant or redundant results; leave ambiguous contributions unclear. Also record "
+                "actual coverage dimensions as complete, partial, or unknown. "
                 "User-provided timeframe, service, and "
                 "environment define the task scope; do not create a checked "
                 "evidence item for them or list the user as an evidence tool. "
@@ -516,6 +713,30 @@ def create_investigation_tools() -> list[ToolDef]:
                 batch,
             ),
             args_schema=EvidenceReadInput,
+            agent_roles=roles,
+        ),
+        ToolDef(
+            name="process_investigation_evidence",
+            description=(
+                "Process cached structured MCP evidence locally and return only selected records or fields. "
+                "Pass evidence_id, optionally a dot-separated collection_path, filters (all must match), "
+                "projected fields, and a row limit. Filters support exact JSON equality, case-insensitive "
+                "substring contains, prefix starts_with, and exists. Example: collection_path='deployments', filter namespace "
+                "eq 'prod' and name contains 'api', fields ['name','readyReplicas','replicas']. "
+                "This does not make another MCP call. Prefer it over reading large JSON into the model; "
+                "use read_investigation_evidence for unstructured text or when the cache is not JSON."
+            ),
+            func=lambda evidence_id, collection_path="", filters=None, fields=None, limit=25: (
+                _process_cached_evidence(
+                    current_request_context.get().request_state,
+                    evidence_id,
+                    collection_path,
+                    filters or [],
+                    fields or [],
+                    limit,
+                )
+            ),
+            args_schema=ProcessEvidenceInput,
             agent_roles=roles,
         ),
         ToolDef(

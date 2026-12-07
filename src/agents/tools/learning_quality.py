@@ -18,6 +18,7 @@ def evaluate_learning_quality(
     when_to_use: str = "",
     *,
     model_id: str,
+    category: str = "knowledge",
 ) -> tuple[bool, str]:
     if len(content or "") < MIN_LEARNING_CONTENT_CHARS:
         return False, (f"content too short ({len(content or '')} chars; min {MIN_LEARNING_CONTENT_CHARS})")
@@ -29,6 +30,7 @@ def evaluate_learning_quality(
             "title": title or "",
             "when_to_use": when_to_use or "",
             "content": content or "",
+            "category": category,
         },
         ensure_ascii=False,
     )

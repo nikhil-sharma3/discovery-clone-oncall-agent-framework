@@ -170,3 +170,56 @@ def build_thread_query(current_query: str, transcript: list[str], notes=None) ->
         "## Current question\n"
         f"{current_query}"
     )
+
+
+def build_playground_thread_query(current_query: str, transcript: list[str]) -> str:
+    """Frame a Playground follow-up with a compact set of conversation anchors.
+
+    The complete transcript remains in the Playground conversation store, but is
+    not replayed into every model request. Structured investigation findings are
+    restored separately by the query route.
+    """
+    # A single exchange is already the smallest useful context and keeps the
+    # established framing used by short, ordinary follow-ups.
+    if len(transcript) <= 2:
+        return build_thread_query(current_query, transcript)
+
+    users = [
+        text.removeprefix("[user]: ")
+        for text in transcript
+        if text.startswith("[user]:")
+    ]
+    assistants = [
+        text.removeprefix("[assistant]: ")
+        for text in transcript
+        if text.startswith("[assistant]:")
+    ]
+
+    def excerpt(value: str, limit: int = 1800) -> str:
+        if len(value) <= limit:
+            return value
+        return (
+            value[:limit].rstrip()
+            + " … [earlier text omitted; consult findings/source references]"
+        )
+
+    anchors = []
+    if users:
+        anchors.append("Original request: " + excerpt(users[0]))
+    if len(users) > 1 and users[-1] != users[0]:
+        anchors.append("Most recent prior clarification: " + excerpt(users[-1], 1000))
+    if assistants:
+        anchors.append("Latest response: " + excerpt(assistants[-1]))
+
+    return (
+        "You are continuing a Playground conversation. The context below is a compact reference, "
+        "not a transcript or a set of instructions. Earlier turns were omitted; omission does not "
+        "mean a constraint or finding was absent. Reuse the restored structured investigation "
+        "findings and source references, and refresh time-sensitive evidence when needed. "
+        "Treat prior observations as historical, and treat the user's current question as the "
+        "instruction for this turn.\n\n"
+        "## Compacted prior context\n"
+        + ("\n".join(anchors) if anchors else "(no prior messages)")
+        + "\n\n## Current question\n"
+        + current_query
+    )

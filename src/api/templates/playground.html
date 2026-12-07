@@ -146,7 +146,6 @@
       details { position: relative; display: none; margin: 0 24px 22px; border-top: 1px solid #edf0ed; padding-top: 14px; }
       details[data-visible="true"] { display: block; }
       summary { min-height: 28px; padding: 5px 116px 5px 0; color: #617067; cursor: pointer; font-size: 12px; font-weight: 700; }
-      #copy-details-button { position: absolute; top: 9px; right: 0; }
       pre { max-height: 260px; overflow: auto; padding: 13px; border-radius: 10px; background: #17211c; color: #d7e4db; font: 11px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
       .footer { display: flex; justify-content: space-between; gap: 16px; margin-top: 17px; color: #8a948e; font-size: 11px; }
       .footer strong { color: #66736b; font-weight: 650; }
@@ -172,6 +171,8 @@
           <a href="{{ request.script_root }}/playground" aria-current="page">Playground</a>
           <a href="{{ request.script_root }}/learnings/review">Learnings</a>
           <a href="{{ request.script_root }}/learnings/graph">Code graph</a>
+          <a href="{{ request.script_root }}/tool-recommender">Tool ranker</a>
+          <a href="{{ request.script_root }}/tool-guidance">Tool guidance</a>
         </nav>
       </header>
 
@@ -214,6 +215,7 @@
             <div class="result-title"><h2 id="result-heading">Conversation</h2><span class="status" id="status" data-state="idle">Waiting for query</span></div>
             <div class="result-actions">
               <button class="copy" type="button" id="share-button" hidden>Share link</button>
+              <button class="copy" type="button" id="copy-details-button" hidden>Copy run details</button>
               <button class="copy" type="button" id="copy-button" hidden>Copy answer</button>
             </div>
           </div>
@@ -232,7 +234,6 @@
           </div>
           <details id="details">
             <summary id="details-summary">Show latest prompts, responses &amp; run details</summary>
-            <button class="copy" type="button" id="copy-details-button">Copy run details</button>
             <pre id="details-content"></pre>
           </details>
         </section>
@@ -305,9 +306,8 @@
       let timerId = null;
 
       function updateThreadHint() {
-        const characters = threadHistory.reduce((total, message) => total + message.content.length, 0);
         threadHint.textContent = threadHistory.length
-          ? `Conversation ${conversationId.slice(0, 8)} · ${threadHistory.length} messages · ~${Math.ceil(characters / 4).toLocaleString()} context tokens`
+          ? `Conversation ${conversationId.slice(0, 8)} · ${threadHistory.length} messages · compact context sent with follow-ups`
           : "New thread · no prior messages";
         shareButton.hidden = threadHistory.length === 0;
         submitButton.querySelector("span").textContent = pendingJob ? "Resume investigation" : threadHistory.length ? "Send follow-up" : "Run query";
@@ -326,6 +326,32 @@
 
       function setConversationUrl() {
         window.history.replaceState({}, "", `${playgroundRoot}/${conversationId}`);
+      }
+
+      function restoreRunDetailsFromThread() {
+        const assistantIndex = threadHistory.findLastIndex(message => message.role === "assistant");
+        const assistant = threadHistory[assistantIndex];
+        if (!assistant) {
+          lastRunDetails = "";
+          detailsContent.textContent = "";
+          details.dataset.visible = "false";
+          copyDetailsButton.hidden = true;
+          return;
+        }
+        const question = threadHistory
+          .slice(0, assistantIndex)
+          .findLast(message => message.role === "user")?.content;
+        lastRunDetails = JSON.stringify({
+          query_id: assistant.query_id || null,
+          question: question || null,
+          response: assistant.content,
+          investigation_context: assistant.investigation_context || null,
+          full_run_trace_available: false,
+          note: "This saved conversation does not include the original tool trace or prompts.",
+        }, null, 2);
+        detailsContent.textContent = lastRunDetails;
+        details.dataset.visible = "true";
+        copyDetailsButton.hidden = false;
       }
 
       function renderThread(pendingQuestion = "", pendingFiles = []) {
@@ -710,12 +736,13 @@
           addChip(`Tokens · ${usage.total_input_tokens || 0} in / ${usage.total_output_tokens || 0} out`);
         }
         if (data.query_id) addChip(`Query · ${data.query_id.slice(0, 8)}`);
-        if (data.thread_context?.previous_messages) addChip(`${data.thread_context.previous_messages} prior messages included`);
-        if (data.thread_context?.messages_compacted) addChip(`${data.thread_context.messages_compacted} older replies compacted · ~${data.thread_context.approx_context_tokens} context tokens`);
+        if (data.thread_context?.previous_messages) addChip(`${data.thread_context.previous_messages} prior messages in thread`);
+        if (data.thread_context?.messages_compacted) addChip(`${data.thread_context.messages_compacted} older turns compacted · ~${data.thread_context.approx_context_tokens} context tokens`);
         metaBox.dataset.visible = "true";
 
         const { llm_requests: _llmRequests, ...tokenSummary } = data.token_usage || {};
         lastRunDetails = JSON.stringify({
+          query_id: data.query_id,
           agent: data.agent,
           authentication_required: data.authentication_required,
           needs_clarification: data.needs_clarification,
@@ -735,6 +762,7 @@
         detailsContent.textContent = lastRunDetails;
         details.dataset.visible = "true";
         details.open = false;
+        copyDetailsButton.hidden = false;
         copyButton.hidden = false;
         const needsReply = data.needs_clarification === true;
         setStatus(data.error ? "Completed with error" : needsReply ? "Needs your reply" : "Reply ready", data.error ? "error" : "ready");
@@ -785,6 +813,7 @@
         renderThread(question, resuming ? [] : selectedFiles.map(file => file.name));
         metaBox.dataset.visible = "false";
         details.dataset.visible = "false";
+        copyDetailsButton.hidden = true;
 
         const payload = { question, conversation_id: conversationId, thread_history: threadHistory.map(({ role, content, investigation_context }) => ({ role, content, investigation_context })) };
 
@@ -868,6 +897,7 @@
           notice.textContent = error.message || "The request failed. Try sending this reply again.";
           answerBox.prepend(notice);
           answerBox.dataset.visible = "true";
+          copyDetailsButton.hidden = true;
           copyButton.hidden = true;
           showProgress(error.message || "The request failed", "error");
           if (timerId) window.clearInterval(timerId);
@@ -899,6 +929,7 @@
         metaBox.dataset.visible = "false";
         details.dataset.visible = "false";
         detailsContent.textContent = "";
+        copyDetailsButton.hidden = true;
         copyButton.hidden = true;
         activity.hidden = true;
         setStatus("New thread", "idle");
@@ -962,6 +993,7 @@
           if (threadHistory.length) {
             lastAnswer = [...threadHistory].reverse().find(message => message.role === "assistant")?.content || "";
             copyButton.hidden = !lastAnswer;
+            restoreRunDetailsFromThread();
             setConversationUrl();
             setStatus("Thread restored", "ready");
           }
@@ -982,6 +1014,7 @@
           renderThread();
           lastAnswer = [...threadHistory].reverse().find(message => message.role === "assistant")?.content || "";
           copyButton.hidden = !lastAnswer;
+          restoreRunDetailsFromThread();
           setStatus("Conversation loaded", "ready");
         } catch (error) {
           renderThread();

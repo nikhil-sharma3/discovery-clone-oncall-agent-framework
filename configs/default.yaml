@@ -38,6 +38,14 @@ HARNESS_BASE_URL: https://app.harness.io
 HARNESS_ACCOUNT_ID: ''
 GAMEPAD_NONPROD_BASE_URL: https://gamepad-dev.pp.hotstar-labs.com
 GAMEPAD_PROD_BASE_URL: https://gamepad.hotstar-labs.com
+# LS direct serving API endpoints by environment; tool endpoints add their own paths.
+LAYOUT_SERVICE_BASE_URL_DEV: http://layout-service.internal.develop.hotstar.com
+LAYOUT_SERVICE_BASE_URL_QA: http://layout-service.internal.qa.hotstar.com
+LAYOUT_SERVICE_BASE_URL_PP: http://layout-service.internal.preprod.hotstar.com
+# LS NGINX endpoints match PComp's checked-in environment app configs.
+LAYOUT_SERVICE_NGINX_BASE_URL_DEV: http://layout-service-nginx-alb-0-int.internal.develop.hotstar.com
+LAYOUT_SERVICE_NGINX_BASE_URL_QA: http://layout-service-nginx-alb-0-int.internal.qa.hotstar.com
+LAYOUT_SERVICE_NGINX_BASE_URL_PP: http://layout-service-nginx-alb-0-int.internal.preprod.hotstar.com
 BIFROST_EKS_MCP_API_KEY_HEADER: x-bf-vk
 BIFROST_SLACK_MCP_BASE_URL: https://bifrost-llm-proxy-alb-0.cmd.hotstar-prod.com/mcp
 BIFROST_SLACK_MCP_API_KEY_HEADER: x-bf-vk
@@ -55,7 +63,7 @@ AGENT_MAX_TURNS: 24
 ROVO_MAX_CALLS: 0
 SQL_MAX_CALLS: 0
 URL_FETCH_MAX_CALLS: 0
-INVESTIGATION_MAX_INPUT_TOKENS: 2000000
+INVESTIGATION_MAX_INPUT_TOKENS: 1200000
 TOKEN_RATE_LIMIT_ENABLED: false
 HIVE_CDN_PROD_SGP_URL: https://cdn.graphql-hive.com/artifacts/v1/715e72a5-e6b7-4abf-a021-73ed9d7e4e76/supergraph
 HIVE_CDN_PROD_MENA_URL: https://cdn.graphql-hive.com/artifacts/v1/15f43079-d1e8-41c7-baee-18c3d4366f49/supergraph

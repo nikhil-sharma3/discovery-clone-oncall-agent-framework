@@ -238,6 +238,111 @@ def _render_batch(evidence_id: str, batch_data: dict, batch: int) -> str:
     )
 
 
+def _ranked_old_result_excerpt(  # noqa: C901 - selects complete records before bounded snippets
+    evidence_id: str,
+    batch_data: dict,
+    task_text: str,
+    max_chars: int = 1_250,
+) -> str:
+    """Keep relevant complete records inline while leaving the original result retrievable."""
+    body = {
+        "evidence_id": evidence_id,
+        "note": "Relevant records are shown first; omitted records are not evidence of absence.",
+        "records_total": batch_data.get("records_total", 0),
+        "result_context": str(batch_data.get("context", ""))[:300],
+        "context_truncated": bool(batch_data.get("context_truncated")),
+        "excerpt": [],
+    }
+    batches = batch_data.get("batches") or []
+    terms = sorted(_tokens(task_text), key=len, reverse=True)
+    remaining = max_chars
+    for batch in batches:
+        if "records" in batch:
+            for entry in batch["records"]:
+                record = entry.get("record")
+                candidate = {
+                    "source_index": entry.get("source_index"),
+                    "record": record,
+                }
+                encoded = json.dumps(candidate, ensure_ascii=False, default=str)
+                if len(encoded) <= remaining:
+                    body["excerpt"].append(candidate)
+                    remaining -= len(encoded) + 1
+                    continue
+                if body["excerpt"]:
+                    break
+                text = json.dumps(record, ensure_ascii=False, default=str)
+                folded = text.casefold()
+                position = next(
+                    (folded.find(term) for term in terms if folded.find(term) >= 0), 0
+                )
+                start = max(0, position - 300)
+                snippet = text[start : start + max(200, remaining - 180)]
+                body["excerpt"].append(
+                    {
+                        "source_index": entry.get("source_index"),
+                        "record_excerpt": snippet,
+                        "partial_record": True,
+                    }
+                )
+                remaining = 0
+                break
+        elif "record_fragment" in batch:
+            fragment = batch["record_fragment"]
+            text = str(fragment.get("content", ""))
+            folded = text.casefold()
+            position = next(
+                (folded.find(term) for term in terms if folded.find(term) >= 0), 0
+            )
+            start = max(0, position - 300)
+            body["excerpt"].append(
+                {
+                    "source_index": fragment.get("source_index"),
+                    "record_excerpt": text[start : start + max(200, remaining - 180)],
+                    "partial_record": True,
+                }
+            )
+            break
+        if remaining <= 0:
+            break
+    excerpt = json.dumps(body, ensure_ascii=False, default=str)
+    if len(excerpt) > max_chars:
+        # The evidence reference remains usable even if a single record is too wide.
+        first_record = body["excerpt"][:1]
+        if first_record and "record" in first_record[0]:
+            first_record = [
+                {
+                    "source_index": first_record[0].get("source_index"),
+                    "record_excerpt": json.dumps(
+                        first_record[0]["record"], ensure_ascii=False, default=str
+                    )[:400],
+                    "partial_record": True,
+                }
+            ]
+        elif first_record and "record_excerpt" in first_record[0]:
+            first_record = [
+                {
+                    **first_record[0],
+                    "record_excerpt": str(first_record[0]["record_excerpt"])[:350],
+                }
+            ]
+        excerpt = json.dumps(
+            {
+                "evidence_id": evidence_id,
+                "note": "Retrieve the relevant complete record; omitted records are not evidence of absence.",
+                "records_total": batch_data.get("records_total", 0),
+                "first_relevant_record": first_record,
+            },
+            ensure_ascii=False,
+            default=str,
+        )
+    return (
+        f"[Older result; full evidence_id={evidence_id}. Use read_investigation_evidence "
+        f"to retrieve exact content or more relevant records. This excerpt is relevance-ranked, "
+        f"not a completeness check.]\n{excerpt}"
+    )
+
+
 def _large_result_batch(evidence_id: str, batch_data: dict) -> str:
     page = _render_batch(evidence_id, batch_data, 0)
     total = len(batch_data["batches"])
@@ -321,39 +426,100 @@ def _compact_repeated_history(items, state):
     return changed
 
 
-def compact_model_input(data):
+def compact_model_input(data):  # noqa: C901 - integrates evidence, direction, and advisory guidance
     model_data = _compact_model_input(data)
     run = getattr(data.context, "context", data.context)
     state = getattr(run, "request_state", {})
-    if not state.get("_core_peer_guidance"):
-        return model_data
-    from src.agents.agent_context import planned_task_id
+    if state.get("_core_peer_guidance"):
+        from src.agents.agent_context import planned_task_id
 
-    task_id = planned_task_id.get()
-    guidance = state["_core_peer_guidance"].get(task_id)
-    if (
-        not guidance
-        or data.agent.name != guidance["agent"]
-        or "progress_review" in getattr(run, "active_agents", ())
-    ):
+        task_id = planned_task_id.get()
+        guidance = state["_core_peer_guidance"].get(task_id)
+        if (
+            guidance
+            and data.agent.name == guidance["agent"]
+            and "progress_review" not in getattr(run, "active_agents", ())
+        ):
+            if not guidance.get("delivered"):
+                guidance["delivered"] = True
+                state.setdefault("trace", []).append(
+                    {
+                        "event": "core_direction_delivered",
+                        "id": task_id,
+                        "finding_id": guidance["finding_id"],
+                        "next_check": guidance["next_check"],
+                    }
+                )
+            directions = (
+                f"{guidance['finding']}\nCORE requests: {guidance['next_check']}"
+            )
+            model_data = ModelInputData(
+                input=model_data.input,
+                instructions=(model_data.instructions or "")
+                + "\nCurrent direction from CORE. It supersedes conflicting earlier checks. "
+                "Reuse existing evidence and stop work on superseded checks:\n"
+                + directions,
+            )
+    recommender = state.get("_tool_recommender")
+    if recommender is None or run is None:
         return model_data
-    if not guidance.get("delivered"):
-        guidance["delivered"] = True
-        state.setdefault("trace", []).append(
-            {
-                "event": "core_direction_delivered",
-                "id": task_id,
-                "finding_id": guidance["finding_id"],
-                "next_check": guidance["next_check"],
-            }
+    try:
+        recommendation = recommender.recommend(run, data.agent)
+    except Exception:
+        import logging
+
+        logging.getLogger(__name__).exception(
+            "[tool_recommender] could not prepare a recommendation"
         )
-    directions = f"{guidance['finding']}\nCORE requests: {guidance['next_check']}"
-    return ModelInputData(
-        input=model_data.input,
-        instructions=(model_data.instructions or "")
-        + "\nCurrent direction from CORE. It supersedes conflicting earlier checks. "
-        "Reuse existing evidence and stop work on superseded checks:\n" + directions,
+        return model_data
+    if not recommendation:
+        return model_data
+    state.setdefault("trace", []).append(
+        {
+            "event": "tool_recommendation",
+            "tool": recommendation["tool"],
+            "probability": recommendation["probability"],
+            "observations": recommendation["observations"],
+        }
     )
+    inputs = ", ".join(recommendation["required_inputs"]) or "none required"
+    matches = (
+        ", ".join(recommendation["matched_terms"])
+        or "learned outcomes and current state"
+    )
+    tool_guidance = state.get("_tool_guidance")
+    procedural_guidance = ""
+    if tool_guidance is not None:
+        try:
+            cache = state.setdefault("_tool_guidance_cache", {})
+            key = (recommendation["provider"], recommendation["tool"])
+            if key not in cache:
+                cache[key] = tool_guidance.guidance_for(*key)
+            procedural_guidance = cache[key]
+        except Exception:
+            import logging
+
+            logging.getLogger(__name__).exception(
+                "[tool_guidance] could not load recommendation guidance"
+            )
+    instructions = (model_data.instructions or "") + (
+        "\nNext likely tool (online model recommendation; evaluate before using): "
+        f"{recommendation['tool']} via {recommendation['provider']} "
+        f"(estimated probability {recommendation['probability']:.2f}; "
+        f"observed outcomes {recommendation['observations']}). "
+        f"Why: {matches}. Required inputs from its live schema: {inputs}. "
+        "The recommendation is advisory. Use it if it fits the task and evidence gap; "
+        "otherwise choose a better action. Do not invent missing input values. "
+        "The full permitted catalogue remains available through discover_tools."
+        + (
+            " Apply these evolving, cross-team observations for this tool; they "
+            "are tentative and must be checked against the live schema and response:\n"
+            + procedural_guidance
+            if procedural_guidance
+            else ""
+        )
+    )
+    return ModelInputData(input=model_data.input, instructions=instructions)
 
 
 def _compact_model_input(data):  # noqa: C901
@@ -454,12 +620,16 @@ def _compact_model_input(data):  # noqa: C901
         if not key:
             continue
         original = cache.setdefault(key, output)
-        excerpt = (
-            f"[Older result excerpt; full evidence_id={key}. Retrieve exact content with "
-            "read_investigation_evidence; omitted content is not absence.]\n"
-            + original[:900]
-            + "\n[… omitted …]\n"
-            + original[-350:]
+        batch_data = evidence_batches.get(key)
+        if batch_data is None:
+            batch_data = _record_batches(
+                original, _task_text(run, call_inputs.get(key, ""))
+            )
+            evidence_batches[key] = batch_data
+        excerpt = _ranked_old_result_excerpt(
+            key,
+            batch_data,
+            _task_text(run, call_inputs.get(key, "")),
         )
         compacted[index] = {**item, "output": excerpt}
         saved += len(original) - len(excerpt)
@@ -497,3 +667,19 @@ def evidence_slice(
             return "No literal match in this cached result; this does not establish absence outside it."
         start = max(0, found - 400)
     return _evidence_page(evidence_id, output, start)
+
+
+def clear_request_evidence_cache(state: dict) -> None:
+    """Release request-local source payload caches when their owning run ends."""
+    for key in (
+        "_evidence_outputs",
+        "_evidence_batches",
+        "_evidence_batched_calls",
+        "_read_tool_cache",
+        "_fetch_urls_page_cache",
+        "_mcp_content_outputs",
+        "_playground_attachments",
+    ):
+        cached = state.pop(key, None)
+        if hasattr(cached, "clear"):
+            cached.clear()

@@ -11,6 +11,10 @@ from src.agents.investigation import failed_call
 from src.integrations.repository_sessions import close_repository_session
 from src.llm.agent_audit_hooks import LLMUsageAuditHooks
 from src.llm.async_runner import submit_async
+from src.llm.evidence_compaction import (
+    clear_request_evidence_cache,
+    compact_model_input,
+)
 from src.llm.run_context import AgentRunContext, current_request_context
 from src.services.llm.token_tracker import bind_token_tracker, reset_token_tracker
 
@@ -22,6 +26,7 @@ _NON_EVIDENCE_TOOLS = {
     "time_to_epoch",
     "update_investigation",
     "read_investigation_evidence",
+    "process_investigation_evidence",
     "read_shared_findings",
     "update_shared_findings",
     "resolve_runtime_scope",
@@ -159,6 +164,39 @@ def _bounded_input(value: Any) -> Any:
     return bounded
 
 
+def _redact_learning_value(value: Any) -> Any:
+    """Remove secret-bearing fields and URL parameters before storing tool examples."""
+    if isinstance(value, dict):
+        cleaned = {}
+        for key, item in value.items():
+            if re.search(
+                r"(?i)(password|secret|credential|authorization|api[_-]?key|access[_-]?token)",
+                str(key),
+            ):
+                continue
+            cleaned[key] = _redact_learning_value(item)
+        return cleaned
+    if isinstance(value, list):
+        return [_redact_learning_value(item) for item in value]
+    if isinstance(value, str):
+        value = re.sub(
+            r"(?i)(authorization\s*[:=]\s*(?:bearer\s+)?|bearer\s+)[^\s,;]+",
+            r"\1[REDACTED]",
+            value,
+        )
+        value = re.sub(
+            r"(?i)(api[_-]?key|access[_-]?token|refresh[_-]?token|token|signature|sig|password|secret)(\s*[:=]\s*)[^\s,;&]+",
+            r"\1\2[REDACTED]",
+            value,
+        )
+        return re.sub(
+            r"(?i)([?&](?:api[_-]?key|access[_-]?token|refresh[_-]?token|token|signature|sig)=)[^&#\s]+",
+            r"\1[REDACTED]",
+            value,
+        )
+    return value
+
+
 def _diverse_evidence(evidence: list[dict]) -> list[dict]:
     """Retain a balanced sample across tools instead of only the newest calls."""
     by_tool: dict[str, list[dict]] = defaultdict(list)
@@ -182,7 +220,7 @@ def _successful_evidence(  # noqa: C901
     evidence_tools: set[str],
 ) -> list[dict]:
     evidence = []
-    for call in tool_calls:
+    for call_index, call in enumerate(tool_calls):
         if call.get("internal") or call.get("dedup") or failed_call(call):
             continue
         if call.get("tool") not in evidence_tools:
@@ -196,7 +234,7 @@ def _successful_evidence(  # noqa: C901
             "read_investigation_evidence",
         } or str(call.get("tool", "")).startswith("delegate_to_"):
             continue
-        output = str(call.get("output") or "").strip()
+        output = str(_redact_learning_value(call.get("output") or "")).strip()
         if not output or output.lower().startswith(
             ("error:", "tool error", "authentication required", "unauthorized")
         ):
@@ -210,8 +248,11 @@ def _successful_evidence(  # noqa: C901
                 continue
         evidence.append(
             {
+                "call_index": call_index,
                 "tool": call.get("tool"),
-                "input": _bounded_input(call.get("input") or {}),
+                "input": _bounded_input(
+                    _redact_learning_value(call.get("input") or {})
+                ),
                 "output": output
                 if len(output) <= _MAX_LEARNING_OUTPUT_CHARS
                 else (output[:850] + "\n[...middle omitted...]\n" + output[-300:]),
@@ -226,16 +267,16 @@ async def _review_learning(
     query: str,
     solution: str,
     evidence: list[dict],
-    user_statements: list[str],
-    code_was_read: bool,
+    user_statements: list[str] | None = None,
+    code_was_read: bool = False,
     shared_findings: list[dict] | None = None,
 ) -> None:
-    query, solution = query[:2000], solution[:4000]
+    query, solution = query[:2_000], solution[:4_000]
     learning_findings = _learning_shared_findings(shared_findings)
     context = AgentRunContext(
         request_state={
             "_learning_evidence": evidence,
-            "_learning_user_statements": user_statements,
+            "_learning_user_statements": user_statements or [],
         },
         tool_calls_log=[],
     )
@@ -246,111 +287,26 @@ async def _review_learning(
         await Runner.run(
             knowledge_agent,
             (
-                "Extract up to five distinct reusable learning entries, each containing up to three concise "
-                "observations or explicitly labeled inferences supported by successful source evidence or exact "
-                "user-authored prompts/follow-ups. Learning is query-type "
-                "agnostic, but prefer information that will make future investigations "
-                "faster: service/deployment/pipeline/resource names and mappings; "
-                "successful Coralogix/EKS query patterns, filters, labels and resource/ownership clues; "
-                "configuration flag names and what behavior they control (not current values alone); "
-                "code-based architecture and dependency facts; and important, authoritative document "
-                "references with their purpose and freshness. The goal is reusable knowledge about patterns, "
-                "architecture, mappings, investigation methods that worked or failed, and what evidence does "
-                "or does not establish—not a copy of this investigation. A one-off request, hypothetical, date, "
-                "count, or time window is not reusable knowledge by itself. Keep when_to_use general enough to "
-                "help with a future investigation; describe the kind of task, not this user's particular "
-                "scenario. Retain a specific value in a fact only when the user explicitly asks to keep that "
-                "detail, or source evidence establishes it as a stable technical fact future work needs. Keep "
-                "transient details in cited evidence or scope when needed to interpret a reusable method or "
-                "finding; do not turn them into general guidance. A user-mentioned hypothetical does not "
-                "establish a real limit or configuration. If an investigation yields no reusable knowledge, "
-                "do not save the request or its one-off parameters as a learning. Do not save "
-                "transient outcomes as unqualified durable facts, such as a deployment's "
-                "current status, a metric value, a flag's current variation, or a one-time "
-                "incident result. Prefer the reusable identifier, query, code path, or "
-                "document they revealed. A single successful run can justify a pending, precisely scoped "
-                "query or tool-use learning; do not require a second run, another environment, or proof of "
-                "universal reliability. When reuse is plausible but unproven, state that it worked in this run "
-                "and preserve the exact scope instead of suppressing the candidate. A time-scoped observation "
-                "may be proposed only when it captures a reusable investigation method or limitation; preserve "
-                "its exact scope and caveat as evidence, not as general when_to_use guidance. "
-                "Propose at most three short facts per entry "
-                "with only the source excerpts needed to establish them; never save the investigation transcript. "
-                "Keep each proposal reviewable: include the exact service/resource and environment, cluster, "
-                "namespace, project, revision, or time window when relevant, plus what was checked and "
-                "what the evidence does and does not establish. Use kind='observation' for direct evidence. "
-                "A plausible lead that is not proven may still be proposed as kind='inference' for human "
-                "approval, but cite the concrete clues, label it unverified in both the title and fact, "
-                "state what was not checked, "
-                "and name the source that would confirm it. For example, if evidence suggests a fleet may "
-                "not be deployed in nonprod but no full workload inventory was checked, propose that as an "
-                "unverified inference and request inventory/workload confirmation; never state it as fact. "
-                "User statements supplied below may establish reusable organizational knowledge. When a user "
-                "provides a reusable service/resource name or mapping, architecture pattern, flag meaning, query "
-                "recipe, or operational finding that is not independently established in this investigation, "
-                "propose it as a clearly attributed user-reported inference for human approval. Cite the exact "
-                "user statement with tool='user_query' and location='user_query'; independent tool evidence is "
-                "not required for this kind of proposal. Do not treat one-off questions, hypothetical values, "
-                "dates, counts, or investigation parameters as reusable user knowledge merely because the user "
-                "mentioned them; retain those only when the user explicitly asks to preserve that exact detail "
-                "or it is a stable fact backed by source evidence. Keep reusable knowledge and its uncertainty "
-                "clear. Approval accepts "
-                "the user-provided information as a reusable fact. Do not present it as approved before review. "
-                "Do not propose unsupported speculation or inferred root causes. "
-                "Cite each fact with an exact quote, tool name, "
-                "and location (input or output). A successful tool input may establish reusable query "
-                "syntax or selectors, but by itself does not prove returned data or runtime state. When a "
-                "successful tool call materially helped answer or narrow this investigation, prefer proposing a "
-                "scoped pending candidate over omitting it. Cite input for the query and output for claims about "
-                "returned results; keep each statement limited to what its excerpts establish. "
-                "An empty metric result or partial listing may be proposed only as a scoped observation or "
-                "inference (which exact query/listing returned no match, for which scope and time) with an "
-                "explicit caveat that it does not establish absence. A definitive absence claim requires an "
-                "authoritative inventory or explicitly complete search for the exact scope. Such bounded "
-                "observations/inferences may help the reviewer evaluate a lead and see the next source to "
-                "check. If a successful tool call materially helped answer or narrow the investigation, "
-                "call save_learning for at least one concise candidate, even when the method was used only once. "
-                "Call it once for each distinct entry, up to five times total. Keep related facts "
-                "together and do not split one topic across entries. A blocked or incomplete investigation "
-                "may still have established independent facts or supported leads; save only cited facts "
-                "and clearly labeled inferences, "
-                "never the unresolved conclusion. Do not suppress a useful, properly scoped candidate merely "
-                "because it has not been independently repeated; human review decides whether to retain it. "
-                "Do not search again or save tool failures, transient runtime values, "
-                "unsupported speculation or hedge-only conclusions presented as facts. Do not search "
-                "documentation or call other tools; exact "
-                "duplicate facts are checked safely by save_learning.\n\n"
-                "Shared findings pad (candidate index; summaries are not source evidence):\n"
-                f"{json.dumps(learning_findings, ensure_ascii=False)}\n\n"
-                "Review these candidates alongside the final answer. Propose reusable findings supported by "
-                "the successful source evidence or exact user statements below; never cite the pad summary "
-                "as proof. Do not present open, unreviewed, or carried-forward findings as current facts "
-                "without matching current evidence. Keep service-specific names and technical scope in the "
-                "fact, and keep when_to_use reusable across investigations.\n\n"
-                + (
-                    "Successful repository_read_files and cached repository_search results include a resolved "
-                    "40-character commit. Inspect those exact source lines for at least one durable code clue and, "
-                    "when supported, call save_learning with a concise code fact. Prefer an actual dependency, "
-                    "call/ownership/configuration relationship, flag-to-behavior mapping, or architectural "
-                    "boundary. Prefer a repository_read_files excerpt for behavior claims; search-result-only "
-                    "evidence supports only the narrow statement shown by its matching line. Cite an exact "
-                    "excerpt from repository_read_files or repository_search and include the repository, path, "
-                    "and commit scope in the fact. Add a small set of directly supported "
-                    "graph entities and relations so later investigations can reach connected code findings. "
-                    "If the excerpt only shows routine syntax or cannot establish a durable clue, do not invent "
-                    "one or create a low-value proposal.\n\n"
-                    if code_was_read
-                    else ""
-                )
-                + f"Agent: {agent_role}\nUser question:\n{query}\n\n"
-                f"User-authored statements (the only text eligible for user_query citations):\n"
-                f"{json.dumps(user_statements, ensure_ascii=False)}\n\n"
-                f"Solution:\n{solution}\n\n"
-                f"Evidence:\n{json.dumps(evidence, ensure_ascii=False)}"
+                "Review this investigation for durable domain, architecture, configuration, deployment, "
+                "and authoritative-document facts that will help future investigations. Propose no more than "
+                "five distinct entries and three concise facts per entry, using save_learning only. "
+                "Explain when_to_use reusable across investigations for each candidate. "
+                "A fact must be supported by successful source evidence or explicitly attributed as a "
+                "user-reported inference. Do not save transcripts, one-off values, live status as durable "
+                "fact, or unsupported speculation. Cite exact source quotes and keep "
+                "scope and uncertainty precise. Runtime schemas do not establish runtime behavior. "
+                "Shared findings below are navigation summaries, not evidence; do not cite them as proof. "
+                "If no reusable domain fact is supported, do not save anything.\n\n"
+                f"Agent: {agent_role}\nQuestion:\n{query}\n\n"
+                f"User-authored statements:\n{json.dumps(user_statements or [], ensure_ascii=False)}\n\n"
+                f"Final answer:\n{solution}\n\n"
+                f"Successful source evidence:\n{json.dumps(evidence, ensure_ascii=False)}\n\n"
+                f"Shared finding index (not source evidence):\n{json.dumps(learning_findings, ensure_ascii=False)}"
             ),
             context=context,
-            max_turns=8,
+            max_turns=6,
             hooks=hooks,
+            run_config={"call_model_input_filter": compact_model_input},
         )
         save_results = [
             str(call.get("output") or "").strip()
@@ -372,15 +328,17 @@ async def _review_learning(
                 outcome = "save_response_received"
         totals = tracker.get_totals()
         logger.info(
-            "[learning] background review completed outcome=%s tokens_in=%d tokens_out=%d",
+            "[learning] domain review completed outcome=%s tokens_in=%d tokens_out=%d",
             outcome,
             totals["total_input_tokens"],
             totals["total_output_tokens"],
         )
     except Exception:
-        logger.exception("[learning] background review failed")
+        logger.exception("[learning] background domain review failed")
     finally:
         close_repository_session(context.request_state)
+        clear_request_evidence_cache(context.request_state)
+        context.tool_calls_log.clear()
         reset_token_tracker(tracker_token)
         current_request_context.reset(context_token)
 
@@ -399,9 +357,7 @@ def schedule_learning_review(
     evidence = _successful_evidence(tool_calls, evidence_tools)
     learning_findings = _learning_shared_findings(shared_findings)
     if not evidence and not user_statements and not learning_findings:
-        logger.info(
-            "[learning] review skipped: no successful source evidence matched the available tools"
-        )
+        logger.info("[learning] review skipped: no domain evidence or user statements")
         return
     review = _review_learning(
         knowledge_agent,
@@ -409,17 +365,17 @@ def schedule_learning_review(
         query,
         solution,
         evidence,
-        user_statements or [],
-        _has_pinned_code_read(evidence),
-        learning_findings,
+        user_statements=user_statements or [],
+        code_was_read=_has_pinned_code_read(evidence),
+        shared_findings=learning_findings,
     )
     try:
         submit_async(review)
         logger.info(
-            "[learning] background fact review scheduled: role=%s sources=%d",
+            "[learning] background domain review scheduled: role=%s sources=%d",
             agent_role,
             len(evidence),
         )
     except Exception:
         review.close()
-        logger.exception("[learning] could not schedule background review")
+        logger.exception("[learning] could not schedule background domain review")

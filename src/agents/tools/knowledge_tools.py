@@ -103,7 +103,11 @@ def create_knowledge_tools(  # noqa: C901
         except Exception as exc:
             return f"Error searching knowledge: {exc}"
 
-    def save_learning(title: str, facts: list[dict], when_to_use: str = "") -> str:
+    def save_learning(
+        title: str,
+        facts: list[dict],
+        when_to_use: str = "",
+    ) -> str:
         context = current_request_context.get(None)
         if context and context.request_state.get("_refining_learning"):
             return "Learning refinement is read-only. Return evidence for the reviewer."
@@ -118,7 +122,7 @@ def create_knowledge_tools(  # noqa: C901
             return f"Learning rejected: {error}"
         try:
             existing = memory_db.find_learning_duplicate(
-                verified_facts, KNOWLEDGE_DB_KEY
+                verified_facts, KNOWLEDGE_DB_KEY, "knowledge"
             )
         except Exception as error:
             logger.warning(
@@ -135,6 +139,7 @@ def create_knowledge_tools(  # noqa: C901
             content,
             when_to_use,
             model_id=picker_model_id,
+            category="knowledge",
         )
         if not approved:
             logger.info(
@@ -144,11 +149,10 @@ def create_knowledge_tools(  # noqa: C901
             )
             return (
                 f"Learning rejected by quality judge: {reason}. "
-                "Save durable investigation clues established by successful source "
-                "evidence, such as service and pipeline names, working query patterns, "
-                "code architecture facts, or important document references. Do not "
-                "save transient runtime outcomes, unresolved conclusions, tool failures, "
-                "transcripts, assumptions, or hedge-only claims."
+                "Save durable investigation clues established by source evidence, such as service and pipeline "
+                "names, working query patterns, code architecture facts, or important document references. "
+                "Do not save transient runtime outcomes, unresolved conclusions, transcripts, assumptions, or "
+                "hedge-only claims."
             )
         try:
             memory_id = memory_db.save_learning(
@@ -173,8 +177,7 @@ def create_knowledge_tools(  # noqa: C901
         ToolDef(
             name="search_knowledge",
             description=(
-                "Search the internal knowledge base for approved reusable facts. "
-                "Returns approved entries across all categories. "
+                "Search approved domain, architecture, configuration, and operational facts. "
                 "The mode (vector vs agentic) is set by KNOWLEDGE_SEARCH_MODE. Use "
                 "this BEFORE search_atlassian — it's faster and contains curated, verified "
                 "information."
@@ -186,20 +189,18 @@ def create_knowledge_tools(  # noqa: C901
         ToolDef(
             name="save_learning",
             description=(
-                "Propose up to three concise investigation facts per pending entry from any query type, "
+                "Propose up to three concise domain, architecture, configuration, or deployment facts per pending entry. "
                 "never a transcript. Prefer service/deployment/pipeline names, successful Coralogix/EKS query patterns, "
                 "resource/ownership clues, configuration flags and what they control, code architecture facts and "
                 "useful document references. Do not save transient deployment status, metric values, "
                 "flag variations or one-time outcomes as unqualified facts. Evidence-backed leads may be proposed "
                 "as kind='inference' with exact quotes, scope, explicit uncertainty and missing verification. "
-                "A useful method observed in one successful run may be proposed as a pending, scope-limited "
-                "candidate; repeated runs are not required. When the investigation materially used successful "
-                "tool evidence, prefer a reviewable candidate over omitting the learning. "
                 "Add only a few specific graph entities (service, repository, symbol, flag, resource, query pattern) "
                 "and cited relationships when they are directly supported by the same fact; they connect related "
                 "approved facts for one-hop retrieval and are not separate evidence. Leave them empty when unsure. "
-                "Each statement needs exact quotes from successful investigation tool results or an exact "
-                "user-authored prompt/follow-up. User-authored claims must be labeled as user-reported inferences "
+                "Each statement needs exact quotes from successful investigation source results or an exact "
+                "user-authored prompt/follow-up. User-authored "
+                "claims must be labeled as user-reported inferences "
                 "until human approval. No unsupported speculation or inferred root causes. "
                 "The factual-support check must pass; approval is still required through PATCH /learnings/<id>."
             ),

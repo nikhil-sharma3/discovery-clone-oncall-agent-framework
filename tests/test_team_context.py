@@ -78,7 +78,10 @@ deployment = SERVICE_AGENT_PROMPTS["deployment"]
 assert all(term in deployment for term in ("example-pipelines", "Example regional map", "local_harness_list_executions"))
 tool = create_coralogix_context_tools()[0]
 assert tool.description == "Example telemetry"
-assert tool.invoke({"topics": ["regional_baseline"]}) == "Example references\\n\\n---\\n\\nTopic: regional_baseline\\nExample regional map"
+assert (
+    tool.invoke({"topics": ["regional_baseline"]})
+    == "Example references\\n\\n---\\n\\nTopic: regional_baseline\\nExample regional map"
+)
 schema = json.dumps(tool.args_schema.model_json_schema())
 assert "regional_baseline" in schema and "topology" not in schema
 try:

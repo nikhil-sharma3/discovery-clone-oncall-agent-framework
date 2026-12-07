@@ -111,7 +111,9 @@ def parse_plan(value: Any, *, maximum: int) -> TaskPlan:
     return TaskPlan(tuple(result))
 
 
-def _parse_task(entry: Any, ids: set, roles: set, allowed: tuple) -> AgentTask:
+def _parse_task(  # noqa: C901 - validates the full task contract
+    entry: Any, ids: set, roles: set, allowed: tuple
+) -> AgentTask:
     if not isinstance(entry, dict):
         raise ValueError("Invalid task")
     name, role, question = entry.get("id"), entry.get("agent"), entry.get("task")
@@ -201,7 +203,7 @@ def execute_plan(
     )
 
 
-async def _execute_plan(
+async def _execute_plan(  # noqa: C901 - coordinates dependency-aware task execution
     ctx: AgentContext,
     plan: TaskPlan,
     *,

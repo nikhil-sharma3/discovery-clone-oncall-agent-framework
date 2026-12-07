@@ -33,6 +33,7 @@ class AgentTeamLearningTests(unittest.TestCase):
         self.assertEqual(known, {"learn-1": "EKS query pattern"})
         self.assertEqual(search.call_args.args[1], ["older turn", "latest turn"])
         self.assertEqual(search.call_args.args[2:], (5, None))
+        self.assertNotIn("category", search.call_args.kwargs)
 
     def test_automatic_search_uses_configured_agentic_picker(self):
         team = AgentTeam.__new__(AgentTeam)
@@ -52,6 +53,7 @@ class AgentTeamLearningTests(unittest.TestCase):
         self.assertEqual(context, "approved context")
         self.assertEqual(search.call_args.args[2:5], (["question"], 5, None))
         self.assertEqual(search.call_args.kwargs["picker_model_id"], "knowledge-model")
+        self.assertNotIn("category", search.call_args.kwargs)
 
     def test_task_search_adds_relevant_results_without_repeating_request_results(self):
         team = AgentTeam.__new__(AgentTeam)
@@ -115,7 +117,7 @@ class AgentTeamLearningTests(unittest.TestCase):
         self.assertIn("task-1", state["_agent_known_learnings"]["deployment"])
         self.assertIn("task-1", state["_agent_known_learnings"]["coralogix"])
 
-    def test_task_learning_search_uses_one_vector_lookup_and_caches_result(self):
+    def test_task_learning_search_uses_domain_store_and_caches_result(self):
         team = AgentTeam.__new__(AgentTeam)
         team._memory_enabled = True
         team._memory_db = object()
@@ -136,9 +138,17 @@ class AgentTeamLearningTests(unittest.TestCase):
 
         self.assertEqual(first, result)
         self.assertEqual(second, result)
-        vector.assert_called_once()
-        self.assertEqual(vector.call_args.args[1], ["deployment: Find deployments"])
-        self.assertEqual(vector.call_args.args[2:], (10, None))
+        self.assertEqual(vector.call_count, 1)
+        self.assertTrue(
+            all(
+                call.args[1] == ["deployment: Find deployments"]
+                and call.args[2:] == (10, None)
+                for call in vector.call_args_list
+            )
+        )
+        self.assertTrue(
+            all("category" not in call.kwargs for call in vector.call_args_list)
+        )
         agentic.assert_not_called()
 
     def test_task_search_keeps_full_content_for_up_to_five_relevant_learnings(self):
@@ -205,7 +215,8 @@ class AgentTeamLearningTests(unittest.TestCase):
         message = agent.build_user_message(ctx)
 
         self.assertIn(
-            "Relevant approved reusable knowledge retrieved at request start", message
+            "Relevant approved domain/architecture knowledge retrieved at request start",
+            message,
         )
         self.assertIn(
             "verify revision-sensitive code",

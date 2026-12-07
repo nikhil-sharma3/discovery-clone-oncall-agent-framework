@@ -14,6 +14,7 @@ from urllib.parse import urlsplit, urlunsplit
 from agents import RunContextWrapper
 from src.agents.agent_context import planned_task_id
 from src.agents.tool_selection import is_discovered_mcp_tool, mcp_provider_for_tool
+from src.agents.tool_guidance import input_contract_for_tool
 from src.agents.tools.tool_def import ToolDef
 from src.llm.progress import report_progress
 from src.llm.run_context import AgentRunContext, current_request_context
@@ -127,6 +128,70 @@ def _request_data(ctx: RunContextWrapper[AgentRunContext]) -> tuple[dict, list, 
     return request.request_state, request.tool_calls_log, request.dedup_cache
 
 
+async def _observe_tool_recommendation(
+    request_context: AgentRunContext,
+    tool_name: str,
+    succeeded: bool,
+    *,
+    record_call: bool = True,
+    call_number: int | None = None,
+) -> None:
+    state = request_context.request_state
+    pending = state.get("_tool_recommendation_pending")
+    recommender = state.get("_tool_recommender")
+    if not isinstance(pending, dict) or recommender is None:
+        return
+    if (
+        record_call
+        and tool_name in pending.get("candidate_names", [])
+        and call_number is not None
+        and call_number > 0
+    ):
+        request_context.request_state.setdefault("_tool_recommendation_examples", {})[
+            call_number
+        ] = {
+            "selected": tool_name,
+            "context_features": list(pending.get("context_features", [])),
+            "scores": dict(pending.get("scores", {})),
+            "usefulness_observed": False,
+        }
+    if pending.get("observed"):
+        return
+    pending["observed"] = True
+    feedback = await asyncio.to_thread(
+        recommender.observe,
+        pending,
+        tool_name,
+        succeeded,
+    )
+    if feedback:
+        if call_number is not None:
+            feedback["call_number"] = call_number
+        state.setdefault("trace", []).append(
+            {"event": "tool_recommendation_feedback", **feedback}
+        )
+
+
+def _tool_result_succeeded(output: str) -> bool:
+    result = output.lstrip().lower()
+    if result.startswith(
+        (
+            "error",
+            "tool error",
+            "mcp tool reported an error",
+            "tool execution failed",
+            "authentication required",
+        )
+    ):
+        return False
+    if re.match(
+        r"^\[source: [^\]]+\]\s*(?:snippet:\s*)?mcp tool reported an error",
+        result,
+    ):
+        return False
+    return not bool(re.search(r'"error"\s*:\s*true', result[:1000]))
+
+
 def _dedup_result(
     tool: ToolDef,
     arguments: dict[str, Any],
@@ -206,6 +271,7 @@ async def _invoke_tool(  # noqa: C901
     quotas: QuotaMap | None,
 ) -> str:
     state, tool_log, cache = _request_data(ctx)
+    request_context = current_request_context.get(None) or ctx.context
     guidance = state.get("_core_peer_guidance", {}).get(planned_task_id.get())
     roles = getattr(ctx.context, "active_agents", ())
     if (
@@ -224,10 +290,16 @@ async def _invoke_tool(  # noqa: C901
 
     quota_error = _consume_quota(tool.name, quotas, state)
     if quota_error:
+        await _observe_tool_recommendation(
+            request_context,
+            tool.name,
+            False,
+            record_call=False,
+        )
         return quota_error
 
     started = time.monotonic()
-    request_context = current_request_context.get(None) or ctx.context
+    input_contract = input_contract_for_tool(tool)
     report_progress(
         request_context.progress_callback,
         "tool",
@@ -244,14 +316,22 @@ async def _invoke_tool(  # noqa: C901
         )
         logger.error("Tool %s failed: %s", tool.name, exc, exc_info=True)
         result = f"Tool error ({tool.name}): {exc}"
-        tool_log.append(
+        call_number = tool_log.append(
             {
                 "tool": tool.name,
                 "input": arguments,
                 "output": result,
+                "status": "failure",
                 "duration_ms": round((time.monotonic() - started) * 1000),
+                "input_contract": input_contract,
                 **({"internal": True} if tool.name == "discover_tools" else {}),
             }
+        )
+        await _observe_tool_recommendation(
+            request_context,
+            tool.name,
+            False,
+            call_number=call_number if isinstance(call_number, int) else None,
         )
         return result
 
@@ -262,18 +342,8 @@ async def _invoke_tool(  # noqa: C901
     if provider and "tool has been removed from the server" in result_lower:
         state.setdefault("_mcp_blocked_tools", set()).add(tool.name)
 
-    status = (
-        "failure"
-        if result_lower.startswith(
-            (
-                "error:",
-                "tool error(",
-                "mcp tool reported an error",
-                "tool execution failed",
-            )
-        )
-        else "success"
-    )
+    succeeded = _tool_result_succeeded(result)
+    status = "success" if succeeded else "failure"
     track_tool_call(tool.name, status, time.monotonic() - started)
     if status == "success" and tool.authorizes_returned_urls:
         _register_returned_urls(result, state)
@@ -291,14 +361,22 @@ async def _invoke_tool(  # noqa: C901
         f"Finished {tool.name.replace('_', ' ')} ({status})",
     )
 
-    tool_log.append(
+    call_number = tool_log.append(
         {
             "tool": tool.name,
             "input": arguments,
             "output": result,
+            "status": status,
             "duration_ms": round((time.monotonic() - started) * 1000),
+            "input_contract": input_contract,
             **({"internal": True} if tool.name == "discover_tools" else {}),
         }
+    )
+    await _observe_tool_recommendation(
+        request_context,
+        tool.name,
+        succeeded,
+        call_number=call_number if isinstance(call_number, int) else None,
     )
     if cache_key is not None and status == "success":
         cache[cache_key] = result

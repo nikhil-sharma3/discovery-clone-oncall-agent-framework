@@ -24,6 +24,7 @@ from src.agents.evidence_requirements import (
 from src.agents.tools.deployment_snapshot import projection_envelope
 from src.agents.shared_findings import format_shared_findings, record_delegation_finding
 from src.llm.investigation_budget import InvestigationBudgetExceeded
+from src.llm.evidence_compaction import compact_model_input
 from src.llm.progress import report_progress
 from src.llm.run_context import AgentRunContext, current_request_context
 
@@ -219,6 +220,7 @@ async def partial_agent_failure(ctx: Any, error: Exception, *, agent: Any) -> st
                 context=run,
                 max_turns=4,
                 hooks=LLMUsageAuditHooks(),
+                run_config={"call_model_input_filter": compact_model_input},
             )
             if retry.final_output:
                 return (

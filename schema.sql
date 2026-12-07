@@ -105,3 +105,28 @@ CREATE TABLE IF NOT EXISTS playground_conversations (
     expires_at TIMESTAMPTZ NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_playground_conversations_expiry ON playground_conversations(expires_at);
+
+-- Sparse, privacy-preserving online learning weights for next-tool suggestions.
+CREATE TABLE IF NOT EXISTS tool_recommendation_weights (
+    tool_name VARCHAR(256) NOT NULL,
+    feature_key VARCHAR(8) NOT NULL,
+    weight DOUBLE PRECISION NOT NULL DEFAULT 0,
+    updates BIGINT NOT NULL DEFAULT 0,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (tool_name, feature_key)
+);
+
+-- Cross-team evolving procedural guidance per MCP/tool, kept separate from
+-- domain learning proposals and next-tool ranking weights.
+CREATE TABLE IF NOT EXISTS tool_guidance (
+    provider VARCHAR(128) NOT NULL,
+    tool_name VARCHAR(256) NOT NULL,
+    guidance VARCHAR(2000) NOT NULL DEFAULT '',
+    stats JSONB NOT NULL DEFAULT '{}'::jsonb,
+    observations BIGINT NOT NULL DEFAULT 0,
+    useful BIGINT NOT NULL DEFAULT 0,
+    not_useful BIGINT NOT NULL DEFAULT 0,
+    failures BIGINT NOT NULL DEFAULT 0,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (provider, tool_name)
+);

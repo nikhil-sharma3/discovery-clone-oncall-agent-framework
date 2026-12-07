@@ -21,6 +21,8 @@ from src.agents.tool_selection import (
     is_discovered_mcp_tool,
     select_mcp_tool_names,
 )
+from src.agents.tool_recommender import OnlineToolRecommender
+from src.agents.tool_guidance import OnlineToolGuidance
 from src.agents.tools.api_tool_loader import load_api_tools
 from src.agents.tools.auth_context import create_auth_context_tools
 from src.agents.tools.coralogix_context import create_coralogix_context_tools
@@ -80,6 +82,7 @@ _NON_EVIDENCE_TOOLS = {
     "time_to_epoch",
     "update_investigation",
     "read_investigation_evidence",
+    "process_investigation_evidence",
     "read_shared_findings",
     "update_shared_findings",
     "resolve_runtime_scope",
@@ -133,6 +136,12 @@ class AgentTeam:
         self._config = config
         self._memory_enabled = memory_db is not None
         self._memory_db = memory_db
+        self._tool_recommender = OnlineToolRecommender(
+            getattr(memory_db, "session_factory", None)
+        )
+        self._tool_guidance = OnlineToolGuidance(
+            getattr(memory_db, "session_factory", None)
+        )
         self._llm = llm
         self._repository_cache = None
         self._repository_sync = None
@@ -323,7 +332,11 @@ class AgentTeam:
             )
             return "", {}
         if not result or result.startswith(
-            ("No approved knowledge", "No relevant learnings")
+            (
+                "No approved knowledge",
+                "No approved domain knowledge",
+                "No relevant learnings",
+            )
         ):
             return "", {}
         result = _exclude_known_learnings(result, exclude_ids or set())
@@ -336,7 +349,7 @@ class AgentTeam:
     def search_task_learnings(
         self, agent_role: str, question: str, request_state: dict[str, Any]
     ) -> str:
-        """Find task-specific approved knowledge using one bounded vector lookup."""
+        """Find task-specific approved domain knowledge."""
         role_query = f"{agent_role.replace('_', ' ')}: {question}"
         cache_key = " ".join(role_query.casefold().split())
         cache = request_state.setdefault("_task_learning_search_cache", {})
@@ -563,7 +576,11 @@ class AgentTeam:
             for tools in self._direct_tool_defs.values()
             for tool in tools
             if tool.name not in _NON_EVIDENCE_TOOLS
+            or tool.name == "read_investigation_evidence"
         }
+        evidence_tools.update(
+            {"discover_tools", "read_shared_findings", "update_shared_findings"}
+        )
         schedule_background_learning_review(
             knowledge_agent=self._knowledge[agent_role].agent,
             agent_role=agent_role,

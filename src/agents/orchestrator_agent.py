@@ -20,6 +20,7 @@ from src.integrations.mcp_auth import append_authentication_note, authentication
 from src.integrations.read_only_mcp_client import _store_mcp_content
 from src.integrations.repository_sessions import close_repository_session
 from src.llm.progress import ProgressCallback, report_progress
+from src.llm.evidence_compaction import clear_request_evidence_cache
 from src.services.audit.capture import compact_tool_calls
 from src.services.llm.token_tracker import get_token_tracker, token_tracker_scope
 from src.services.metrics import QUERY_IN_PROGRESS, record_query
@@ -179,6 +180,8 @@ class OrchestratorAgent:
                 "db_calls": 0,
                 "verify_followups_requested": 0,
                 "_available_tool_names": self._team.available_tool_names(),
+                "_tool_recommender": getattr(self._team, "_tool_recommender", None),
+                "_tool_guidance": getattr(self._team, "_tool_guidance", None),
                 "_investigation_max_input_tokens": self._config.investigation_max_input_tokens,
                 "_playground_attachments": attachment_entries,
                 "_mcp_content_outputs": content_outputs,
@@ -191,6 +194,13 @@ class OrchestratorAgent:
             )
         finally:
             close_repository_session(ctx.request_state)
+            self._clear_mcp_attachment_store(ctx)
+            # Source payload caches can be much larger than audit excerpts.
+            # Release them before returning the query job result.
+            clear_request_evidence_cache(ctx.request_state)
+            # The result contains bounded copies; raw tool outputs are no longer
+            # needed after the learning review has synchronously extracted evidence.
+            ctx.tool_calls_log.clear()
 
     def _run_investigation(  # noqa: C901
         self, ctx, user_statements, prior_findings, attachment_entries
@@ -213,7 +223,7 @@ class OrchestratorAgent:
         report_progress(
             progress_callback,
             "knowledge_search",
-            "Searching approved reusable knowledge",
+            "Searching approved domain and architecture learnings",
         )
         knowledge_queries = [*(user_statements or [])[-3:], query]
         learning_search = getattr(self._team, "search_approved_learnings", None)
@@ -222,7 +232,9 @@ class OrchestratorAgent:
         )
         if learning_context:
             ctx.request_state["_approved_learning_context"] = learning_context
-            ctx.request_state.setdefault("known_learnings", {}).update(known_learnings)
+        if known_learnings:
+            known = ctx.request_state.setdefault("known_learnings", {})
+            known.update(known_learnings)
         selections = ctx.request_state.setdefault("_mcp_tool_selection", {})
         for scope, initial in self._team.prepare_tool_selection(query).items():
             selections.setdefault(scope, set()).update(initial)
@@ -258,11 +270,12 @@ class OrchestratorAgent:
                 return
             learning_scheduled = True
             try:
+                self._finalize_tool_usefulness(ctx)
                 self._team.schedule_learning_review(
                     ctx.agent_role,
                     ctx.query,
                     solution,
-                    ctx.tool_calls_log,
+                    list(ctx.tool_calls_log),
                     user_statements=ctx.request_state.get(
                         "_learning_user_statements", []
                     ),
@@ -333,6 +346,7 @@ class OrchestratorAgent:
         agent_info: dict[str, Any],
         error: bool = False,
     ) -> QueryResult:
+        self._finalize_tool_usefulness(ctx)
         auth_notes = authentication_notes(ctx.request_state)
         response_text = append_authentication_note(response_text, auth_notes)
         audit_calls, audit_info = compact_tool_calls(ctx.tool_calls_log)
@@ -379,6 +393,102 @@ class OrchestratorAgent:
             result["needs_clarification"] = True
         self._clear_mcp_attachment_store(ctx)
         return QueryResult(result)
+
+    @staticmethod
+    def _finalize_tool_usefulness(ctx: AgentContext) -> None:  # noqa: C901 - reconciles evidence labels
+        """Apply graded usefulness signals from completed evidence checks."""
+        state = ctx.request_state
+        if state.get("_tool_usefulness_finalized"):
+            return
+        state["_tool_usefulness_finalized"] = True
+        recommender = state.get("_tool_recommender")
+        examples = state.get("_tool_recommendation_examples", {})
+        investigations = state.get("_investigations", {})
+        labels: dict[int, list[float]] = {}
+        calls = ctx.tool_calls_log
+        ledgers = investigations.values() if isinstance(investigations, dict) else []
+        for ledger in ledgers:
+            if not isinstance(ledger, dict):
+                continue
+            for check in ledger.get("checks", []):
+                if not isinstance(check, dict) or check.get("status") != "checked":
+                    continue
+                usefulness = check.get("evidence_usefulness", "unclear")
+                target = {
+                    "useful": 1.0,
+                    "not_useful": 0.0,
+                    # A cited successful result in a completed check is weak
+                    # evidence of usefulness even when the reviewer is unsure.
+                    "unclear": 0.6,
+                }.get(usefulness)
+                if target is None:
+                    continue
+                numbers = check.get("evidence_call_numbers", [])
+                if not numbers:
+                    # Older/terse check updates may name tools without exact
+                    # references. Attribute only unambiguous single calls.
+                    for tool_name in check.get("evidence_tools", []):
+                        matching = [
+                            index
+                            for index, call in enumerate(calls, start=1)
+                            if call.get("tool") == tool_name
+                            and call.get("status") == "success"
+                            and not call.get("internal")
+                            and not call.get("dedup")
+                        ]
+                        if len(matching) == 1:
+                            labels.setdefault(matching[0], []).append(target)
+                    continue
+                for number in numbers:
+                    try:
+                        call_number = int(number)
+                    except (TypeError, ValueError):
+                        continue
+                    if (
+                        call_number < 1
+                        or call_number > len(calls)
+                        or calls[call_number - 1].get("status") != "success"
+                        or calls[call_number - 1].get("internal")
+                        or calls[call_number - 1].get("dedup")
+                    ):
+                        continue
+                    labels.setdefault(call_number, []).append(target)
+
+        usefulness = {
+            number: sum(judgments) / len(judgments)
+            for number, judgments in labels.items()
+            if judgments
+        }
+        guidance = state.get("_tool_guidance")
+        if guidance is not None:
+            try:
+                queued = guidance.observe_run(calls, usefulness)
+                if queued["calls"] or queued.get("dropped_calls", 0):
+                    state.setdefault("trace", []).append(
+                        {"event": "tool_guidance_feedback", **queued}
+                    )
+            except Exception:
+                logger.exception("[tool_guidance] could not enqueue run observations")
+
+        observed = 0
+        for number, judgments in labels.items():
+            if recommender is None or not isinstance(examples, dict):
+                break
+            example = examples.get(number) or examples.get(str(number))
+            if not isinstance(example, dict) or example.get("usefulness_observed"):
+                continue
+            # Averaging preserves the direction of repeated judgments while
+            # pulling disagreement toward neutral instead of dropping the call.
+            recommender.observe_usefulness(example, sum(judgments) / len(judgments))
+            example["usefulness_observed"] = True
+            observed += 1
+        if observed:
+            state.setdefault("trace", []).append(
+                {
+                    "event": "tool_usefulness_feedback",
+                    "labeled_calls": observed,
+                }
+            )
 
     @staticmethod
     def _clear_mcp_attachment_store(ctx: AgentContext) -> None:

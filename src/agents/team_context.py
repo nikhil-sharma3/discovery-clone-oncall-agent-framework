@@ -77,7 +77,7 @@ def validate_context_reference(area: str, reference: dict) -> dict[str, str]:
     return validated
 
 
-def validate_team_profile(roles: set[str]) -> None:
+def validate_team_profile(roles: set[str]) -> None:  # noqa: C901 - validates cross-field team rules
     """Fail at startup with the complete missing profile surface, before an agent runs."""
     required = {
         "catalog.json",

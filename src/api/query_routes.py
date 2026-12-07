@@ -12,20 +12,24 @@ import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 from flask import Response, jsonify, render_template, request, stream_with_context
-from sqlalchemy import text
+from sqlalchemy import select, text
 
+from src.agents.research_policy import allows_external_documentation
 from src.agents.thread_context import (
-    build_thread_query,
-    compact_thread,
+    build_playground_thread_query,
     thread_shared_findings,
     validated_note,
 )
+from src.agents.tool_guidance import guidance_from_stats, input_contract_for_tool
+from src.agents.tool_selection import mcp_provider_for_tool
 from src.api.query_jobs import JobCapacityError, JobConflictError, QueryJobs
 from src.api.playground_conversations import PlaygroundConversations
 from src.api.types import AgentFlask
 from src.settings import setting
+from src.db.models import ToolGuidance
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +61,6 @@ def prepare_thread_question(body: dict) -> tuple[str, dict]:
             f"thread_history must contain at most {MAX_THREAD_MESSAGES} messages; start a new thread"
         )
     transcript = []
-    notes = {}
     characters = len(question)
     for message in history:
         if (
@@ -77,17 +80,23 @@ def prepare_thread_question(body: dict) -> tuple[str, dict]:
             message["role"] == "assistant"
             and message.get("investigation_context") is not None
         ):
-            notes[len(transcript) - 1] = validated_note(
-                message["investigation_context"]
-            )
+            validated_note(message["investigation_context"])
     if characters > MAX_THREAD_CHARACTERS:
         raise ValueError(
             f"Conversation exceeds {MAX_THREAD_CHARACTERS} characters; start a new thread"
         )
-    compact, replaced = compact_thread(transcript, notes)
-    context_characters = len(question) + sum(map(len, compact))
+    compacted_question = build_playground_thread_query(question, transcript)
+    user_messages = [
+        message["content"].strip()
+        for message in history
+        if message["role"] == "user"
+    ]
+    included_messages = int(bool(user_messages)) + int(
+        len(user_messages) > 1 and user_messages[-1] != user_messages[0]
+    ) + int(any(message["role"] == "assistant" for message in history))
     if transcript:
-        question = build_thread_query(question, transcript, notes)
+        question = compacted_question
+    context_characters = len(question)
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     return (
         f"Current time: {now}. Use this as the reference for relative time calculations, not as a historical cutoff. "
@@ -95,19 +104,22 @@ def prepare_thread_question(body: dict) -> tuple[str, dict]:
         {
             "previous_messages": len(history),
             "approx_context_tokens": (context_characters + 3) // 4,
-            "messages_compacted": replaced,
+            "messages_compacted": max(0, len(history) - included_messages),
             "original_context_tokens": (characters + 3) // 4,
         },
     )
 
 
 def learning_user_statements(body: dict) -> list[str]:
-    """Keep user-authored turns separate from assistant thread context for attribution."""
-    statements = [
+    """Keep compact user-authored anchors for attribution and knowledge lookup."""
+    prior_statements = [
         message["content"].strip()
         for message in body.get("thread_history", [])
         if message.get("role") == "user"
     ]
+    statements = prior_statements[:1]
+    if len(prior_statements) > 1 and prior_statements[-1] != prior_statements[0]:
+        statements.append(prior_statements[-1])
     statements.append(body["question"].strip())
     return statements
 
@@ -415,7 +427,9 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
         try:
             conversations.cleanup_expired()
         except Exception:
-            logger.exception("[playground_conversation] expired conversation cleanup failed")
+            logger.exception(
+                "[playground_conversation] expired conversation cleanup failed"
+            )
         return render_template("playground.html", conversation_id=None)
 
     @app.get("/playground/<uuid:conversation_id>")
@@ -423,9 +437,289 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
         try:
             conversations.cleanup_expired()
         except Exception:
-            logger.exception("[playground_conversation] expired conversation cleanup failed")
+            logger.exception(
+                "[playground_conversation] expired conversation cleanup failed"
+            )
+        return render_template("playground.html", conversation_id=str(conversation_id))
+
+    @app.get("/tool-recommender")
+    def tool_recommender():
+        session_factory = getattr(services, "session_factory", None)
+        tools = []
+        catalog = {}
+        core_agent = getattr(getattr(services.agent, "_core", None), "_agents", {}).get(
+            "core"
+        )
+        registered_tools = getattr(getattr(core_agent, "_agent", None), "tools", [])
+        for tool in registered_tools:
+            name = str(getattr(tool, "name", "") or "")
+            if not name:
+                continue
+            provider = mcp_provider_for_tool(name) or "local"
+            catalog.setdefault(provider, []).append(name)
+        tool_catalog = [
+            {"provider": provider, "tools": sorted(set(names))}
+            for provider, names in sorted(catalog.items())
+        ]
+        available = session_factory is not None
+        error = None
+        if session_factory is not None:
+            try:
+                with session_factory() as session:
+                    tools = [
+                        dict(row)
+                        for row in session.execute(
+                            text(
+                                """
+                                SELECT tool_name,
+                                       count(*) AS feature_weights,
+                                       coalesce(sum(updates), 0) AS feedback_updates,
+                                       avg(weight) AS mean_weight,
+                                       max(updated_at) AS last_updated
+                                FROM tool_recommendation_weights
+                                GROUP BY tool_name
+                                ORDER BY sum(updates) DESC, tool_name
+                                """
+                            )
+                        ).mappings()
+                    ]
+            except Exception:
+                logger.exception("[tool_recommender] failed to load model weights")
+                available = False
+                error = "Could not load model weights from the configured database."
         return render_template(
-            "playground.html", conversation_id=str(conversation_id)
+            "tool_recommender.html",
+            tools=tools,
+            available=available,
+            error=error,
+            feedback_updates=sum(int(row["feedback_updates"]) for row in tools),
+            feature_weights=sum(int(row["feature_weights"]) for row in tools),
+            tool_count=len(tools),
+            tool_catalog=tool_catalog,
+        )
+
+    @app.get("/tool-guidance")
+    def tool_guidance_page():
+        core_agent = getattr(getattr(services.agent, "_core", None), "_agents", {}).get(
+            "core"
+        )
+        registered_tools = getattr(getattr(core_agent, "_agent", None), "tools", [])
+        catalog: dict[str, list[str]] = {}
+        for tool in registered_tools:
+            name = str(getattr(tool, "name", "") or "")
+            if (
+                not name
+                or name.startswith("delegate_to_")
+                or name in {"save_learning", "search_knowledge"}
+            ):
+                continue
+            catalog.setdefault(mcp_provider_for_tool(name) or "local", []).append(name)
+        return render_template(
+            "tool_guidance.html",
+            tool_catalog=[
+                {"provider": provider, "tools": sorted(set(names))}
+                for provider, names in sorted(catalog.items())
+            ],
+            available=getattr(services, "session_factory", None) is not None,
+        )
+
+    @app.get("/tool-guidance/data")
+    def tool_guidance_data():
+        provider = request.args.get("provider", "").strip()
+        tool_name = request.args.get("tool", "").strip()
+        if not provider or not tool_name:
+            return jsonify({"error": "Choose an MCP and tool."}), 400
+        if (mcp_provider_for_tool(tool_name) or "local") != provider:
+            return jsonify(
+                {"error": "The selected tool does not belong to this source."}
+            ), 400
+        session_factory = getattr(services, "session_factory", None)
+        if session_factory is None:
+            return jsonify({"error": "Tool guidance storage is unavailable."}), 503
+        try:
+            with session_factory() as session:
+                row = session.execute(
+                    select(ToolGuidance).where(
+                        ToolGuidance.provider == provider,
+                        ToolGuidance.tool_name == tool_name,
+                    )
+                ).scalar_one_or_none()
+                if row is None:
+                    return jsonify(
+                        {
+                            "provider": provider,
+                            "tool": tool_name,
+                            "guidance": (
+                                "No observations yet. Guidance evolves as tool results "
+                                "are linked to findings or calls fail."
+                            ),
+                            "observations": 0,
+                            "useful": 0,
+                            "not_useful": 0,
+                            "failures": 0,
+                            "updated_at": None,
+                            "patterns": [],
+                        }
+                    )
+                stats = row.stats if isinstance(row.stats, dict) else {}
+                pattern_map = stats.get("patterns")
+                patterns = (
+                    list(pattern_map.values()) if isinstance(pattern_map, dict) else []
+                )
+                team = getattr(services.agent, "_team", None)
+                tool_definitions = [
+                    *getattr(team, "_direct_tool_defs", {}).get("core", []),
+                    *getattr(team, "_mcp_tool_defs", []),
+                ]
+                live_tool = next(
+                    (
+                        item
+                        for item in tool_definitions
+                        if getattr(item, "name", None) == tool_name
+                    ),
+                    None,
+                )
+                return jsonify(
+                    {
+                        "provider": row.provider,
+                        "tool": row.tool_name,
+                        "guidance": guidance_from_stats(
+                            stats,
+                            useful=row.useful,
+                            not_useful=row.not_useful,
+                            input_contract=input_contract_for_tool(live_tool) or None,
+                        ),
+                        "observations": row.observations,
+                        "useful": row.useful,
+                        "not_useful": row.not_useful,
+                        "failures": row.failures,
+                        "updated_at": row.updated_at.isoformat()
+                        if row.updated_at
+                        else None,
+                        "patterns": patterns,
+                    }
+                )
+        except Exception:
+            logger.exception(
+                "[tool_guidance] failed to load provider=%s tool=%s",
+                provider,
+                tool_name,
+            )
+            return jsonify({"error": "Could not load tool guidance."}), 500
+
+    @app.get("/tool-guidance/list")
+    def tool_guidance_list():
+        session_factory = getattr(services, "session_factory", None)
+        if session_factory is None:
+            return jsonify({"error": "Tool guidance storage is unavailable."}), 503
+        try:
+            with session_factory() as session:
+                rows = session.scalars(
+                    select(ToolGuidance).order_by(
+                        ToolGuidance.observations.desc(),
+                        ToolGuidance.provider,
+                        ToolGuidance.tool_name,
+                    )
+                ).all()
+                return jsonify(
+                    {
+                        "tools": [
+                            {
+                                "provider": row.provider,
+                                "tool": row.tool_name,
+                                "observations": row.observations,
+                                "useful": row.useful,
+                                "not_useful": row.not_useful,
+                                "failures": row.failures,
+                                "other": max(
+                                    0,
+                                    row.observations
+                                    - row.useful
+                                    - row.not_useful
+                                    - row.failures,
+                                ),
+                            }
+                            for row in rows
+                        ]
+                    }
+                )
+        except Exception:
+            logger.exception("[tool_guidance] failed to load observed tool list")
+            return jsonify({"error": "Could not load observed tools."}), 500
+
+    @app.post("/tool-recommender/preview")
+    def preview_tool_recommendation():
+        body = request.get_json(silent=True) or {}
+        provider = str(body.get("provider") or "").strip()
+        query = str(body.get("context") or "").strip()
+        previous_tool = str(body.get("previous_tool") or "").strip()
+        previous_succeeded = body.get("previous_succeeded") is not False
+        core_agent = getattr(getattr(services.agent, "_core", None), "_agents", {}).get(
+            "core"
+        )
+        registered_tools = getattr(getattr(core_agent, "_agent", None), "tools", [])
+        scoped_tools = [
+            tool
+            for tool in registered_tools
+            if (mcp_provider_for_tool(str(getattr(tool, "name", "") or "")) or "local")
+            == provider
+        ]
+        names = {str(getattr(tool, "name", "") or "") for tool in scoped_tools}
+        if not provider or not scoped_tools:
+            return jsonify({"error": "Choose a configured MCP or tool source."}), 400
+        if previous_tool and previous_tool not in names:
+            return jsonify(
+                {"error": "The previous tool must belong to the selected source."}
+            ), 400
+
+        recommender = getattr(
+            getattr(services.agent, "_team", None), "_tool_recommender", None
+        )
+        if recommender is None:
+            return jsonify(
+                {"error": "The online tool recommender is unavailable."}
+            ), 503
+        request_state = {
+            "query": query,
+            "agent_role": "core",
+            "_external_documentation_allowed": allows_external_documentation(query),
+        }
+        tool_calls_log = (
+            [
+                {
+                    "tool": previous_tool,
+                    "status": "success" if previous_succeeded else "failure",
+                }
+            ]
+            if previous_tool
+            else []
+        )
+        run = SimpleNamespace(
+            request_state=request_state,
+            collaboration_task="",
+            tool_calls_log=tool_calls_log,
+        )
+        agent = SimpleNamespace(name="core", tools=scoped_tools)
+        try:
+            recommendation = recommender.recommend(run, agent)
+        except Exception:
+            logger.exception("[tool_recommender] preview scoring failed")
+            return jsonify(
+                {"error": "Could not score this recommendation preview."}
+            ), 500
+        if recommendation is None:
+            return jsonify(
+                {"error": "No eligible tools remain for this context and source."}
+            ), 404
+        return jsonify(
+            {
+                "recommendation": recommendation,
+                "provider": provider,
+                "previous_tool": previous_tool or None,
+                "previous_succeeded": previous_succeeded if previous_tool else None,
+                "candidate_count": len(scoped_tools),
+                "stage": "next" if previous_tool else "first",
+            }
         )
 
     @app.get("/playground/api/conversations/<uuid:conversation_id>")

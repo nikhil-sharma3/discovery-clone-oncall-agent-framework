@@ -215,6 +215,10 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
         when_to_use = body.get("when_to_use", "")
         if not isinstance(category, str) or not 1 <= len(category.strip()) <= 50:
             return jsonify({"error": "category must contain 1–50 characters"}), 400
+        if category.strip().casefold() == "tool_usage":
+            return jsonify(
+                {"error": "This learning category is no longer available."}
+            ), 422
         if not isinstance(when_to_use, str) or len(when_to_use) > 300:
             return jsonify(
                 {"error": "when_to_use must contain at most 300 characters"}
@@ -363,15 +367,19 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
         limit, offset = pagination
 
         try:
+            list_options = {
+                "status": status,
+                "db_key": db_key,
+                "limit": limit,
+                "offset": offset,
+            }
             learnings, total = memory_db.list_learnings(
-                status=status,
-                db_key=db_key,
-                limit=limit,
-                offset=offset,
+                **list_options,
             )
             return jsonify(
                 {
                     "status": status,
+                    "category": "knowledge",
                     "db_key": db_key,
                     "limit": limit,
                     "offset": offset,

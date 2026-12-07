@@ -74,7 +74,10 @@ class LearningRepository(PostgresMemoryRepository):
     """Manage pending, approved, and rejected agent learnings."""
 
     @staticmethod
-    def _existing(session, facts, db_key):
+    def _existing(session, facts, db_key, category="knowledge"):
+        fingerprints = [fingerprint(facts, db_key, category)]
+        if category != "tool_usage":
+            fingerprints.append(fingerprint(facts, db_key, None))
         row = session.execute(
             select(
                 AgentMemory.memory_id,
@@ -83,16 +86,15 @@ class LearningRepository(PostgresMemoryRepository):
             .where(
                 AgentMemory.memory_type == "knowledge",
                 AgentMemory.database_key == db_key,
-                AgentMemory.metadata_json["fingerprint"].astext
-                == fingerprint(facts, db_key),
+                AgentMemory.metadata_json["fingerprint"].astext.in_(fingerprints),
             )
             .limit(1)
         ).first()
         return {"memory_id": str(row.memory_id), "status": row.status} if row else None
 
-    def find_learning_duplicate(self, facts, db_key):
+    def find_learning_duplicate(self, facts, db_key, category="knowledge"):
         with self._session() as session:
-            return self._existing(session, facts, db_key)
+            return self._existing(session, facts, db_key, category)
 
     def save_learning(
         self,
@@ -103,6 +105,8 @@ class LearningRepository(PostgresMemoryRepository):
         when_to_use: str = "",
         facts: list[dict] | None = None,
     ) -> str:
+        if category.strip().casefold() == "tool_usage":
+            raise ValueError("This learning category is no longer available.")
         content, metadata = prepare_learning(
             title, facts, when_to_use, db_key, category
         )
@@ -113,7 +117,7 @@ class LearningRepository(PostgresMemoryRepository):
                 bytes.fromhex(fingerprint([], db_key))[:8], signed=True
             )
             session.execute(select(func.pg_advisory_xact_lock(lock_key)))
-            existing = self._existing(session, facts, db_key)
+            existing = self._existing(session, facts, db_key, category)
             if existing:
                 raise ExistingLearning(existing["memory_id"], existing["status"])
             pending = (
@@ -159,6 +163,7 @@ class LearningRepository(PostgresMemoryRepository):
         query: str,
         db_key: str | None,
         limit: int = 5,
+        category: str | None = "knowledge",
     ) -> list[dict[str, Any]]:
         limit = self._bounded_limit(limit)
         embedding = self._embed_one(query)
@@ -178,6 +183,10 @@ class LearningRepository(PostgresMemoryRepository):
             AgentMemory.metadata_json["evidence_checked"].astext == "true",
             distance < 1 - self.similarity_threshold,
         ]
+        if category == "knowledge":
+            filters.append(AgentMemory.context_type != "tool_usage")
+        elif category:
+            filters.append(AgentMemory.context_type == category)
         if db_key:
             filters.append(AgentMemory.database_key == db_key)
 
@@ -220,6 +229,7 @@ class LearningRepository(PostgresMemoryRepository):
         memory_ids: list[str],
         db_key: str | None,
         limit: int = 3,
+        category: str | None = "knowledge",
     ) -> list[dict[str, Any]]:
         """Expand approved semantic hits by one bounded hop through shared graph entities."""
         limit = self._bounded_limit(limit, maximum=10)
@@ -232,6 +242,10 @@ class LearningRepository(PostgresMemoryRepository):
             AgentMemory.metadata_json["evidence_checked"].astext == "true",
             AgentMemory.memory_id.notin_(seed_ids),
         ]
+        if category == "knowledge":
+            filters.append(AgentMemory.context_type != "tool_usage")
+        elif category:
+            filters.append(AgentMemory.context_type == category)
         if db_key:
             filters.append(AgentMemory.database_key == db_key)
 
@@ -494,7 +508,7 @@ class LearningRepository(PostgresMemoryRepository):
             record.metadata_json = cast(Any, metadata)
         return revision
 
-    def apply_learning_refinement(
+    def apply_learning_refinement(  # noqa: C901 - validates and applies atomic refinement revisions
         self,
         memory_id: str,
         *,
@@ -538,6 +552,8 @@ class LearningRepository(PostgresMemoryRepository):
                 raise ValueError(
                     "The suggested revision has no validated source evidence"
                 )
+            if str(draft.get("category") or "").strip().casefold() == "tool_usage":
+                raise ValueError("This learning category is no longer available.")
             new_fingerprint = draft_metadata.get("fingerprint")
             if new_fingerprint and new_fingerprint != metadata.get("fingerprint"):
                 duplicate = self._existing(
@@ -606,10 +622,15 @@ class LearningRepository(PostgresMemoryRepository):
         db_key: str | None = None,
         limit: int = 50,
         offset: int = 0,
+        category: str | None = "knowledge",
     ) -> tuple[list[dict[str, Any]], int]:
         limit = self._bounded_limit(limit, maximum=200)
         offset = max(0, int(offset))
         filters = [AgentMemory.memory_type == "knowledge"]
+        if category == "knowledge":
+            filters.append(AgentMemory.context_type != "tool_usage")
+        elif category:
+            filters.append(AgentMemory.context_type == category)
         if status:
             filters.append(AgentMemory.metadata_json["status"].astext == status)
         if status == "approved":
@@ -683,6 +704,7 @@ class LearningRepository(PostgresMemoryRepository):
             AgentMemory.memory_type == "knowledge",
             AgentMemory.metadata_json["status"].astext == "approved",
             AgentMemory.metadata_json["evidence_checked"].astext == "true",
+            AgentMemory.context_type != "tool_usage",
         ]
         if db_key:
             filters.append(AgentMemory.database_key == db_key)

@@ -54,7 +54,7 @@ def format_approved_learning_context(
     sections = []
     if context.strip():
         sections.append(
-            "Relevant approved reusable knowledge retrieved at request start "
+            "Relevant approved domain/architecture knowledge retrieved at request start "
             "(use as leads; verify revision-sensitive code and live state):\n"
             + context.strip()
         )
@@ -135,7 +135,6 @@ def search_agentic(
             "memory_id": learning.get("memory_id"),
             "title": learning.get("title"),
             "when_to_use": learning.get("when_to_use") or "",
-            "category": learning.get("category"),
             "content": learning.get("content") or "",
         }
         for learning in learnings
@@ -148,7 +147,6 @@ def search_agentic(
             "memory_id": candidate["memory_id"],
             "title": candidate["title"],
             "when_to_use": candidate["when_to_use"],
-            "category": candidate["category"],
             "summary": candidate["content"][:_SUMMARY_CHARS],
         }
         for candidate in candidates
@@ -199,7 +197,7 @@ def _render_fallback(summaries: list[dict], limit: int) -> str:
 
 def decisive_empty_message() -> str:
     return (
-        "No approved knowledge entries match this query. "
+        "No approved domain knowledge entries match this query. "
         "Continue with the evidence source appropriate to the original question. "
         "An empty memory search is not a reason to search Atlassian. "
         "Do NOT call search_knowledge again with the same or similar "

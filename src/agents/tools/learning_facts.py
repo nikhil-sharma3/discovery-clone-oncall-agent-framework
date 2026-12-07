@@ -1,12 +1,14 @@
 """Require cited observations or explicitly labeled inferences for learning proposals."""
 
 import re
+import json
 from datetime import datetime, timezone
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
 from src.agents.investigation import failed_call
+from src.agents.tool_selection import mcp_provider_for_tool
 from src.llm.run_context import current_request_context
 
 
@@ -15,13 +17,17 @@ class FactCitation(BaseModel):
     quote: str = Field(
         min_length=8,
         max_length=600,
-        description="Short exact excerpt from the successful tool input or output.",
+        description="Short exact excerpt from a successful tool result, scoped tool error, or tool input.",
     )
-    location: Literal["input", "output", "user_query"] = Field(
+    location: Literal[
+        "input", "error_input", "output", "error_output", "schema", "user_query"
+    ] = Field(
         default="output",
         description=(
-            "Cite input for a successful query/selector, output for returned evidence, or user_query for an "
-            "exact user-provided statement proposed for human approval."
+            "Cite input for a successful selector, error_input for an attempted failed selector, "
+            "output for successful returned evidence, error_output for "
+            "an exact scoped tool error, schema for a runtime tool contract, or user_query "
+            "for an exact user-provided statement."
         ),
     )
 
@@ -151,16 +157,58 @@ def grounded_facts(facts):  # noqa: C901
                     }
                 )
                 continue
+            if location == "schema":
+                schema = (
+                    context.request_state.get("_learning_tool_schemas") or {}
+                ).get(citation["tool"])
+                if not schema or citation["quote"] not in json.dumps(
+                    schema, ensure_ascii=False
+                ):
+                    raise ValueError(
+                        f"No runtime schema excerpt supports the contract claim for {citation['tool']}"
+                    )
+                citations.append(
+                    {
+                        "tool": citation["tool"],
+                        "quote": citation["quote"],
+                        "location": "schema",
+                        "source": {
+                            "kind": "runtime_tool_schema",
+                            "provider": schema.get("provider", "local"),
+                            "tool_call_status": "schema",
+                        },
+                    }
+                )
+                continue
             match = next(
                 (
                     call
                     for call in calls
                     if call.get("tool") == citation["tool"]
                     and not call.get("internal")
-                    and not failed_call(call)
+                    and (
+                        (
+                            location == "error_output"
+                            and (call.get("status") == "failed" or failed_call(call))
+                        )
+                        or (
+                            location == "output"
+                            and call.get("status") != "failed"
+                            and not failed_call(call)
+                        )
+                        or (
+                            location == "error_input"
+                            and (call.get("status") == "failed" or failed_call(call))
+                        )
+                        or (
+                            location == "input"
+                            and call.get("status") != "failed"
+                            and not failed_call(call)
+                        )
+                    )
                     and (
                         citation["quote"] in str(call.get("output", ""))
-                        if location == "output"
+                        if location in {"output", "error_output"}
                         else contains_input_quote(
                             call.get("input", {}), citation["quote"]
                         )
@@ -170,7 +218,8 @@ def grounded_facts(facts):  # noqa: C901
             )
             if match is None:
                 raise ValueError(
-                    f"No successful investigation result supports the exact excerpt from {citation['tool']}"
+                    "No successful investigation result supports the exact excerpt from "
+                    f"{citation['tool']}"
                 )
             if (
                 citation["tool"]
@@ -178,9 +227,6 @@ def grounded_facts(facts):  # noqa: C901
                     "search_knowledge",
                     "save_learning",
                     "update_investigation",
-                    "read_shared_findings",
-                    "update_shared_findings",
-                    "read_investigation_evidence",
                 }
                 or citation["tool"].startswith("delegate_to_")
                 or "ask_codebase" in citation["tool"]
@@ -194,47 +240,65 @@ def grounded_facts(facts):  # noqa: C901
                 )
             args = match.get("input") or {}
             source = {
-                key: args[key]
-                for key in (
-                    "owner",
-                    "repo",
-                    "path",
-                    "ref",
-                    "sha",
-                    "project",
-                    "environment",
-                    "cluster_name",
-                    "namespace",
-                    "start",
-                    "end",
-                    "from",
-                    "to",
-                    "time_range",
-                    "start_time",
-                    "end_time",
-                    "start_epoch",
-                    "end_epoch",
-                    "time",
-                    "run_id",
-                    "job_id",
-                    "workflow_id",
-                    "head_sha",
-                    "pageId",
-                    "page_id",
-                    "issueIdOrKey",
-                    "issueKey",
-                    "issue_id",
-                    "id",
-                    "url",
-                    "key",
-                    "service",
-                    "datacenter",
-                    "source_cluster",
-                    "pod",
-                    "name",
-                    "kind",
-                )
-                if key in args
+                "tool_call_status": match.get(
+                    "status", "failed" if failed_call(match) else "succeeded"
+                ),
+                "provider": match.get("provider")
+                or mcp_provider_for_tool(citation["tool"])
+                or "local",
+                **{
+                    key: match[key]
+                    for key in ("call_index", "tool_call_number", "tool_call_count")
+                    if key in match
+                },
+                **(
+                    {"reported_provider": match["reported_provider"]}
+                    if match.get("reported_provider")
+                    else {}
+                ),
+                **{
+                    key: args[key]
+                    for key in (
+                        "owner",
+                        "repo",
+                        "path",
+                        "ref",
+                        "sha",
+                        "project",
+                        "environment",
+                        "cluster_name",
+                        "namespace",
+                        "start",
+                        "end",
+                        "from",
+                        "to",
+                        "time_range",
+                        "start_time",
+                        "end_time",
+                        "start_epoch",
+                        "end_epoch",
+                        "time",
+                        "run_id",
+                        "job_id",
+                        "workflow_id",
+                        "head_sha",
+                        "pageId",
+                        "page_id",
+                        "issueIdOrKey",
+                        "issueKey",
+                        "issue_id",
+                        "id",
+                        "url",
+                        "key",
+                        "service",
+                        "datacenter",
+                        "source_cluster",
+                        "pod",
+                        "name",
+                        "kind",
+                    )
+                    if key in args
+                },
             }
             if isinstance(args.get("files"), list):
                 source["files"] = [

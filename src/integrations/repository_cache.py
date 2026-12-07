@@ -164,7 +164,7 @@ class RepositoryCache:
             finally:
                 fcntl.flock(lock, fcntl.LOCK_UN)
 
-    def _run(
+    def _run(  # noqa: C901 - coordinates repository cache loading and fallback
         self,
         repo: str,
         *args: str,

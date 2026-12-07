@@ -56,6 +56,26 @@ state, cache response status and caller identity/permission outcome. Use EKS for
 live workloads, images and mounted configuration references; Harness for pipeline
 failures/history. Repository evidence is not a live DB query or Retool session.
 
+For live API shape questions, use the read-only `layout_service_*` API tools to
+read the LS serving API directly when `LAYOUT_SERVICE_BASE_URL` is configured.
+Matching `layout_service_nginx_*` tools read the same path and request context
+through the LS NGINX proxy/cache when `LAYOUT_SERVICE_NGINX_BASE_URL` is
+configured. Use both with identical parameters to compare origin output with the
+response PComp's upstream proxy path would return. A mismatch is evidence of a
+layer-specific difference; it does not by itself identify cache TTL as the cause.
+The paired tools include HTTP status and selected response headers such as
+`X-HS-Layout-Cache-Status`, `Age`, `ETag`, and `Last-Modified` where present.
+
+PComp may also serve data from in-process commons caches before making an NGINX
+request. Therefore, the NGINX tool shows the proxy response on a request reaching
+that layer; it cannot prove which previously cached value an individual PComp pod
+is currently using. These tools return LS output, not PComp's final response after
+data fetching and binding. If a tool reports a missing base URL or access failure,
+report that as a gap; do not substitute a checked-in example as a live response.
+Supply the relevant platform/country/proto/cohort context when matching a PComp
+serving request, and identify whether the v2 or Rule Engine v3 path is in use
+before comparing results.
+
 Reviewed source on 2026-11-10. These references intentionally describe coexistence
 and migration boundaries so changes to LS revamp or DBs can be rechecked without
 treating a roadmap or an older README as the deployed implementation.

@@ -104,7 +104,10 @@ class LearningWorkflowTests(unittest.TestCase):
                 evidence_tools=set(),
                 shared_findings=findings,
             )
-            self.assertEqual(review.call_args.args[-1][0]["finding"], "Candidate")
+            self.assertEqual(
+                review.call_args.kwargs["shared_findings"][0]["finding"],
+                "Candidate",
+            )
             submit.assert_called_once()
 
     def test_review_prompt_includes_candidates_and_requires_source_support(self):
@@ -140,9 +143,14 @@ class LearningWorkflowTests(unittest.TestCase):
             )
         prompt = captured["args"][1]
         self.assertIn("PComp loader drains plugin generations", prompt)
-        self.assertIn("never cite the pad summary as proof", prompt)
+        self.assertIn(
+            "Shared findings below are navigation summaries, not evidence; do not cite them as proof.",
+            prompt,
+        )
         self.assertIn("when_to_use reusable across investigations", prompt)
-        self.assertIn("call save_learning for at least one concise candidate", prompt)
+        self.assertIn(
+            "If no reusable domain fact is supported, do not save anything.", prompt
+        )
 
     def test_orchestrator_hands_completed_shared_findings_to_learning_review(self):
         orchestrator = OrchestratorAgent.__new__(OrchestratorAgent)

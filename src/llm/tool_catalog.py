@@ -1,6 +1,7 @@
 """Request-scoped discovery/activation without sending the full schema catalogue."""
 
 import json
+import logging
 import re
 
 from pydantic import BaseModel, Field
@@ -12,6 +13,8 @@ from src.agents.tool_selection import (
 )
 from src.agents.tools.tool_def import ToolDef
 from src.llm.run_context import current_request_context
+
+logger = logging.getLogger(__name__)
 
 
 class DiscoverToolsInput(BaseModel):
@@ -32,7 +35,11 @@ class DiscoverToolsInput(BaseModel):
 
 
 def create_tool_catalog(tools: list[ToolDef], scope: str) -> ToolDef:
-    catalog = {tool.name: tool for tool in tools if tool.shared_read or tool.needs_discovery(scope)}
+    catalog = {
+        tool.name: tool
+        for tool in tools
+        if tool.shared_read or tool.needs_discovery(scope)
+    }
     page_size = 6
     stop_words = {
         "a",
@@ -103,7 +110,8 @@ def create_tool_catalog(tools: list[ToolDef], scope: str) -> ToolDef:
         matches.sort(
             key=lambda item: (
                 -relevance(item["name"], permitted[item["name"]]),
-                scope.removeprefix("knowledge:") not in permitted[item["name"]].agent_roles,
+                scope.removeprefix("knowledge:")
+                not in permitted[item["name"]].agent_roles,
                 item["name"],
             )
         )
@@ -123,10 +131,39 @@ def create_tool_catalog(tools: list[ToolDef], scope: str) -> ToolDef:
         # its own bound tool set and access checks in to_function_tool.
         state.setdefault("_mcp_activated_tools", set()).update(activate)
         state["_mcp_activated_tools"].update(auto_activate)
+        # The model sees the discovery result before its next turn, when these
+        # schemas are available. Attach guidance only for tools activated for
+        # that turn so browsing unrelated catalogue pages stays inexpensive.
+        activated = sorted(set(activate) | set(auto_activate))
+        guidance_store = state.get("_tool_guidance")
+        tool_guidance = []
+        if guidance_store is not None:
+            for name in activated:
+                provider = mcp_provider_for_tool(name) or "local"
+                try:
+                    guidance = guidance_store.guidance_for(
+                        provider, name, catalog[name]
+                    )
+                except Exception:
+                    logger.exception(
+                        "[tool_guidance] could not load discovered tool guidance for %s/%s",
+                        provider,
+                        name,
+                    )
+                    continue
+                if guidance:
+                    tool_guidance.append(
+                        {
+                            "provider": provider,
+                            "tool": name,
+                            "guidance": guidance[:600],
+                        }
+                    )
         return json.dumps(
             {
-                "activated": sorted(set(activate) | set(auto_activate)),
+                "activated": activated,
                 "tools": page,
+                "tool_guidance": tool_guidance,
                 "total": len(matches),
                 "next_offset": end if end < len(matches) else None,
                 "note": (
