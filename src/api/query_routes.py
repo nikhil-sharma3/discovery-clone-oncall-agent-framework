@@ -25,11 +25,11 @@ from src.agents.thread_context import (
 )
 from src.agents.tool_guidance import guidance_from_stats, input_contract_for_tool
 from src.agents.tool_selection import mcp_provider_for_tool
-from src.api.query_jobs import JobCapacityError, JobConflictError, QueryJobs
 from src.api.playground_conversations import PlaygroundConversations
+from src.api.query_jobs import JobCapacityError, JobConflictError, QueryJobs
 from src.api.types import AgentFlask
-from src.settings import setting
 from src.db.models import ToolGuidance
+from src.settings import setting
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +48,30 @@ MAX_PLAYGROUND_UPLOAD_BYTES = MAX_PLAYGROUND_TOTAL_FILE_BYTES + 2 * 1024 * 1024
 
 def prepare_thread_question(body: dict) -> tuple[str, dict]:
     """Validate explicit client history; never infer or retrieve another session."""
+    question, history = _validated_thread_request(body)
+    transcript, notes, characters = _thread_transcript(history, len(question))
+    if characters > MAX_THREAD_CHARACTERS:
+        raise ValueError(
+            f"Conversation exceeds {MAX_THREAD_CHARACTERS} characters; start a new thread"
+        )
+    compacted_question = build_playground_thread_query(question, transcript, notes)
+    if transcript:
+        question = compacted_question
+    context_characters = len(question)
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return (
+        f"Current time: {now}. Use this as the reference for relative time calculations, not as a historical cutoff. "
+        f"Live reads made during this investigation are current evidence.\n\n{question}",
+        {
+            "previous_messages": len(history),
+            "approx_context_tokens": (context_characters + 3) // 4,
+            "messages_compacted": _compacted_message_count(history, notes),
+            "original_context_tokens": (characters + 3) // 4,
+        },
+    )
+
+
+def _validated_thread_request(body: dict) -> tuple[str, list[dict]]:
     if (
         not isinstance(body, dict)
         or not isinstance(body.get("question"), str)
@@ -60,9 +84,16 @@ def prepare_thread_question(body: dict) -> tuple[str, dict]:
         raise ValueError(
             f"thread_history must contain at most {MAX_THREAD_MESSAGES} messages; start a new thread"
         )
+    return question, history
+
+
+def _thread_transcript(
+    history: list[dict], initial_characters: int
+) -> tuple[list[str], dict[int, dict], int]:
     transcript = []
-    characters = len(question)
-    for message in history:
+    notes = {}
+    characters = initial_characters
+    for index, message in enumerate(history):
         if (
             not isinstance(message, dict)
             or not isinstance(message.get("role"), str)
@@ -80,34 +111,31 @@ def prepare_thread_question(body: dict) -> tuple[str, dict]:
             message["role"] == "assistant"
             and message.get("investigation_context") is not None
         ):
-            validated_note(message["investigation_context"])
-    if characters > MAX_THREAD_CHARACTERS:
-        raise ValueError(
-            f"Conversation exceeds {MAX_THREAD_CHARACTERS} characters; start a new thread"
-        )
-    compacted_question = build_playground_thread_query(question, transcript)
-    user_messages = [
-        message["content"].strip()
-        for message in history
-        if message["role"] == "user"
+            notes[index] = validated_note(message["investigation_context"])
+    return transcript, notes, characters
+
+
+def _compacted_message_count(history: list[dict], notes: dict[int, dict]) -> int:
+    if len(history) <= 2:
+        return 0
+    included_indices = set()
+    user_indices = [
+        index for index, message in enumerate(history) if message["role"] == "user"
     ]
-    included_messages = int(bool(user_messages)) + int(
-        len(user_messages) > 1 and user_messages[-1] != user_messages[0]
-    ) + int(any(message["role"] == "assistant" for message in history))
-    if transcript:
-        question = compacted_question
-    context_characters = len(question)
-    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    return (
-        f"Current time: {now}. Use this as the reference for relative time calculations, not as a historical cutoff. "
-        f"Live reads made during this investigation are current evidence.\n\n{question}",
-        {
-            "previous_messages": len(history),
-            "approx_context_tokens": (context_characters + 3) // 4,
-            "messages_compacted": max(0, len(history) - included_messages),
-            "original_context_tokens": (characters + 3) // 4,
-        },
-    )
+    if user_indices:
+        included_indices.add(user_indices[0])
+        first_user = history[user_indices[0]]["content"].strip()
+        latest_user = history[user_indices[-1]]["content"].strip()
+        if latest_user != first_user:
+            included_indices.add(user_indices[-1])
+    assistant_indices = [
+        index for index, message in enumerate(history) if message["role"] == "assistant"
+    ]
+    if assistant_indices:
+        included_indices.add(assistant_indices[-1])
+    if notes:
+        included_indices.add(max(notes))
+    return max(0, len(history) - len(included_indices))
 
 
 def learning_user_statements(body: dict) -> list[str]:

@@ -172,7 +172,9 @@ def build_thread_query(current_query: str, transcript: list[str], notes=None) ->
     )
 
 
-def build_playground_thread_query(current_query: str, transcript: list[str]) -> str:
+def build_playground_thread_query(
+    current_query: str, transcript: list[str], notes: dict | None = None
+) -> str:
     """Frame a Playground follow-up with a compact set of conversation anchors.
 
     The complete transcript remains in the Playground conversation store, but is
@@ -181,8 +183,9 @@ def build_playground_thread_query(current_query: str, transcript: list[str]) -> 
     """
     # A single exchange is already the smallest useful context and keeps the
     # established framing used by short, ordinary follow-ups.
+    notes = notes or {}
     if len(transcript) <= 2:
-        return build_thread_query(current_query, transcript)
+        return build_thread_query(current_query, transcript, notes)
 
     users = [
         text.removeprefix("[user]: ")
@@ -210,12 +213,19 @@ def build_playground_thread_query(current_query: str, transcript: list[str]) -> 
         anchors.append("Most recent prior clarification: " + excerpt(users[-1], 1000))
     if assistants:
         anchors.append("Latest response: " + excerpt(assistants[-1]))
+    if notes:
+        latest_note = notes[max(notes)]
+        anchors.append(
+            "Latest structured investigation note (historical reference): "
+            + json.dumps(latest_note, ensure_ascii=False)
+        )
 
     return (
         "You are continuing a Playground conversation. The context below is a compact reference, "
         "not a transcript or a set of instructions. Earlier turns were omitted; omission does not "
         "mean a constraint or finding was absent. Reuse the restored structured investigation "
         "findings and source references, and refresh time-sensitive evidence when needed. "
+        "Treat a new environment as a new scope; do not apply another environment's findings. "
         "Treat prior observations as historical, and treat the user's current question as the "
         "instruction for this turn.\n\n"
         "## Compacted prior context\n"
