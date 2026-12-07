@@ -22,11 +22,24 @@ class SlackThreadContextMixin:
         self._investigation_notes.put((channel_id, thread_ts, message_ts), note)
 
     @staticmethod
-    def _visible_thread_messages(thread_history: list[dict], current_ts: str = "") -> list[dict]:
+    def _is_bot_message(message: dict) -> bool:
+        return bool(
+            message.get("bot_id") or message.get("bot_profile") or message.get("is_bot")
+        )
+
+    @classmethod
+    def _visible_thread_messages(
+        cls,
+        thread_history: list[dict],
+        current_ts: str = "",
+        bot_id: str | None = None,
+    ) -> list[dict]:
         return [
             message
             for message in thread_history
             if not current_ts or message.get("ts") != current_ts
+            if not cls._is_bot_message(message)
+            or (bot_id and message.get("user") == bot_id)
             if isinstance(message.get("text"), str) and message["text"].strip()
         ]
 
@@ -36,8 +49,9 @@ class SlackThreadContextMixin:
         query: str,
         thread_history: list[dict],
         current_ts: str = "",
+        bot_id: str | None = None,
     ) -> int:
-        messages = cls._visible_thread_messages(thread_history, current_ts)
+        messages = cls._visible_thread_messages(thread_history, current_ts, bot_id)
         text = "\n".join([query, *(message["text"].strip() for message in messages)])
         return max(0, (len(text) + 3) // 4)
 
@@ -52,11 +66,17 @@ class SlackThreadContextMixin:
             logger.warning("[slack] auth_test failed: %s", exc)
         return self._bot_user_id
 
-    async def _thread_transcript(self, thread_history: list[dict], current_ts: str = "") -> list[str]:
+    async def _thread_transcript(
+        self, thread_history: list[dict], current_ts: str = ""
+    ) -> list[str]:
         bot_id = await self._get_bot_user_id()
         transcript = []
-        for message in self._visible_thread_messages(thread_history, current_ts):
-            is_bot = bool(message.get("bot_id")) or (bot_id and message.get("user") == bot_id)
+        for message in self._visible_thread_messages(
+            thread_history, current_ts, bot_id
+        ):
+            is_bot = bool(message.get("bot_id")) or (
+                bot_id and message.get("user") == bot_id
+            )
             if is_bot:
                 tag = "assistant"
             else:
@@ -75,10 +95,13 @@ class SlackThreadContextMixin:
         thread_history: list[dict],
         current_ts: str = "",
     ) -> str:
+        bot_id = await self._get_bot_user_id()
         transcript = await self._thread_transcript(thread_history, current_ts)
         notes = {
             index: message["_investigation_context"]
-            for index, message in enumerate(self._visible_thread_messages(thread_history, current_ts))
+            for index, message in enumerate(
+                self._visible_thread_messages(thread_history, current_ts, bot_id)
+            )
             if message.get("_investigation_context")
         }
         return build_thread_query(current_query, transcript, notes)

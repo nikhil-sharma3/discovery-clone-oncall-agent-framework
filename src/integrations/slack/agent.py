@@ -22,7 +22,11 @@ def _thread_attachment_context(
     file_names: dict[str, str] = {}
     messages = [*thread_history, {"files": files or [], "user": user_id}]
     for message in messages:
-        if message.get("bot_id") or (bot_id and message.get("user") == bot_id):
+        if (
+            message.get("bot_id")
+            or message.get("bot_profile")
+            or (bot_id and message.get("user") == bot_id)
+        ):
             continue
         for file in message.get("files", []) or []:
             if not isinstance(file, dict):
@@ -137,7 +141,9 @@ class SlackAgentMixin:
         bot_id = await self._get_bot_user_id() if thread_history else None
         user_statements = [
             message["text"].strip()
-            for message in self._visible_thread_messages(thread_history, current_ts)
+            for message in self._visible_thread_messages(
+                thread_history, current_ts, bot_id
+            )
             if not message.get("bot_id")
             and not (bot_id and message.get("user") == bot_id)
         ]
@@ -147,7 +153,7 @@ class SlackAgentMixin:
 
         if show_context_status:
             context_tokens = self._estimate_thread_context_tokens(
-                query, thread_history, current_ts
+                query, thread_history, current_ts, bot_id
             )
             await self._set_assistant_status(
                 channel_id,

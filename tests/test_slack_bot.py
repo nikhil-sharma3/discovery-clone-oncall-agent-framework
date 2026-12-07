@@ -50,6 +50,34 @@ class SlackBotTests(unittest.IsolatedAsyncioTestCase):
         bot._process_user_query.assert_awaited_once()
         self.assertEqual(bot._process_user_query.call_args.kwargs["user_id"], "UBOT_OTHER")
 
+    async def test_repeated_bot_request_in_one_thread_is_processed_only_once(self):
+        bot = client()
+        with patch(
+            "src.integrations.slack.events.time.monotonic",
+            side_effect=[0, 1, 601, 602, 603],
+        ):
+            await bot._handle_app_mention(
+                mention(user="UBOT_OTHER", bot_id="BOTHER", thread_ts="99.0")
+            )
+            await bot._handle_app_mention(
+                mention(
+                    user="UBOT_OTHER",
+                    bot_id="BOTHER",
+                    ts="100.2",
+                    thread_ts="99.0",
+                )
+            )
+            self.assertEqual(bot._process_user_query.await_count, 1)
+            await bot._handle_app_mention(
+                mention(
+                    user="UBOT_OTHER",
+                    bot_id="BOTHER",
+                    ts="100.3",
+                    thread_ts="99.1",
+                )
+            )
+        self.assertEqual(bot._process_user_query.await_count, 2)
+
     async def test_duplicate_deliveries_do_not_start_duplicate_investigations(self):
         bot = client()
         await asyncio.gather(*[bot._handle_app_mention(mention()) for _ in range(5)])
@@ -162,6 +190,32 @@ class SlackBotTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("*Enabled*", posted["text"])
         self.assertNotIn("metadata", posted)
         bot._post_feedback_prompt.assert_awaited_once_with("CONE", "99", "query-id")
+
+    async def test_thread_context_ignores_other_bots_but_keeps_our_replies(self):
+        bot = client()
+        bot._resolve_user_display = AsyncMock(return_value="Alice")
+        history = [
+            {
+                "ts": "99.1",
+                "user": "UBOT_OTHER",
+                "bot_id": "BOTHER",
+                "text": "Repeated bot request",
+            },
+            {
+                "ts": "99.2",
+                "user": "UBOT",
+                "bot_id": "BSELF",
+                "text": "Our answer",
+            },
+            {"ts": "99.3", "user": "UALICE", "text": "Use deployment 123"},
+        ]
+
+        transcript = await bot._thread_transcript(history)
+
+        self.assertEqual(len(transcript), 2)
+        self.assertIn("[assistant]: Our answer", transcript)
+        self.assertIn("[user:Alice]: Use deployment 123", transcript)
+        self.assertNotIn("Repeated bot request", "\n".join(transcript))
 
     async def test_dedup_window_expires_without_an_unbounded_cache(self):
         bot = client()

@@ -1,12 +1,15 @@
 # pyright: reportAttributeAccessIssue=false
 
+import hashlib
 import logging
 import re
 import time
+from collections import OrderedDict
 
 from slack_sdk.socket_mode.request import SocketModeRequest
 
 logger = logging.getLogger(__name__)
+_BOT_REQUEST_DEDUP_TTL_SECONDS = 24 * 60 * 60
 
 
 def _mention_query(event: dict, bot_id: str, files: list[dict]) -> str | None:
@@ -26,10 +29,17 @@ class SlackEventsMixin:
     def _channel_enabled(self, channel_id: str) -> bool:
         return channel_id not in self.slack_cfg.denied_channel_ids
 
-    def _claim_message(self, channel_id: str, timestamp: str) -> bool:
+    def _claim_message(
+        self,
+        channel_id: str,
+        timestamp: str,
+        *,
+        ttl: float = 600,
+        cache: OrderedDict | None = None,
+    ) -> bool:
         now = time.monotonic()
-        seen = self._seen_messages
-        while seen and (now - next(iter(seen.values())) > 600 or len(seen) >= 10000):
+        seen = cache if cache is not None else self._seen_messages
+        while seen and (now - next(iter(seen.values())) > ttl or len(seen) >= 10000):
             seen.popitem(last=False)
         key = (channel_id, timestamp)
         if key in seen:
@@ -38,6 +48,18 @@ class SlackEventsMixin:
         # one investigation. Different replies in a thread have different ts.
         seen[key] = now
         return True
+
+    def _claim_bot_request(
+        self, channel_id: str, thread_ts: str, user_id: str, query: str
+    ) -> bool:
+        if not hasattr(self, "_seen_bot_requests"):
+            self._seen_bot_requests = OrderedDict()
+        return self._claim_message(
+            channel_id,
+            _bot_request_key(thread_ts, user_id, query),
+            ttl=_BOT_REQUEST_DEDUP_TTL_SECONDS,
+            cache=self._seen_bot_requests,
+        )
 
     async def _handle_event(self, req: SocketModeRequest) -> None:
         event = (req.payload or {}).get("event", {})
@@ -73,6 +95,15 @@ class SlackEventsMixin:
         query = _mention_query(event, bot_id, files)
         if query is None:
             return
+        if event.get("bot_id") or event.get("bot_profile"):
+            if not self._claim_bot_request(channel_id, thread_ts, user_id, query):
+                logger.info(
+                    "[slack] ignored repeated bot request channel=%s thread=%s user=%s",
+                    channel_id,
+                    thread_ts,
+                    user_id,
+                )
+                return
         if not self._claim_message(channel_id, current_ts):
             return
         await self._add_reaction(channel_id, current_ts, "acknowledge")
@@ -85,3 +116,9 @@ class SlackEventsMixin:
             is_thread_reply=bool(event.get("thread_ts")),
             files=files,
         )
+
+
+def _bot_request_key(thread_ts: str, user_id: str, query: str) -> str:
+    normalized = " ".join(query.casefold().split())
+    fingerprint = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+    return f"bot-request:{thread_ts}:{user_id}:{fingerprint}"
