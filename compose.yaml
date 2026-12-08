@@ -80,7 +80,7 @@ services:
     - repository-cache:/app/repository-cache
     - ./configs/default.yaml:/app/configs/default.yaml:ro,z
     tmpfs:
-    - /work:rw,noexec,nosuid,nodev,size=64m,mode=0700
+    - /work:rw,noexec,nosuid,nodev,size=600m,mode=0700
 volumes:
   postgres-data: null
   repository-cache: null

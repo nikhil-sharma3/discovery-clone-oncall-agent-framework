@@ -16,11 +16,12 @@ from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any
 
-MAX_BODY_BYTES = 28 * 1024 * 1024
+MAX_BODY_BYTES = 680 * 1024 * 1024
 MAX_CODE_BYTES = 64 * 1024
-MAX_FILE_BYTES = 5 * 1024 * 1024
+MAX_FILE_BYTES = 500 * 1024 * 1024
+MAX_TOTAL_FILE_BYTES = 500 * 1024 * 1024
 MAX_OUTPUT_BYTES = 64 * 1024
-MAX_RUNTIME_SECONDS = 15
+MAX_RUNTIME_SECONDS = 120
 MAX_FILES = 12
 SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
 
@@ -48,10 +49,10 @@ def _execute(request: dict[str, Any]) -> dict[str, Any]:
             except (ValueError, TypeError):
                 return {"error": f"Input file {safe_name!r} was not valid base64."}
             if len(raw) > MAX_FILE_BYTES:
-                return {"error": f"Input file {safe_name!r} exceeds the 5 MiB limit."}
+                return {"error": f"Input file {safe_name!r} exceeds the 500 MiB limit."}
             total_bytes += len(raw)
-            if total_bytes > 20 * 1024 * 1024:
-                return {"error": "Input files exceed the 20 MiB total limit."}
+            if total_bytes > MAX_TOTAL_FILE_BYTES:
+                return {"error": "Input files exceed the 500 MiB total limit."}
             (workdir / safe_name).write_bytes(raw)
 
         with tempfile.TemporaryDirectory(

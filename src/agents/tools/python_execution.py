@@ -14,8 +14,8 @@ from pydantic import BaseModel, Field
 from src.agents.tools.tool_def import ToolDef
 from src.llm.run_context import current_request_context
 
-_MAX_FILE_BYTES = 5 * 1024 * 1024
-_MAX_TOTAL_FILE_BYTES = 20 * 1024 * 1024
+_MAX_FILE_BYTES = 500 * 1024 * 1024
+_MAX_TOTAL_FILE_BYTES = 500 * 1024 * 1024
 _FILE_REF = re.compile(r"\[mcp-content-for-model:([a-f0-9]{24})\]")
 _SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
 
@@ -70,11 +70,11 @@ def _encode_selected_files(
             )
         if len(raw) > _MAX_FILE_BYTES:
             return None, (
-                f"Error: Attachment {requested_name!r} exceeds the 5 MiB per-file limit."
+                f"Error: Attachment {requested_name!r} exceeds the 500 MiB per-file limit."
             )
         total_bytes += len(raw)
         if total_bytes > _MAX_TOTAL_FILE_BYTES:
-            return None, "Error: Selected attachments exceed the 20 MiB total limit."
+            return None, "Error: Selected attachments exceed the 500 MiB total limit."
         safe_name = _SAFE_NAME.sub("_", os.path.basename(requested_name))
         safe_name = safe_name.strip("._")[:120] or "attachment.bin"
         inputs[safe_name] = base64.b64encode(raw).decode("ascii")
@@ -86,7 +86,7 @@ def _invoke_worker(endpoint: str, code: str, inputs: dict[str, str]) -> str:
         response = requests.post(
             endpoint,
             json={"code": code, "files": inputs},
-            timeout=(2, 22),
+            timeout=(10, 180),
         )
         response.raise_for_status()
         payload = response.json()

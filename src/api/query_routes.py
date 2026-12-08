@@ -41,7 +41,7 @@ _EMPTY_TOKEN_USAGE = {
 MAX_THREAD_MESSAGES = 80
 MAX_THREAD_CHARACTERS = 120_000
 MAX_PLAYGROUND_FILE_COUNT = 5
-MAX_PLAYGROUND_TOTAL_FILE_BYTES = 250 * 1024 * 1024
+MAX_PLAYGROUND_TOTAL_FILE_BYTES = 500 * 1024 * 1024
 MAX_PLAYGROUND_FILE_BYTES = MAX_PLAYGROUND_TOTAL_FILE_BYTES
 MAX_PLAYGROUND_UPLOAD_BYTES = MAX_PLAYGROUND_TOTAL_FILE_BYTES + 2 * 1024 * 1024
 
@@ -210,7 +210,7 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
 
     @app.errorhandler(413)
     def upload_too_large(_error):
-        return jsonify({"error": "Uploads must total 250 MB or less."}), 413
+        return jsonify({"error": "Uploads must total 500 MB or less."}), 413
 
     services = app.services
     jobs = QueryJobs(
@@ -312,7 +312,7 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
                 request.content_length
                 and request.content_length > MAX_PLAYGROUND_UPLOAD_BYTES
             ):
-                return jsonify({"error": "Uploads must total 250 MB or less."}), 413
+                return jsonify({"error": "Uploads must total 500 MB or less."}), 413
             try:
                 body = {
                     "question": request.form.get("question", ""),
@@ -340,12 +340,12 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
                 if len(data) > MAX_PLAYGROUND_FILE_BYTES:
                     return jsonify(
                         {
-                            "error": f"{filename} is larger than the 250 MB per-file limit."
+                            "error": f"{filename} is larger than the 500 MB per-file limit."
                         }
                     ), 413
                 total_size += len(data)
                 if total_size > MAX_PLAYGROUND_TOTAL_FILE_BYTES:
-                    return jsonify({"error": "Uploads must total 250 MB or less."}), 413
+                    return jsonify({"error": "Uploads must total 500 MB or less."}), 413
                 mime_type = (
                     upload.mimetype
                     or mimetypes.guess_type(filename)[0]

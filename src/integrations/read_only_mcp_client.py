@@ -528,8 +528,8 @@ def _validate_scope(  # noqa: C901
 
 
 _MCP_CONTENT_REF_PREFIX = "\n[mcp-content-for-model:"
-_MAX_MCP_ATTACHMENT_BYTES = 10 * 1024 * 1024
-_MAX_REQUEST_ATTACHMENT_BYTES = 250 * 1024 * 1024
+_MAX_MCP_ATTACHMENT_BYTES = 500 * 1024 * 1024
+_MAX_REQUEST_ATTACHMENT_BYTES = 500 * 1024 * 1024
 _PIL_FORMAT_MIME_TYPES = {
     "PNG": "image/png",
     "JPEG": "image/jpeg",
@@ -860,7 +860,7 @@ def _store_mcp_content(
         image_id not in store
         and current_size + len(raw) > _MAX_REQUEST_ATTACHMENT_BYTES
     ):
-        return "[MCP attachment omitted: this request has reached its 250 MB attachment-data limit]"
+        return "[MCP attachment omitted: this request has reached its 500 MiB attachment-data limit]"
     mime_type = mime_type or "application/octet-stream"
     suffix = mimetypes.guess_extension(mime_type) or ".bin"
     store[image_id] = {
@@ -901,7 +901,7 @@ def _convert_charles_session(raw: bytes) -> tuple[bytes, str]:
             if target.stat().st_size > _MAX_MCP_ATTACHMENT_BYTES:
                 return (
                     b"",
-                    "[Converted CHLS session omitted: XML exceeds the 10 MB attachment limit]",
+                    "[Converted CHLS session omitted: XML exceeds the 500 MiB attachment limit]",
                 )
             converted = target.read_bytes()
             if not converted:
@@ -1259,7 +1259,7 @@ def _compact_charles_xml(raw: bytes) -> bytes:  # noqa: C901
 
 def _decode_mcp_attachment(data: str) -> tuple[bytes, str]:
     if len(data) > ((_MAX_MCP_ATTACHMENT_BYTES + 2) // 3) * 4:
-        return b"", "[MCP attachment omitted: encoded size exceeds the 10 MB limit]"
+        return b"", "[MCP attachment omitted: encoded size exceeds the 500 MiB limit]"
     try:
         raw = base64.b64decode(data, validate=True)
     except (binascii.Error, ValueError):
@@ -1267,7 +1267,7 @@ def _decode_mcp_attachment(data: str) -> tuple[bytes, str]:
     if not raw or len(raw) > _MAX_MCP_ATTACHMENT_BYTES:
         return (
             b"",
-            f"[MCP attachment omitted: decoded size {len(raw)} bytes exceeds the 10 MB limit]",
+            f"[MCP attachment omitted: decoded size {len(raw)} bytes exceeds the 500 MiB limit]",
         )
     return raw, ""
 
@@ -1279,7 +1279,7 @@ def _normalize_mcp_image(raw: bytes, mime_type: str) -> tuple[str, bytes, str]:
         logger.info("Could not normalize MCP image attachment (%s)", type(exc).__name__)
         return mime_type, raw, "image could not be decoded"
     if len(normalized) > _MAX_MCP_ATTACHMENT_BYTES:
-        return mime_type, raw, "normalized image exceeds the 10 MB limit"
+        return mime_type, raw, "normalized image exceeds the 500 MiB limit"
     return normalized_mime, normalized, ""
 
 
