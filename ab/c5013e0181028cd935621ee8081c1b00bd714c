@@ -1,0 +1,26 @@
+src/api/query_routes.py
+  s_d40a2ace22dd5d::t_d899a3731d7c6b 238
+src/services/persistence_maintenance.py
+  s_d40a2ace22dd5d::t_d899a3731d7c6b 8
+src/api/playground_uploads.py
+  s_d40a2ace22dd5d::t_5f9927cbf1305b 1,5,8,15,20,22,28,102-105,107,117,123,125-141,150-159,163-183,186,190-212,217-229,233,240-255,263-282,288-306,310-316,318-321,323-326,328-334,338-341,345-350,355,359-362,364,366-372,376-380,382-385,389-391,397-409
+  s_d40a2ace22dd5d::t_0187875735a0bd 120,160-162,213-214,256-258,260,307-308,317,336,342-344,351-353,373-374,386-388,392-396
+README.md
+  s_d40a2ace22dd5d::t_d899a3731d7c6b 77
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "abc5013e0181028cd935621ee8081c1b00bd714c",
+  "prompts": {},
+  "sessions": {
+    "s_d40a2ace22dd5d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2426e-466d-7f72-83ba-c3706f7b1ab5",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
