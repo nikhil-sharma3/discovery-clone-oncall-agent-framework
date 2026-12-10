@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import logging
 import re
-import asyncio
 from collections import defaultdict
 from typing import Any
 
@@ -11,7 +10,7 @@ from agents import Runner
 from src.agents.investigation import failed_call
 from src.integrations.repository_sessions import close_repository_session
 from src.llm.agent_audit_hooks import LLMUsageAuditHooks
-from src.llm.async_runner import submit_async
+from src.llm.async_runner import run_async, submit_async
 from src.llm.evidence_compaction import (
     clear_request_evidence_cache,
     compact_model_input,
@@ -405,7 +404,7 @@ def review_historical_investigation(
     save_tool_agent = knowledge_agent.clone(
         tools=[tool for tool in knowledge_agent.tools if tool.name == "save_learning"]
     )
-    return asyncio.run(
+    return run_async(
         _review_learning(
             save_tool_agent,
             agent_role,
