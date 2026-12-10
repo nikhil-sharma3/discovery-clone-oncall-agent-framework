@@ -1,0 +1,21 @@
+Dockerfile.local
+  s_d40a2ace22dd5d::t_43529460e3379e 33-35
+requirements.txt
+  s_d40a2ace22dd5d::t_0faa04e62b7da1 20
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "13f72f70ef3e8a0f9f1851b2c720fa34031a89af",
+  "prompts": {},
+  "sessions": {
+    "s_d40a2ace22dd5d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2426e-466d-7f72-83ba-c3706f7b1ab5",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
