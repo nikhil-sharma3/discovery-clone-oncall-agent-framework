@@ -75,6 +75,7 @@ class OrchestratorAgent:
         progress_callback: ProgressCallback | None = None,
         user_statements: list[str] | None = None,
         user_attachments: list[dict[str, Any]] | None = None,
+        user_attachment_paths: list[dict[str, Any]] | None = None,
         prior_findings: list[dict[str, Any]] | None = None,
     ) -> QueryResult:
         """Process a query with an isolated tracker when the caller has none.
@@ -91,6 +92,7 @@ class OrchestratorAgent:
                     progress_callback=progress_callback,
                     user_statements=user_statements,
                     user_attachments=user_attachments,
+                    user_attachment_paths=user_attachment_paths,
                     prior_findings=prior_findings,
                 )
                 return result
@@ -129,6 +131,7 @@ class OrchestratorAgent:
         progress_callback: ProgressCallback | None = None,
         user_statements: list[str] | None = None,
         user_attachments: list[dict[str, Any]] | None = None,
+        user_attachment_paths: list[dict[str, Any]] | None = None,
         prior_findings: list[dict[str, Any]] | None = None,
     ) -> QueryResult:
         content_outputs: dict[str, dict[str, str]] = {}
@@ -158,11 +161,28 @@ class OrchestratorAgent:
                         "reference": stored,
                     }
                 )
+        local_attachments: dict[str, dict[str, Any]] = {}
+        for item in user_attachment_paths or []:
+            filename = str(item.get("filename") or "slack-attachment.har")
+            if not str(filename).lower().endswith(".har"):
+                continue
+            local_attachments[filename] = {
+                "path": str(item["path"]),
+                "mime_type": str(item.get("mime_type") or "application/json"),
+                "size": int(item.get("size") or 0),
+            }
+            attachment_entries.append(
+                {
+                    "filename": filename,
+                    "mime_type": local_attachments[filename]["mime_type"],
+                    "reference": "[request-local HAR; analyze_har_attachments reads it locally]",
+                }
+            )
         if attachment_entries:
             names = ", ".join(item["filename"] for item in attachment_entries)
             query = (
                 f"{query}\n\nFiles attached to this request: {names}. "
-                "Read them when they are relevant to the investigation."
+                "Use local attachment analysis tools when relevant; do not copy raw file contents into the model context."
             )
         ctx = AgentContext(
             query=query or "",
@@ -185,6 +205,7 @@ class OrchestratorAgent:
                 "_investigation_max_input_tokens": self._config.investigation_max_input_tokens,
                 "_playground_attachments": attachment_entries,
                 "_mcp_content_outputs": content_outputs,
+                "_local_attachments": local_attachments,
             },
             progress_callback=progress_callback,
         )
@@ -496,6 +517,7 @@ class OrchestratorAgent:
         content = ctx.request_state.pop("_mcp_content_outputs", None)
         if isinstance(content, dict):
             content.clear()
+        ctx.request_state.pop("_local_attachments", None)
 
     @staticmethod
     def _token_usage() -> dict[str, Any]:

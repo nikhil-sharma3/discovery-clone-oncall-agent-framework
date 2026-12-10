@@ -138,10 +138,11 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
         learning_id = payload["learning_id"]
         try:
             learning = memory_db.get_learning_for_refinement(learning_id)
-            if learning is None or learning["status"] != "pending":
+            if learning is None or learning["status"] not in {"pending", "approved"}:
                 return {
-                    "error": "This pending learning is no longer available for discussion."
+                    "error": "This learning is no longer available for discussion."
                 }
+            original_status = learning["status"]
             result = app.services.agent.refine_learning(
                 learning,
                 payload["messages"],
@@ -163,7 +164,29 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
                 proposal=result.get("proposal"),
             )
             updated = memory_db.get_learning_for_refinement(learning_id)
-            return {"revision": revision, **updated["refinement"]}
+            auto_applied = False
+            auto_apply_error = None
+            if (
+                original_status == "approved"
+                and updated["status"] == "approved"
+                and result.get("proposal") is not None
+            ):
+                try:
+                    applied = memory_db.apply_learning_refinement(
+                        learning_id,
+                        expected_revision=revision,
+                        proposal_id=f"r{revision}",
+                    )
+                    auto_applied = applied is not None
+                except (LearningRevisionConflict, ExistingLearning, ValueError) as error:
+                    auto_apply_error = str(error)
+            updated = memory_db.get_learning_for_refinement(learning_id)
+            return {
+                "revision": updated["refinement"]["revision"],
+                "auto_applied": auto_applied,
+                "auto_apply_error": auto_apply_error,
+                **updated["refinement"],
+            }
         except (LearningRevisionConflict, LookupError, ValueError) as error:
             return {"error": f"{error} (request ID: {job_id})"}
         except Exception:
@@ -431,8 +454,8 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
             learning = memory_db.get_learning_for_refinement(learning_id)
             if learning is None:
                 return jsonify({"error": f"Learning not found: {learning_id}"}), 404
-            if learning["status"] != "pending":
-                return jsonify({"error": "Only pending learnings can be refined."}), 409
+            if learning["status"] not in {"pending", "approved"}:
+                return jsonify({"error": "Only pending or approved learnings can be refined."}), 409
             estimate_text = message + "".join(
                 str(item.get("content") or "")
                 for item in learning["refinement"]["messages"]
@@ -507,7 +530,7 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
             return (
                 jsonify(
                     {
-                        "error": "CORE could not complete the refinement. Your pending learning is unchanged."
+                        "error": "CORE could not complete the refinement. The learning is unchanged."
                     }
                 ),
                 500,
@@ -568,7 +591,11 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
                     "title": learning["title"],
                     "status": learning["status"],
                     "revision": learning["refinement"]["revision"],
-                    "message": "Revision applied. The learning is still pending approval.",
+                    "message": (
+                        "Correction applied. The learning remains approved."
+                        if learning["status"] == "approved"
+                        else "Revision applied. The learning is still pending approval."
+                    ),
                 }
             )
         except LearningRevisionConflict as error:

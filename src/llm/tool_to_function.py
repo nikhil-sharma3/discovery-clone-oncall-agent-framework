@@ -4,7 +4,13 @@ import json
 import re
 from typing import Any
 
-from agents import FunctionTool, RunContextWrapper, ToolOutputFileContent, ToolOutputImage, ToolOutputText
+from agents import (
+    FunctionTool,
+    RunContextWrapper,
+    ToolOutputFileContent,
+    ToolOutputImage,
+    ToolOutputText,
+)
 from src.agents.research_policy import (
     knowledge_source_enabled,
 )
@@ -30,16 +36,16 @@ def to_function_tool(  # noqa: C901
         arguments_json: str,
     ) -> Any:
         if not knowledge_source_enabled(tool.name, ctx.context.request_state):
-            return (
-                "Error: This knowledge source was explicitly disabled by the user for this investigation."
-            )
+            return "Error: This knowledge source was explicitly disabled by the user for this investigation."
         try:
             arguments = json.loads(arguments_json)
         except (json.JSONDecodeError, TypeError) as exc:
             return f"Tool error ({tool.name}): invalid JSON arguments: {exc}"
         if not isinstance(arguments, dict):
             return f"Tool error ({tool.name}): arguments must be a JSON object"
-        scope_error = runtime_scope_error(tool.name, arguments, ctx.context.request_state)
+        scope_error = runtime_scope_error(
+            tool.name, arguments, ctx.context.request_state
+        )
         if scope_error:
             return scope_error
         result = await invoke_tool(ctx, tool, arguments, quotas=quotas)
@@ -54,22 +60,45 @@ def to_function_tool(  # noqa: C901
         outputs: list[ToolOutputImage | ToolOutputFileContent | ToolOutputText] = []
         cursor = 0
         for match in matches:
-            preceding = result[cursor:match.start()].strip()
+            preceding = result[cursor : match.start()].strip()
             if preceding:
                 outputs.append(ToolOutputText(text=preceding))
             content = content_store.get(match.group(1))
             if content and content["kind"] == "image":
-                outputs.append(ToolOutputImage(
-                    image_url=f"data:{content['mime_type']};base64,{content['data']}",
-                    detail="high",
-                ))
+                outputs.append(
+                    ToolOutputImage(
+                        image_url=f"data:{content['mime_type']};base64,{content['data']}",
+                        detail="high",
+                    )
+                )
             elif content:
-                outputs.append(ToolOutputFileContent(
-                    file_data=f"data:{content['mime_type']};base64,{content['data']}",
-                    filename=content["filename"],
-                ))
+                mime_type = str(content.get("mime_type") or "").lower().split(";", 1)[0]
+                if mime_type in {"application/octet-stream", "binary/octet-stream"}:
+                    # Generic binary MIME types are rejected by the Responses API.
+                    # Keep the request-local bytes available to run_python, but do
+                    # not attach them to the next model request.
+                    outputs.append(
+                        ToolOutputText(
+                            text=(
+                                f"[Attachment {content.get('filename') or 'file'} was returned "
+                                "as an unrecognized binary type and was not sent to the model. "
+                                "Its bytes remain available for local processing with run_python.]"
+                            )
+                        )
+                    )
+                else:
+                    outputs.append(
+                        ToolOutputFileContent(
+                            file_data=f"data:{mime_type};base64,{content['data']}",
+                            filename=content["filename"],
+                        )
+                    )
             else:
-                outputs.append(ToolOutputText(text="[Image bytes are no longer available in this request.]"))
+                outputs.append(
+                    ToolOutputText(
+                        text="[Image bytes are no longer available in this request.]"
+                    )
+                )
             cursor = match.end()
         trailing = result[cursor:].strip()
         if trailing:
@@ -79,7 +108,9 @@ def to_function_tool(  # noqa: C901
     def is_enabled(ctx: RunContextWrapper[AgentRunContext], _agent) -> bool:
         if not knowledge_source_enabled(tool.name, ctx.context.request_state):
             return False
-        if tool_selection_scope is None or not tool.needs_discovery(tool_selection_scope):
+        if tool_selection_scope is None or not tool.needs_discovery(
+            tool_selection_scope
+        ):
             return True
         request_state = getattr(ctx.context, "request_state", {})
         if tool.name in request_state.get("_mcp_blocked_tools", set()):
@@ -101,9 +132,8 @@ def to_function_tool(  # noqa: C901
         # MCP selection and activation are request-wide. Every collaborator and
         # verification can use schemas selected earlier, while provider blocks
         # and read-only checks above still apply.
-        return (
-            tool.name in selected_names
-            or tool.name in request_state.get("_mcp_activated_tools", set())
+        return tool.name in selected_names or tool.name in request_state.get(
+            "_mcp_activated_tools", set()
         )
 
     return FunctionTool(
@@ -116,11 +146,16 @@ def to_function_tool(  # noqa: C901
     )
 
 
-def bind_tools(tools: list[ToolDef], *, quotas: QuotaMap | None = None, scope: str | None = None) -> list[FunctionTool]:
+def bind_tools(
+    tools: list[ToolDef], *, quotas: QuotaMap | None = None, scope: str | None = None
+) -> list[FunctionTool]:
     """Bind a small initial surface and a search-to-load path for deferred tools."""
     from src.llm.tool_catalog import create_tool_catalog
 
-    bound = [to_function_tool(tool, quotas=quotas, tool_selection_scope=scope) for tool in tools]
+    bound = [
+        to_function_tool(tool, quotas=quotas, tool_selection_scope=scope)
+        for tool in tools
+    ]
     if scope and any(tool.shared_read or tool.needs_discovery(scope) for tool in tools):
         bound.append(to_function_tool(create_tool_catalog(tools, scope)))
     return bound

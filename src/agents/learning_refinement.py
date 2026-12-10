@@ -1,4 +1,4 @@
-"""CORE chat workflow for refining a pending learning before approval."""
+"""CORE chat workflow for refining pending or approved learnings."""
 
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ class LearningRevision(BaseModel):
     facts: list[LearningFact] = Field(min_length=1, max_length=3)
 
 
-_INSTRUCTIONS = """You are CORE helping a reviewer refine one pending learning before human approval.
+_INSTRUCTIONS = """You are CORE helping a reviewer refine one learning, which may be pending or approved.
 Reply like a normal CORE conversation: answer the reviewer naturally, in clear prose. Inspect the existing
 citations and the source excerpts from the planned research. Reuse successful reads
 that establish the claim. When evidence is missing or conflicting, use discover_tools and the read-only
@@ -48,7 +48,8 @@ its exact tool name, quote, and input/error_input/output/error_output/schema loc
 exact source-tool results or runtime schema excerpts. Use schema only for declared contracts, not observed
 behavior. A reviewer statement may be
 cited as user_query only when the resulting fact explicitly says it is
-user-reported; it remains pending for approval. Do not cite your own answer or another agent's conclusion.
+user-reported. Do not treat a new reviewer statement as verified source evidence or cite your own
+answer or another agent's conclusion.
 
 Learn reusable knowledge: patterns, architecture, mappings, investigation methods that worked or failed, and
 what evidence does or does not establish. A one-off request, hypothetical, date, count, or time window is not
@@ -71,7 +72,9 @@ inference), a 15–500 character statement, evidence (1–2 citations with tool,
 exactly "input", "error_input", "output", "error_output", "schema", or "user_query"), optional entities
 (name and kind), and optional relations
 (subject, predicate, object). Do not use a code fence around the JSON. Every candidate is a separate suggestion; the reviewer
-can compare them, choose one to apply, and must separately approve the learning. Do not say it has been
+can review each candidate. Pending learnings require a reviewer to apply a candidate and approve it
+separately. An approved learning may be corrected automatically only when its revision passes the
+existing evidence and duplicate checks. Do not say a revision has been
 saved or approved."""
 
 _REVISION_BLOCK = re.compile(

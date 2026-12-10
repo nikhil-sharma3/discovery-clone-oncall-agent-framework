@@ -35,6 +35,7 @@ from src.agents.tools.github_read_tools import (
 )
 from src.agents.tools.gql_context import create_gql_context_tools
 from src.agents.tools.hive_schema import create_hive_schema_tools
+from src.agents.tools.har_analysis import create_har_analysis_tools
 from src.agents.tools.launchdarkly_tools import create_launchdarkly_tools
 from src.agents.tools.layout_context import create_layout_context_tools
 from src.agents.tools.knowledge_search import search_agentic, search_vector
@@ -461,6 +462,8 @@ class AgentTeam:
             *mcp_tool_defs,
             *create_time_tools(),
         ]
+        if is_core:
+            tools.extend(create_har_analysis_tools())
         return (
             tools
             if is_core

@@ -457,15 +457,20 @@ class LearningRepository(PostgresMemoryRepository):
             if record is None:
                 raise LookupError(f"Learning not found: {memory_id}")
             metadata = dict(cast(dict[str, Any] | None, record.metadata_json) or {})
-            if metadata.get("status") != "pending":
-                raise ValueError("Only pending learnings can be refined")
+            if metadata.get("status") not in {"pending", "approved"}:
+                raise ValueError("Only pending or approved learnings can be refined")
             refinement = dict(metadata.get("refinement") or {})
             revision = int(refinement.get("revision", 0))
             if revision != expected_revision:
                 raise LearningRevisionConflict(
                     "This learning changed in another review. Refresh and try again."
                 )
-            if revision >= MAX_REFINEMENT_TURNS:
+            turn_count = sum(
+                1
+                for item in refinement.get("messages", [])
+                if item.get("role") == "user"
+            )
+            if turn_count >= MAX_REFINEMENT_TURNS:
                 raise ValueError(
                     f"A refinement chat can contain at most {MAX_REFINEMENT_TURNS} turns"
                 )
@@ -527,8 +532,9 @@ class LearningRepository(PostgresMemoryRepository):
             if record is None:
                 return None
             metadata = dict(cast(dict[str, Any] | None, record.metadata_json) or {})
-            if metadata.get("status") != "pending":
-                raise ValueError("Only pending learnings can use a refinement")
+            original_status = metadata.get("status")
+            if original_status not in {"pending", "approved"}:
+                raise ValueError("Only pending or approved learnings can use a refinement")
             refinement = dict(metadata.get("refinement") or {})
             if int(refinement.get("revision", 0)) != expected_revision:
                 raise LearningRevisionConflict(
@@ -563,18 +569,7 @@ class LearningRepository(PostgresMemoryRepository):
                     raise ExistingLearning(duplicate["memory_id"], duplicate["status"])
 
             timestamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
-            history = list(refinement.get("applied_revisions") or [])
-            history.append(
-                {
-                    "title": record.question,
-                    "content": record.content,
-                    "category": record.context_type,
-                    "when_to_use": metadata.get("when_to_use", ""),
-                    "facts": metadata.get("facts", []),
-                    "applied_at": timestamp,
-                }
-            )
-            refinement["applied_revisions"] = history[-10:]
+            refinement.pop("applied_revisions", None)
             refinement["draft"] = draft
             refinement["draft_revision"] = (
                 selected.get("revision")
@@ -586,12 +581,39 @@ class LearningRepository(PostgresMemoryRepository):
             refinement["applied_proposal_id"] = selected_id
             refinement["revision"] = int(refinement.get("revision", 0)) + 1
             refinement["updated_at"] = timestamp
+            approved_at = metadata.get("approved_at")
             metadata.update(draft_metadata)
-            metadata["status"] = "pending"
+            metadata["status"] = original_status
             metadata["refinement"] = refinement
             record.question = str(draft["title"])
             record.content = str(draft["content"])
             record.context_type = str(draft["category"])
+            if original_status == "approved":
+                if not metadata.get("evidence_checked"):
+                    raise ValueError("The suggested revision has no validated source evidence")
+                facts = [
+                    dict(fact)
+                    for fact in metadata.get("facts", [])
+                    if isinstance(fact, dict)
+                ]
+                for fact in facts:
+                    if fact.get("kind") == "inference":
+                        fact["proposed_kind"] = "inference"
+                        fact["kind"] = "observation"
+                    for citation in fact.get("evidence", []):
+                        if citation.get("location") == "user_query":
+                            source = dict(citation.get("source") or {})
+                            if source.get("status") != "accepted_by_human_review":
+                                raise ValueError(
+                                    "The revision adds reviewer-reported information that needs human approval"
+                                )
+                metadata["facts"] = facts
+                metadata["approved_at"] = approved_at
+                record.question = _approved_title(record.question)
+                record.content = (
+                    f"Observed at: {metadata.get('observed_at', 'unknown')}\n"
+                    + facts_content(facts, include_quotes=False)
+                )
             when_to_use = str(metadata.get("when_to_use") or "")
             record.embedding_query = self._embed_one(
                 f"{record.question}\n{when_to_use}" if when_to_use else record.question
@@ -603,7 +625,7 @@ class LearningRepository(PostgresMemoryRepository):
                 "content": record.content,
                 "category": record.context_type,
                 "when_to_use": when_to_use,
-                "status": "pending",
+                "status": original_status,
                 "provenance": metadata,
                 "refinement": {
                     "revision": refinement["revision"],

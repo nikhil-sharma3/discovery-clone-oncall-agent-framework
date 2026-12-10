@@ -60,3 +60,4 @@ class AgentContext:
     verifications: list[dict] = field(default_factory=list)
     progress_callback: ProgressCallback | None = None
     progress_review_tool: FunctionTool | None = None
+    focused_task: str | None = None

@@ -349,6 +349,20 @@ class DelegationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_shared_findings_reach_another_agent(self):
         ctx = context()
+        ctx.context.tool_calls_log.extend(
+            [
+                {
+                    "tool": "github_get_file",
+                    "input": {"path": "auth/token_config.py"},
+                    "output": "auth token configuration",
+                },
+                {
+                    "tool": "eks_filter_resources",
+                    "input": {"cluster_name": "prod-deployment"},
+                    "output": "deployment workload is ready",
+                },
+            ]
+        )
         await tool(
             AsyncMock(return_value="Auth evidence"), target="auth_services"
         ).on_invoke_tool(ctx, '{"input":"check auth"}')
@@ -359,6 +373,8 @@ class DelegationTests(unittest.IsolatedAsyncioTestCase):
         forwarded = json.loads(invoke.call_args.args[1])["input"]
         self.assertIn("Auth evidence", forwarded)
         self.assertIn("original question", forwarded)
+        self.assertIn("eks_filter_resources", forwarded)
+        self.assertNotIn("github_get_file", forwarded)
 
 
 class CollaborationDecisionTests(unittest.IsolatedAsyncioTestCase):

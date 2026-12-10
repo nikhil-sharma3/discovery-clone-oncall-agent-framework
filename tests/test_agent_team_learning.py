@@ -14,6 +14,40 @@ from src.agents.tools.knowledge_search import (
 
 
 class AgentTeamLearningTests(unittest.TestCase):
+    def test_planned_agent_prompt_scopes_checklist_and_shared_evidence(self):
+        ctx = AgentContext(
+            query="Investigate service alpha deployment memory.",
+            agent_role="deployment",
+            focused_task="Inspect service alpha deployment memory configuration.",
+            request_state={
+                "_investigations": {
+                    "deployment": {"checks": [{"question": "alpha deployment"}]},
+                    "launchdarkly": {"checks": [{"question": "beta flag"}]},
+                }
+            },
+            tool_calls_log=[
+                {
+                    "tool": "repository_read_files",
+                    "input": {"repo": "service-alpha", "path": "deployment.yaml"},
+                    "output": "memory configuration for alpha deployment",
+                },
+                {
+                    "tool": "ld_get_flag",
+                    "input": {"flag": "beta-rollout"},
+                    "output": "beta rollout is enabled",
+                },
+            ],
+        )
+        agent = ServiceAgent.__new__(ServiceAgent)
+        agent._agent_key = "deployment"
+
+        message = agent.build_user_message(ctx)
+
+        self.assertIn("repository_read_files", message)
+        self.assertNotIn("ld_get_flag", message)
+        self.assertIn('"deployment"', message)
+        self.assertNotIn('"launchdarkly"', message)
+
     def test_automatic_learning_search_uses_recent_user_turns(self):
         team = AgentTeam.__new__(AgentTeam)
         team._memory_enabled = True

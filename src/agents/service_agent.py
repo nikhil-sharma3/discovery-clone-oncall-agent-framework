@@ -10,7 +10,11 @@ from agents.model_settings import Reasoning
 
 from agents import FunctionTool, function_tool
 from src.agents.agent_context import AgentContext, planned_task_id
-from src.agents.collaboration import partial_agent_failure, shared_evidence
+from src.agents.collaboration import (
+    partial_agent_failure,
+    select_relevant_evidence_calls,
+    shared_evidence,
+)
 from src.agents.conversation import current_user_text
 from src.agents.investigation import (
     completed_investigation_findings,
@@ -427,10 +431,23 @@ class ServiceAgent:
         parts.append(format_shared_findings(ctx.request_state))
         parts.append(
             "Evidence checklist (reuse and update, never restart):\n"
-            + investigation_summary(ctx.request_state)
+            + investigation_summary(
+                ctx.request_state,
+                role=self._agent_key if ctx.focused_task else None,
+            )
         )
         if ctx.tool_calls_log:
-            parts.append(self._format_tool_log(ctx.tool_calls_log))
+            if ctx.focused_task:
+                evidence_calls = select_relevant_evidence_calls(
+                    ctx.tool_calls_log, ctx.focused_task
+                )
+                parts.append(
+                    "Task-relevant shared evidence excerpts (other reads are omitted; "
+                    "use the shared findings pad and make a narrow read for a specific gap):\n"
+                    + self._format_tool_log(evidence_calls, budget=4_000)
+                )
+            else:
+                parts.append(self._format_tool_log(ctx.tool_calls_log))
 
         if ctx.draft:
             parts.append(
@@ -455,7 +472,7 @@ class ServiceAgent:
         return "\n\n".join(parts)
 
     @staticmethod
-    def _format_tool_log(tool_calls_log: list[dict]) -> str:
+    def _format_tool_log(tool_calls_log: list[dict], *, budget: int = 14_000) -> str:
         snapshots = snapshot_evidence(tool_calls_log)
         inventory = (
             "Observed EKS Deployment templates and ready/desired counts by target:\n"
@@ -467,7 +484,7 @@ class ServiceAgent:
         return (
             inventory
             + "Evidence gathered so far (bounded excerpts; reuse cached exact reads):\n"
-            + shared_evidence(tool_calls_log)
+            + shared_evidence(tool_calls_log, budget=budget)
         )
 
     @staticmethod

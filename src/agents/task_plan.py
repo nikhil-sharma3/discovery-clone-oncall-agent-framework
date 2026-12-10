@@ -434,6 +434,7 @@ async def _run_assigned_task(ctx, task, *, agents, learning_search):
         tool_calls_log=ctx.tool_calls_log,
         progress_callback=ctx.progress_callback,
         progress_review_tool=ctx.progress_review_tool,
+        focused_task=task.task,
     )
     start_call = len(ctx.tool_calls_log)
     try:

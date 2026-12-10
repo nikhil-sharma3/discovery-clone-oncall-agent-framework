@@ -314,7 +314,7 @@
       }
     } else panel.append(node("h3", "Stored content"), node("pre", row.content || "No stored content"));
     panel.append(node("p", "Learning ID: " + row.memory_id, "detail-meta"));
-    if (row.status === "pending") renderRefinement(panel, row);
+    if (row.status === "pending" || row.status === "approved") renderRefinement(panel, row);
   }
   async function request(url, options = {}) {
     const method = (options.method || "GET").toUpperCase();
@@ -413,7 +413,9 @@
   function renderRefinement(parent, row) {
     const section = node("section", undefined, "refinement");
     section.append(node("h3", "Discuss with CORE"), node("p",
-      "Clarify the finding or ask CORE to check another source. Any suggested revision stays pending until you apply it and approve it.",
+      row.status === "approved"
+        ? "Clarify the finding or ask CORE to check another source. Evidence-checked corrections are applied automatically and keep the learning approved; revisions that need human review stay unapplied."
+        : "Clarify the finding or ask CORE to check another source. Suggested revisions stay pending until you apply them and approve the learning.",
       "refinement-copy"));
     if (refinementState.id !== row.memory_id) loadRefinement(row.memory_id);
     const data = refinementState.id === row.memory_id ? refinementState.data : null;
@@ -439,16 +441,18 @@
         : [];
     if (proposals.length) {
       section.append(node("h3", "Suggested revisions"), node("p",
-        "Each card is a proposal CORE produced during a follow-up. Review them and apply the one you prefer; applying keeps the learning pending for approval.",
+        row.status === "approved"
+          ? "Evidence-checked corrections are applied automatically. Other proposals remain here for review and can be applied when their evidence is valid."
+          : "Review the proposals and apply the revision you prefer. Applying keeps the learning pending for approval.",
         "refinement-copy"));
       for (const item of proposals) {
         const candidate = item.proposal || {};
         const proposal = node("section", undefined, "proposal");
         const followup = item.turn || item.revision;
         const revisionLabel = followup ? `FOLLOW-UP ${followup}` : "SUGGESTED REVISION";
-        proposal.append(node("span", `${revisionLabel} · NOT APPROVED`, "tool"), node("h4", candidate.title || "Revised finding"));
+        proposal.append(node("span", `${revisionLabel} · ${row.status === "approved" ? "APPROVED LEARNING" : "NOT APPROVED"}`, "tool"), node("h4", candidate.title || "Revised finding"));
         if (item.id === data.applied_proposal_id) {
-          proposal.append(node("span", "CURRENTLY APPLIED · STILL PENDING APPROVAL", "tool"));
+          proposal.append(node("span", row.status === "approved" ? "AUTO-CORRECTED · STILL APPROVED" : "CURRENTLY APPLIED · STILL PENDING APPROVAL", "tool"));
         }
         proposal.append(node("p", [candidate.category, candidate.when_to_use].filter(Boolean).join(" · ") || "No reuse guidance"));
         const facts = candidate.metadata?.facts || [];
@@ -462,10 +466,12 @@
           proposal.append(factBox);
         }
         const actions = node("div", undefined, "actions proposal-actions");
-        const apply = node("button", `Use follow-up ${followup || "revision"}`, "primary");
-        apply.disabled = busy;
-        apply.addEventListener("click", () => applyRefinement(row, data, item.id));
-        actions.append(apply);
+        if (item.id !== data.applied_proposal_id) {
+          const apply = node("button", row.status === "approved" ? `Apply correction ${followup || "revision"}` : `Use follow-up ${followup || "revision"}`, "primary");
+          apply.disabled = busy;
+          apply.addEventListener("click", () => applyRefinement(row, data, item.id));
+          actions.append(apply);
+        }
         proposal.append(actions);
         section.append(proposal);
       }
@@ -476,9 +482,10 @@
     input.placeholder = "What should CORE clarify or check?";
     input.setAttribute("aria-label", "Message CORE about this learning");
     const actions = node("div", undefined, "actions");
-    actions.append(node("span", `${data.revision || 0}/12 discussion turns`, "refinement-meta"));
+    const turnCount = (data.messages || []).filter(item => item.role === "user").length;
+    actions.append(node("span", `${turnCount}/12 discussion turns`, "refinement-meta"));
     const send = node("button", "Send to CORE", "primary");
-    send.disabled = busy || (data.revision || 0) >= 12;
+    send.disabled = busy || turnCount >= 12;
     actions.append(send);
     form.append(input, actions);
     form.addEventListener("submit", event => { event.preventDefault(); sendRefinement(row, data, input, send, section); });
@@ -544,7 +551,13 @@
       if (result.error) throw new Error(result.error);
       progress.update("Discussion complete", "complete");
       refinementState = {id: row.memory_id, data: result, loading: false, error: ""};
-      message("CORE replied. Review any suggested revision below; it is still pending.");
+      message(result.auto_applied
+        ? "CORE corrected the approved learning using the validated revision."
+        : result.auto_apply_error
+          ? `CORE replied, but the approved learning was not changed: ${result.auto_apply_error}`
+          : row.status === "approved"
+            ? "CORE replied. No eligible correction was produced; the approved learning is unchanged."
+            : "CORE replied. Review any suggested revision below; it is still pending.");
       renderDetail();
     } catch (error) {
       progress.update(error.message, "error");

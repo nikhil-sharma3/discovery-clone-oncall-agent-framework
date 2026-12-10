@@ -11,11 +11,36 @@ from src.llm.progress import ProgressCallback
 def parse_response_envelope(text: str) -> dict | None:
     """Find a valid draft envelope even when the model adds prose or JSON snippets."""
     decoder = json.JSONDecoder()
-    for index, char in enumerate(text):
+    for source in _response_candidates(text):
+        envelope = _find_draft_envelope(source, decoder)
+        if envelope is not None:
+            return envelope
+    return None
+
+
+def _response_candidates(text: str) -> list[str]:
+    candidates = [text]
+    # Some provider responses wrap the JSON payload as a JSON string. Decode
+    # that transport layer before looking for the actual draft envelope.
+    candidate = text.strip()
+    for _ in range(2):
+        try:
+            decoded = json.loads(candidate)
+        except json.JSONDecodeError:
+            break
+        if not isinstance(decoded, str):
+            break
+        candidate = decoded.strip()
+        candidates.append(candidate)
+    return candidates
+
+
+def _find_draft_envelope(source: str, decoder: json.JSONDecoder) -> dict | None:
+    for index, char in enumerate(source):
         if char != "{":
             continue
         try:
-            value, _ = decoder.raw_decode(text[index:])
+            value, _ = decoder.raw_decode(source[index:])
         except json.JSONDecodeError:
             continue
         if isinstance(value, dict) and isinstance(value.get("draft"), str):

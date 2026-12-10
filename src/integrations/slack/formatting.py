@@ -8,6 +8,14 @@ from src.agents.response_formatter import parse_response_envelope
 
 class SlackFormattingMixin:
     @staticmethod
+    def _needs_clarification(result: dict) -> bool:
+        """Accept the query API's boolean flag and legacy status envelope."""
+        return (
+            result.get("needs_clarification") is True
+            or result.get("status") == "needs_clarification"
+        )
+
+    @staticmethod
     def _prepend_slack_response_format(query: str) -> str:
         return f"Reply concisely in Slack mrkdwn, without tables. Preserve source links and material limitations.\n\n{query}"
 
@@ -31,11 +39,9 @@ class SlackFormattingMixin:
         )
         if envelope and envelope["draft"].strip():
             response = envelope["draft"].strip()
-        if result.get("status") == "needs_clarification":
+        if SlackFormattingMixin._needs_clarification(result):
             return (
-                result.get("question")
-                or response
-                or "Which agent should handle this?"
+                result.get("question") or response or "Which agent should handle this?"
             )
         return self._markdown_to_mrkdwn(response)
 

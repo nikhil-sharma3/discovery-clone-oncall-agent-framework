@@ -405,8 +405,11 @@ def failed_call(call: dict) -> bool:
     return bool(re.search(r'"error"\s*:\s*true', output[:1000]))
 
 
-def investigation_summary(state: dict) -> str:
-    return json.dumps(state.get("_investigations", {}), ensure_ascii=False)
+def investigation_summary(state: dict, *, role: str | None = None) -> str:
+    investigations = state.get("_investigations", {})
+    if role is not None:
+        investigations = {role: investigations.get(role, {})}
+    return json.dumps(investigations, ensure_ascii=False)
 
 
 def completed_investigation_findings(state: dict, *, max_chars: int = 12_000) -> str:

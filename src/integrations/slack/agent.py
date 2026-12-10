@@ -212,7 +212,7 @@ class SlackAgentMixin:
             )
             return
 
-        if result.get("status") == "needs_clarification":
+        if self._needs_clarification(result):
             await self._post_clarification_prompt(
                 channel_id=channel_id,
                 thread_ts=thread_ts,

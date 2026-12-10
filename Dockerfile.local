@@ -30,7 +30,9 @@ ENV CHARLES_CLI_PATH=/usr/bin/charles \
     PYTHON_WORKER_URL=http://127.0.0.1:8081/execute
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY .local-certs/hive-ca-bundle.pem /tmp/local-ca-bundle.pem
+RUN pip install --cert /tmp/local-ca-bundle.pem --no-cache-dir -r requirements.txt \
+    && rm /tmp/local-ca-bundle.pem
 COPY .local-certs/hive-ca-bundle.pem /tmp/local-ca-bundle.pem
 RUN NODE_EXTRA_CA_CERTS=/tmp/local-ca-bundle.pem python -m playwright install --with-deps chromium \
     && chmod -R a+rX /ms-playwright \
