@@ -318,11 +318,17 @@ class LearningRepository(PostgresMemoryRepository):
         text_config = literal_column("'simple'")
         searchable_text = func.to_tsvector(
             text_config,
-            func.concat_ws(
-                literal_column("' '"),
-                AgentMemory.question,
-                AgentMemory.content,
-                AgentMemory.metadata_json.op("->>")(literal_column("'when_to_use'")),
+            func.coalesce(AgentMemory.question, literal_column("''"))
+            .op("||")(literal_column("' '"))
+            .op("||")(func.coalesce(AgentMemory.content, literal_column("''")))
+            .op("||")(literal_column("' '"))
+            .op("||")(
+                func.coalesce(
+                    AgentMemory.metadata_json.op("->>")(
+                        literal_column("'when_to_use'")
+                    ),
+                    literal_column("''"),
+                )
             ),
         )
         terms = list(dict.fromkeys(re.findall(r"[\w.-]+", query, flags=re.UNICODE)))

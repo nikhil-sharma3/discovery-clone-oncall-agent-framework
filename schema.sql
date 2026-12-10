@@ -52,7 +52,10 @@ CREATE INDEX IF NOT EXISTS idx_agent_memory_knowledge_graph ON agent_memories
   USING gin (metadata_json jsonb_path_ops)
   WHERE memory_type = 'knowledge';
 CREATE INDEX IF NOT EXISTS idx_agent_memory_knowledge_search_text ON agent_memories
-  USING gin (to_tsvector('simple', concat_ws(' ', question, content, metadata_json->>'when_to_use')))
+  USING gin (to_tsvector(
+    'simple',
+    coalesce(question, '') || ' ' || coalesce(content, '') || ' ' || coalesce(metadata_json->>'when_to_use', '')
+  ))
   WHERE memory_type = 'knowledge';
 
 -- File checksums for tracking schema/playbook/description changes
