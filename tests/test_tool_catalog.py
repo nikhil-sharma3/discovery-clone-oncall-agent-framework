@@ -3,8 +3,20 @@ import json
 import unittest
 from unittest.mock import Mock, patch
 
-from agents import Agent, Model, ModelResponse, RunConfig, Runner, RunContextWrapper, Usage
-from openai.types.responses import ResponseFunctionToolCall, ResponseOutputMessage, ResponseOutputText
+from agents import (
+    Agent,
+    Model,
+    ModelResponse,
+    RunConfig,
+    Runner,
+    RunContextWrapper,
+    Usage,
+)
+from openai.types.responses import (
+    ResponseFunctionToolCall,
+    ResponseOutputMessage,
+    ResponseOutputText,
+)
 from pydantic import BaseModel
 
 from src.agents.agent_team import AGENT_ROLES, AgentTeam, _quotas_for
@@ -26,12 +38,17 @@ class EmptyInput(BaseModel):
 
 
 def tool(name, reader=None):
-    return ToolDef(name=name, description=f"Read evidence using {name}", func=reader or (lambda: "evidence"),
-                   args_schema=EmptyInput)
+    return ToolDef(
+        name=name,
+        description=f"Read evidence using {name}",
+        func=reader or (lambda: "evidence"),
+        args_schema=EmptyInput,
+    )
 
 
 class ActivationModel(Model):
     """Exercise the real SDK loop without an LLM or network."""
+
     def __init__(self):
         self.inventories = []
 
@@ -39,18 +56,42 @@ class ActivationModel(Model):
         self.inventories.append({value.name for value in kwargs["tools"]})
         turn = len(self.inventories)
         if turn == 1:
-            output = [ResponseFunctionToolCall(
-                type="function_call", call_id="activate", name="discover_tools",
-                arguments=json.dumps({"search": "harness", "offset": 0}),
-            )]
+            output = [
+                ResponseFunctionToolCall(
+                    type="function_call",
+                    call_id="activate",
+                    name="discover_tools",
+                    arguments=json.dumps({"search": "harness", "offset": 0}),
+                )
+            ]
         elif turn == 2:
-            output = [ResponseFunctionToolCall(type="function_call", call_id="read", name="harness_get", arguments="{}")]
+            output = [
+                ResponseFunctionToolCall(
+                    type="function_call",
+                    call_id="read",
+                    name="harness_get",
+                    arguments="{}",
+                )
+            ]
         else:
-            output = [ResponseOutputMessage(
-                id="answer", type="message", role="assistant", status="completed",
-                content=[ResponseOutputText(type="output_text", text="Found deployment evidence", annotations=[])],
-            )]
-        return ModelResponse(output=output, usage=Usage(), response_id=f"response-{turn}")
+            output = [
+                ResponseOutputMessage(
+                    id="answer",
+                    type="message",
+                    role="assistant",
+                    status="completed",
+                    content=[
+                        ResponseOutputText(
+                            type="output_text",
+                            text="Found deployment evidence",
+                            annotations=[],
+                        )
+                    ],
+                )
+            ]
+        return ModelResponse(
+            output=output, usage=Usage(), response_id=f"response-{turn}"
+        )
 
     def stream_response(self, **kwargs):
         raise NotImplementedError
@@ -66,17 +107,26 @@ class ToolCatalogueTests(unittest.TestCase):
 
     def test_activation_is_available_on_next_sdk_turn_and_is_request_local(self):
         reader = Mock(return_value="deployment evidence")
-        bound = bind_tools([tool("repository_search"), tool("harness_get", reader)], scope="core")
+        bound = bind_tools(
+            [tool("repository_search"), tool("harness_get", reader)], scope="core"
+        )
         model = ActivationModel()
         agent = Agent(name="core", model=model, tools=bound)
-        result = Runner.run_sync(agent, "a question without any provider keywords", context=self.context,
-                                 run_config=RunConfig(tracing_disabled=True))
+        result = Runner.run_sync(
+            agent,
+            "a question without any provider keywords",
+            context=self.context,
+            run_config=RunConfig(tracing_disabled=True),
+        )
         self.assertEqual(result.final_output, "Found deployment evidence")
         self.assertNotIn("harness_get", model.inventories[0])
         self.assertIn("discover_tools", model.inventories[0])
         self.assertIn("harness_get", model.inventories[1])
         reader.assert_called_once()
-        self.assertEqual([call["tool"] for call in successful_calls(self.context.tool_calls_log)], ["harness_get"])
+        self.assertEqual(
+            [call["tool"] for call in successful_calls(self.context.tool_calls_log)],
+            ["harness_get"],
+        )
         fresh = RunContextWrapper(AgentRunContext())
         harness = next(value for value in bound if value.name == "harness_get")
         self.assertFalse(harness.is_enabled(fresh, agent))
@@ -121,7 +171,11 @@ class ToolCatalogueTests(unittest.TestCase):
                     self.assertNotIn("private_operation", {t.name for t in tools})
 
     def test_all_provider_tools_are_discoverable_with_pagination(self):
-        names = [f"github_read_{index}" for index in range(65)] + ["harness_get", "eks_inspect_workload", "rovo_read"]
+        names = [f"github_read_{index}" for index in range(65)] + [
+            "harness_get",
+            "eks_inspect_workload",
+            "rovo_read",
+        ]
         catalog = create_tool_catalog([tool(name) for name in names], "auth_services")
         found, offset = [], 0
         while True:
@@ -131,30 +185,49 @@ class ToolCatalogueTests(unittest.TestCase):
                 break
             offset = page["next_offset"]
         self.assertEqual(set(found), set(names))
-        page = json.loads(catalog.invoke({"search": "harness", "activate": ["harness_get"]}))
+        page = json.loads(
+            catalog.invoke({"search": "harness", "activate": ["harness_get"]})
+        )
         self.assertEqual(page["activated"], ["harness_get"])
-        self.assertIn("harness_get", self.context.request_state["_mcp_tool_selection"]["auth_services"])
+        self.assertIn(
+            "harness_get",
+            self.context.request_state["_mcp_tool_selection"]["auth_services"],
+        )
 
-    def test_activation_cannot_bypass_source_restrictions_or_unavailable_providers(self):
-        catalog = create_tool_catalog([tool("rovo_read"), tool("harness_get"), tool("github_read")], "core")
-        self.context.request_state.update({
-            "_external_documentation_allowed": False,
-            "_mcp_blocked_providers": {"harness"},
-            "_mcp_blocked_tools": {"github_read"},
-        })
+    def test_activation_cannot_bypass_source_restrictions_or_unavailable_providers(
+        self,
+    ):
+        catalog = create_tool_catalog(
+            [tool("rovo_read"), tool("harness_get"), tool("github_read")], "core"
+        )
+        self.context.request_state.update(
+            {
+                "_external_documentation_allowed": False,
+                "_mcp_blocked_providers": {"harness"},
+                "_mcp_blocked_tools": {"github_read"},
+            }
+        )
         self.assertEqual(json.loads(catalog.invoke({}))["tools"], [])
         for name in ("rovo_read", "harness_get", "github_read", "invented_tool"):
             self.assertIn("Error", catalog.invoke({"activate": [name]}))
-        self.assertEqual(self.context.request_state["_mcp_tool_selection"]["core"], set())
+        self.assertEqual(
+            self.context.request_state["_mcp_tool_selection"]["core"], set()
+        )
 
     def test_tool_catalogue_output_cannot_be_learned_as_source_evidence(self):
         quote = "Activated tool schemas are available on the next turn."
-        self.context.tool_calls_log.append({"tool": "discover_tools", "output": quote, "internal": True})
+        self.context.tool_calls_log.append(
+            {"tool": "discover_tools", "output": quote, "internal": True}
+        )
         with self.assertRaisesRegex(ValueError, "No successful investigation result"):
-            grounded_facts([{
-                "statement": "A reusable statement requiring independent evidence.",
-                "evidence": [{"tool": "discover_tools", "quote": quote}],
-            }])
+            grounded_facts(
+                [
+                    {
+                        "statement": "A reusable statement requiring independent evidence.",
+                        "evidence": [{"tool": "discover_tools", "quote": quote}],
+                    }
+                ]
+            )
 
     def test_activation_is_shared_with_other_agent_scopes(self):
         tools = [tool("github_read")]
@@ -175,20 +248,32 @@ class GateRemovalTests(unittest.TestCase):
     def test_task_description_is_optional_and_has_no_fixed_categories(self):
         check = {"id": "one", "question": "What does the code do?", "status": "open"}
         self.assertEqual(InvestigationInput(checks=[check]).question_type, "")
-        self.assertEqual(InvestigationInput(question_type="architecture and config", checks=[check]).question_type,
-                         "architecture and config")
+        self.assertEqual(
+            InvestigationInput(
+                question_type="architecture and config", checks=[check]
+            ).question_type,
+            "architecture and config",
+        )
 
     def test_optional_call_limits_are_loaded_from_yaml_and_disabled_by_default(self):
         with settings_env({}, clear=True):
             config = Config.load()
         self.assertEqual(_quotas_for(config), {})
         self.assertEqual(config.rovo_max_calls, 0)
-        with settings_env({"SQL_MAX_CALLS": "7", "URL_FETCH_MAX_CALLS": "2", "ROVO_MAX_CALLS": "3"}, clear=True):
+        with settings_env(
+            {"SQL_MAX_CALLS": "7", "URL_FETCH_MAX_CALLS": "2", "ROVO_MAX_CALLS": "3"},
+            clear=True,
+        ):
             config = Config.load()
         self.assertEqual(_quotas_for(config)["run_native_sql"][0], 7)
         self.assertEqual(_quotas_for(config)["fetch_urls"][0], 2)
         self.assertEqual(config.rovo_max_calls, 3)
-        self.assertEqual(_quotas_for(config, ["rovo_jira_get_jira_issue"])["rovo_jira_get_jira_issue"][0], 3)
+        self.assertEqual(
+            _quotas_for(config, ["rovo_jira_get_jira_issue"])[
+                "rovo_jira_get_jira_issue"
+            ][0],
+            3,
+        )
 
     def test_configured_rovo_cap_is_shared_between_different_tool_names(self):
         with settings_env({"ROVO_MAX_CALLS": "1"}, clear=True):
@@ -196,25 +281,47 @@ class GateRemovalTests(unittest.TestCase):
         quotas = _quotas_for(config, ["search_jira", "rovo_confluence_get_page"])
         state = {}
         self.assertIsNone(_consume_quota("search_jira", quotas, state))
-        self.assertIn("maximum Rovo MCP calls", _consume_quota("rovo_confluence_get_page", quotas, state))
+        self.assertIn(
+            "maximum Rovo MCP calls",
+            _consume_quota("rovo_confluence_get_page", quotas, state),
+        )
 
     def test_verifier_sees_deferred_tools_but_not_unavailable_providers(self):
         verifier = VerificationAgent.__new__(VerificationAgent)
-        verifier._tool_catalog = {"core": [tool(name).to_info() for name in ("harness_get", "eks_inspect_workload")]}
+        verifier._tool_catalog = {
+            "core": [
+                tool(name).to_info() for name in ("harness_get", "eks_inspect_workload")
+            ]
+        }
         self.assertIn("harness_get", verifier._format_tool_catalog("core"))
-        self.assertNotIn("harness_get", verifier._format_tool_catalog("core", blocked_providers={"harness"}))
-        self.assertIn("eks_inspect_workload", verifier._format_tool_catalog("core", blocked_providers={"harness"}))
+        self.assertNotIn(
+            "harness_get",
+            verifier._format_tool_catalog("core", blocked_providers={"harness"}),
+        )
+        self.assertIn(
+            "eks_inspect_workload",
+            verifier._format_tool_catalog("core", blocked_providers={"harness"}),
+        )
 
     def test_approved_learnings_from_all_categories_are_searchable(self):
         memory = Mock()
-        entries = [{"memory_id": category, "category": category, "title": category,
-                    "content": f"Verified {category} fact", "similarity": 0.9}
-                   for category in ("debugging", "architecture", "deployment", "knowledge")]
+        entries = [
+            {
+                "memory_id": category,
+                "category": category,
+                "title": category,
+                "content": f"Verified {category} fact",
+                "similarity": 0.9,
+            }
+            for category in ("debugging", "architecture", "deployment", "knowledge")
+        ]
         memory.search_knowledge.return_value = entries
         memory.list_learnings.return_value = (entries, len(entries))
         vector = search_vector(memory, ["question"], 5, None)
-        agentic = search_agentic(memory, None, ["question"], 5, None, picker_model_id="unused")
+        agentic = search_agentic(
+            memory, None, ["question"], 5, None, picker_model_id="unused"
+        )
         for entry in entries:
             self.assertIn(entry["content"], vector)
             self.assertIn(entry["content"], agentic)
-        self.assertEqual(memory.list_learnings.call_args.kwargs["status"], "approved")
+        memory.search_knowledge.assert_any_call("question", db_key=None, limit=50)

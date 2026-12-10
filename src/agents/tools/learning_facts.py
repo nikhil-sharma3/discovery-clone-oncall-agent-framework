@@ -74,8 +74,9 @@ class LearningFact(BaseModel):
     kind: Literal["observation", "inference"] = Field(
         default="observation",
         description=(
-            "Use observation for directly established source evidence. Use inference for a user-reported "
-            "statement or plausible lead that needs human approval."
+            "Use observation only for a claim established by non-user source evidence. A user claim that "
+            "lacks independent corroboration is an inference; independent evidence and a verified judge decision "
+            "can promote a testable claim, while unresolved claims remain pending."
         ),
     )
     statement: str = Field(
@@ -322,11 +323,14 @@ def grounded_facts(facts):  # noqa: C901
                 }
             )
         if any(item["location"] == "user_query" for item in citations):
-            if fact["kind"] != "inference":
+            independently_sourced = any(
+                item["location"] != "user_query" for item in citations
+            )
+            if fact["kind"] == "observation" and not independently_sourced:
                 raise ValueError(
-                    "User-provided statements must remain labeled as inferences until human approval"
+                    "A user-provided claim needs independent source evidence before it can be an observation"
                 )
-            if not re.search(
+            if fact["kind"] == "inference" and not re.search(
                 (
                     r"\b(user[- ]reported|user reports?|user(?:'s)? statement|"
                     r"according to the user|user says|user stated|user clarified)\b"
@@ -335,7 +339,7 @@ def grounded_facts(facts):  # noqa: C901
                 re.IGNORECASE,
             ):
                 raise ValueError(
-                    "User-provided statements must be explicitly attributed in the learning text"
+                    "Unverified user-provided statements must be explicitly attributed in the learning text"
                 )
         entities = fact.get("entities", [])
         entity_names = {item["name"].strip().casefold() for item in entities}
@@ -399,6 +403,46 @@ def facts_content(facts, *, include_quotes=True):
                 )
             lines.append("Source: " + str(citation["source"]))
     return "\n".join(lines)
+
+
+def has_independent_source_evidence(facts) -> bool:
+    """Whether every proposed fact cites at least one non-user source."""
+    if not isinstance(facts, list) or not facts:
+        return False
+    return all(
+        isinstance(fact, dict)
+        and any(
+            isinstance(citation, dict)
+            and citation.get("location") != "user_query"
+            and citation.get("tool") != "user_query"
+            for citation in (
+                fact.get("evidence") if isinstance(fact.get("evidence"), list) else []
+            )
+        )
+        for fact in facts
+    )
+
+
+def framework_auto_approval_blocker(facts) -> str | None:
+    """Require independent source evidence before the judge may auto-approve claims."""
+    for fact in facts or []:
+        citations = fact.get("evidence", [])
+        source_citations = [
+            citation
+            for citation in citations
+            if citation.get("location") != "user_query"
+            and citation.get("tool") != "user_query"
+        ]
+        has_user_claim = any(
+            citation.get("location") == "user_query"
+            or citation.get("tool") == "user_query"
+            for citation in citations
+        )
+        if fact.get("kind", "observation") == "inference" and not source_citations:
+            return "the hypothesis has no independent source evidence"
+        if has_user_claim and not source_citations:
+            return "a user-provided claim has no independent source evidence"
+    return None
 
 
 def fact_metadata(facts):

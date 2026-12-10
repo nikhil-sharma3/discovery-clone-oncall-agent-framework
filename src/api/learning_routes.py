@@ -3,10 +3,18 @@
 import hashlib
 import json
 import logging
+import time
 import uuid
+from datetime import datetime, timezone
 
 from flask import Response, jsonify, render_template, request
 
+from src.agents.tools.learning_facts import (
+    facts_content,
+    framework_auto_approval_blocker,
+    has_independent_source_evidence,
+)
+from src.agents.tools.learning_quality import evaluate_learning_assessment
 from src.api.query_jobs import JobCapacityError, JobConflictError
 from src.api.types import AgentFlask
 from src.integrations.code_index_graph import cached_repositories, code_index_graph
@@ -20,6 +28,7 @@ from src.services.memory.learning_repository import (
     ExistingLearning,
     LearningRevisionConflict,
 )
+from src.settings import setting
 
 logger = logging.getLogger(__name__)
 
@@ -132,16 +141,62 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
             unavailable,
             methods=["GET"],
         )
+        app.add_url_rule(
+            "/learnings/prefill",
+            "learning_prefill_disabled",
+            unavailable,
+            methods=["GET", "POST"],
+        )
         return
+
+    def pending_learning_prefill_ids(job_id: str | None = None):
+        learning_ids = []
+        offset = 0
+        stale_before = datetime.now(timezone.utc).timestamp() - 1800
+        while True:
+            page, _total = memory_db.list_learnings(
+                status="pending",
+                db_key=KNOWLEDGE_DB_KEY,
+                limit=200,
+                offset=offset,
+                category="knowledge",
+            )
+            for item in page:
+                state = (item.get("provenance") or {}).get("historical_prefill") or {}
+                if state.get("status") == "complete":
+                    continue
+                if (
+                    state.get("status") == "failed"
+                    and int(state.get("attempts", 0)) >= 3
+                ):
+                    continue
+                if state.get("status") == "processing" and state.get("job_id"):
+                    if state.get("job_id") == job_id:
+                        learning_ids.append(item["memory_id"])
+                        continue
+                    if int(state.get("attempts", 0)) >= 3:
+                        continue
+                    if state.get("job_id") and state.get("updated_at"):
+                        try:
+                            if (
+                                datetime.fromisoformat(state["updated_at"]).timestamp()
+                                >= stale_before
+                            ):
+                                continue
+                        except (TypeError, ValueError):
+                            pass
+                learning_ids.append(item["memory_id"])
+            if len(page) < 200:
+                break
+            offset += len(page)
+        return learning_ids
 
     def run_learning_refinement(payload, job_id, publish):
         learning_id = payload["learning_id"]
         try:
             learning = memory_db.get_learning_for_refinement(learning_id)
             if learning is None or learning["status"] not in {"pending", "approved"}:
-                return {
-                    "error": "This learning is no longer available for discussion."
-                }
+                return {"error": "This learning is no longer available for discussion."}
             original_status = learning["status"]
             result = app.services.agent.refine_learning(
                 learning,
@@ -149,6 +204,16 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
                 payload["message"],
                 progress_callback=publish,
             )
+            proposal = result.get("proposal")
+            proposal_metadata = (
+                proposal.get("metadata") if isinstance(proposal, dict) else None
+            )
+            if not (
+                isinstance(proposal_metadata, dict)
+                and proposal_metadata.get("evidence_checked") is True
+                and has_independent_source_evidence(proposal_metadata.get("facts"))
+            ):
+                proposal = None
             try:
                 app.services.rate_limiter.record_tokens(result.get("input_tokens", 0))
             except Exception:
@@ -161,15 +226,71 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
                 expected_revision=payload["revision"],
                 user_message=payload["message"],
                 assistant_message=result["reply"],
-                proposal=result.get("proposal"),
+                proposal=proposal,
             )
             updated = memory_db.get_learning_for_refinement(learning_id)
             auto_applied = False
             auto_apply_error = None
+            auto_approved = False
+            auto_approval_reason = None
+            if (
+                payload.get("verify_user_submission")
+                and original_status == "pending"
+                and proposal is not None
+            ):
+                proposal_metadata = proposal.get("metadata") or {}
+                proposal_facts = proposal_metadata.get("facts") or []
+                blocker = framework_auto_approval_blocker(proposal_facts)
+                if blocker:
+                    auto_approval_reason = blocker
+                else:
+                    config = getattr(app.services.agent, "_config", None)
+                    assessment, quality_reason = evaluate_learning_assessment(
+                        getattr(
+                            getattr(app.services.agent, "_team", None), "_llm", None
+                        ),
+                        proposal.get("title", ""),
+                        facts_content(proposal_facts),
+                        proposal.get("when_to_use", ""),
+                        model_id=getattr(
+                            getattr(config, "llm", None), "knowledge_model_id", ""
+                        ),
+                        category=proposal.get("category", "knowledge"),
+                    )
+                    if assessment != "verified":
+                        auto_approval_reason = quality_reason
+                    else:
+                        try:
+                            applied = memory_db.apply_learning_refinement(
+                                learning_id,
+                                expected_revision=revision,
+                                proposal_id=f"r{revision}",
+                            )
+                            if applied is None:
+                                auto_approval_reason = (
+                                    "verified proposal could not be applied"
+                                )
+                            else:
+                                approved = memory_db.update_learning_status(
+                                    learning_id,
+                                    "approved",
+                                    approval_source="framework",
+                                )
+                                auto_approved = bool(approved)
+                                if not auto_approved:
+                                    auto_approval_reason = (
+                                        "learning could not be marked approved"
+                                    )
+                        except (
+                            LearningRevisionConflict,
+                            ExistingLearning,
+                            ValueError,
+                        ) as error:
+                            auto_approval_reason = str(error)
             if (
                 original_status == "approved"
                 and updated["status"] == "approved"
-                and result.get("proposal") is not None
+                and proposal is not None
             ):
                 try:
                     applied = memory_db.apply_learning_refinement(
@@ -178,13 +299,19 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
                         proposal_id=f"r{revision}",
                     )
                     auto_applied = applied is not None
-                except (LearningRevisionConflict, ExistingLearning, ValueError) as error:
+                except (
+                    LearningRevisionConflict,
+                    ExistingLearning,
+                    ValueError,
+                ) as error:
                     auto_apply_error = str(error)
             updated = memory_db.get_learning_for_refinement(learning_id)
             return {
                 "revision": updated["refinement"]["revision"],
                 "auto_applied": auto_applied,
                 "auto_apply_error": auto_apply_error,
+                "auto_approved": auto_approved,
+                "auto_approval_reason": auto_approval_reason,
                 **updated["refinement"],
             }
         except (LearningRevisionConflict, LookupError, ValueError) as error:
@@ -204,6 +331,312 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
 
     if jobs is not None:
         jobs.register_handler("learning_refinement", run_learning_refinement)
+
+        def run_historical_learning_prefill(payload, job_id, publish):
+            audit_log = app.services.audit_log
+            team = getattr(app.services.agent, "_team", None)
+            if team is None or not hasattr(
+                audit_log, "claim_historical_learning_prefill"
+            ):
+                return {"error": "Historical learning sources are unavailable."}
+
+            job_started_at = payload["job_started_at"]
+            result = {
+                "historical_processed": 0,
+                "historical_saved": 0,
+                "historical_auto_approved": 0,
+                "tokens_used": 0,
+                "historical_skipped": 0,
+                "historical_failed": 0,
+                "paused_for_budget": False,
+                "pending_reviewed": 0,
+                "pending_auto_approved": 0,
+                "pending_still_pending": 0,
+                "pending_failed": 0,
+            }
+            pending_ids = (
+                pending_learning_prefill_ids(job_id)
+                if payload.get("include_pending", True)
+                else []
+            )
+            historical_total = audit_log.historical_learning_prefill_counts(
+                before=datetime.fromisoformat(job_started_at)
+            )["eligible"]
+            total_steps = historical_total + len(pending_ids)
+            publish(
+                {
+                    "type": "progress",
+                    "stage": "historical_audits",
+                    "current": 0,
+                    "total": total_steps,
+                    "message": (
+                        f"Starting {historical_total} historical investigations and "
+                        f"{len(pending_ids)} pending learnings, one at a time"
+                    ),
+                }
+            )
+            while True:
+                record = audit_log.claim_historical_learning_prefill(
+                    job_started_at=job_started_at, job_id=job_id
+                )
+                if record is None:
+                    break
+                completed = result["historical_processed"] + result["pending_reviewed"]
+                if completed:
+                    publish(
+                        {
+                            "type": "progress",
+                            "stage": "historical_audits",
+                            "current": completed,
+                            "total": total_steps,
+                            "message": f"Waiting 5 seconds before item {completed + 1} of {total_steps}",
+                        }
+                    )
+                    time.sleep(5)
+                query_id = record["query_id"]
+                try:
+                    calls = []
+                    for call in record.get("tool_calls", []):
+                        if (
+                            not isinstance(call, dict)
+                            or call.get("success") is not True
+                        ):
+                            continue
+                        output = call.get("output")
+                        if not isinstance(output, str):
+                            output = json.dumps(output, ensure_ascii=False, default=str)
+                        calls.append(
+                            {
+                                "tool": call.get("tool", ""),
+                                "input": call.get("input") or {},
+                                "output": output,
+                                "status": "succeeded",
+                                "internal": bool(call.get("internal")),
+                                "dedup": bool(call.get("dedup")),
+                            }
+                        )
+                    estimated_tokens = max(
+                        50,
+                        len(
+                            json.dumps(
+                                {
+                                    "question": record.get("question", ""),
+                                    "response": record.get("response", ""),
+                                    "tool_calls": calls,
+                                },
+                                ensure_ascii=False,
+                            )
+                        )
+                        // 4,
+                    )
+                    can_proceed, _usage = app.services.rate_limiter.can_accept_request(
+                        estimated_tokens
+                    )
+                    if not can_proceed:
+                        audit_log.defer_historical_learning_prefill(query_id)
+                        result["paused_for_budget"] = True
+                        break
+                    finding = team.prefill_historical_investigation(
+                        record.get("question", ""),
+                        record.get("response", ""),
+                        calls,
+                    )
+                    audit_log.finish_historical_learning_prefill(
+                        query_id, result=finding
+                    )
+                    result["historical_processed"] += 1
+                    result["historical_saved"] += int(finding.get("saved", 0))
+                    result["historical_auto_approved"] += int(
+                        finding.get("approved", 0)
+                    )
+                    input_tokens = int(finding.get("input_tokens", 0) or 0)
+                    result["tokens_used"] += input_tokens
+                    if input_tokens:
+                        try:
+                            app.services.rate_limiter.record_tokens(input_tokens)
+                        except Exception:
+                            logger.exception(
+                                "[learning_prefill] failed to record token usage"
+                            )
+                    if finding.get("outcome") == "no_usable_evidence":
+                        result["historical_skipped"] += 1
+                except Exception as error:
+                    audit_log.finish_historical_learning_prefill(
+                        query_id,
+                        result={"outcome": "review_failed"},
+                        error=type(error).__name__,
+                    )
+                    result["historical_processed"] += 1
+                    result["historical_failed"] += 1
+                    logger.exception(
+                        "[learning_prefill] historical query failed query_id=%s",
+                        query_id,
+                    )
+                publish(
+                    {
+                        "type": "progress",
+                        "stage": "historical_audits",
+                        "current": result["historical_processed"],
+                        "total": total_steps,
+                        "message": (
+                            f"Historical investigation {result['historical_processed']} of {historical_total}: "
+                            f"{result['historical_saved']} learnings saved so far"
+                        ),
+                    }
+                )
+
+            if payload.get("include_pending", True) and not result["paused_for_budget"]:
+                for index, learning_id in enumerate(pending_ids, start=1):
+                    learning = memory_db.get_learning_for_refinement(learning_id)
+                    if learning is None or learning.get("status") != "pending":
+                        continue
+                    refinement = learning.get("refinement") or {}
+                    estimate = max(
+                        50,
+                        (
+                            len(learning.get("content", ""))
+                            + len(learning.get("title", ""))
+                        )
+                        // 4,
+                    )
+                    can_proceed, _usage = app.services.rate_limiter.can_accept_request(
+                        estimate
+                    )
+                    if not can_proceed:
+                        result["paused_for_budget"] = True
+                        break
+                    if not memory_db.claim_historical_learning_prefill(
+                        learning_id,
+                        revision=int(refinement.get("revision", 0)),
+                        job_id=job_id,
+                    ):
+                        continue
+                    completed = (
+                        result["historical_processed"] + result["pending_reviewed"]
+                    )
+                    if completed:
+                        publish(
+                            {
+                                "type": "progress",
+                                "stage": "pending_learnings",
+                                "current": completed,
+                                "total": total_steps,
+                                "message": f"Waiting 5 seconds before item {completed + 1} of {total_steps}",
+                            }
+                        )
+                        time.sleep(5)
+                    pending_result = run_learning_refinement(
+                        {
+                            "learning_id": learning_id,
+                            "revision": int(refinement.get("revision", 0)),
+                            "messages": refinement.get("messages", []),
+                            "message": (
+                                "Re-check this historical pending learning against its independent source evidence. "
+                                "Investigate material gaps with read-only tools. Propose a source-supported "
+                                "observation only when verified; retain unsupported, conflicting, or uncertain "
+                                "claims as pending and explain why."
+                            ),
+                            "verify_user_submission": True,
+                        },
+                        job_id,
+                        publish,
+                    )
+                    result["pending_reviewed"] += 1
+                    if pending_result.get("error"):
+                        result["pending_failed"] += 1
+                    elif pending_result.get("auto_approved"):
+                        result["pending_auto_approved"] += 1
+                    else:
+                        result["pending_still_pending"] += 1
+                    checked = memory_db.get_learning_for_refinement(learning_id)
+                    memory_db.finish_historical_learning_prefill(
+                        learning_id,
+                        revision=int(
+                            ((checked or {}).get("refinement") or {}).get("revision", 0)
+                        ),
+                        approved=bool(checked and checked.get("status") == "approved"),
+                        error="verification failed"
+                        if pending_result.get("error")
+                        else None,
+                    )
+                    publish(
+                        {
+                            "type": "progress",
+                            "stage": "pending_learnings",
+                            "current": result["historical_processed"]
+                            + result["pending_reviewed"],
+                            "total": total_steps,
+                            "message": (
+                                f"Pending learning {index} of {len(pending_ids)} checked"
+                            ),
+                        }
+                    )
+            return result
+
+        jobs.register_handler(
+            "historical_learning_prefill", run_historical_learning_prefill
+        )
+
+    @app.get("/learnings/prefill")
+    def historical_learning_prefill_status():
+        try:
+            audit_counts = app.services.audit_log.historical_learning_prefill_counts()
+            return jsonify(
+                {
+                    "historical_investigations": audit_counts["eligible"],
+                    "historical_rows_retained": audit_counts["retained"],
+                    "pending_learnings": len(pending_learning_prefill_ids()),
+                    "audit_retention_days": max(
+                        1, min(int(setting("DB_AUDIT_RETENTION_DAYS", "14")), 3650)
+                    ),
+                }
+            )
+        except Exception:
+            logger.exception("[learning_prefill] failed to count historical sources")
+            return jsonify(
+                {"error": "Could not inspect historical learning sources."}
+            ), 503
+
+    @app.post("/learnings/prefill")
+    def start_historical_learning_prefill():
+        if jobs is None or not hasattr(
+            app.services.audit_log, "claim_historical_learning_prefill"
+        ):
+            return jsonify(
+                {"error": "Historical learning prefill is unavailable."}
+            ), 503
+        try:
+            request_id = request.headers.get("Idempotency-Key")
+            if request_id:
+                request_id = str(uuid.UUID(request_id))
+        except ValueError:
+            return jsonify({"error": "Idempotency-Key must be a UUID"}), 400
+        job_started_at = datetime.now(timezone.utc).isoformat()
+        fingerprint = hashlib.sha256(
+            b"historical-learning-prefill:v1:audits-and-pending"
+        ).hexdigest()
+        job_payload = {
+            "job_started_at": job_started_at,
+            "include_pending": True,
+        }
+        try:
+            query_id = jobs.start(
+                None,
+                request_id,
+                fingerprint,
+                job_type="historical_learning_prefill",
+                payload=job_payload,
+            )
+        except JobCapacityError as error:
+            return jsonify({"error": str(error)}), 429, {"Retry-After": "5"}
+        except JobConflictError as error:
+            return jsonify({"error": str(error)}), 409
+        status_url = f"/query/jobs/{query_id}"
+        return (
+            jsonify({"query_id": query_id, "status_url": status_url}),
+            202,
+            {"Location": status_url, "Cache-Control": "no-store"},
+        )
 
     @app.get("/learnings/graph/data")
     def learning_graph_data():
@@ -288,11 +721,14 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
         job_payload = {
             "revision": 0,
             "message": (
-                "Make a first-pass refinement of this user-submitted learning. Check relevant sources "
-                "where useful, make it concise and reusable, preserve uncertainty, and propose a revision "
-                "only if it is supported and useful. I may refine it further before approval."
+                "Run a first-pass refinement and verification of this user-submitted learning. "
+                "Treat the claim as a hypothesis "
+                "and check relevant authoritative sources independently. If a source confirms it, propose a "
+                "concise reusable observation with exact source citations. If no source confirms it or sources "
+                "conflict, preserve it as an explicitly user-reported inference and explain the gap."
             ),
             "messages": [],
+            "verify_user_submission": True,
         }
         fingerprint = hashlib.sha256(
             json.dumps(
@@ -455,7 +891,9 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
             if learning is None:
                 return jsonify({"error": f"Learning not found: {learning_id}"}), 404
             if learning["status"] not in {"pending", "approved"}:
-                return jsonify({"error": "Only pending or approved learnings can be refined."}), 409
+                return jsonify(
+                    {"error": "Only pending or approved learnings can be refined."}
+                ), 409
             estimate_text = message + "".join(
                 str(item.get("content") or "")
                 for item in learning["refinement"]["messages"]

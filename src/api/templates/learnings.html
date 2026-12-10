@@ -131,7 +131,7 @@
   <p class="intro">Check the facts and their source evidence. Approve useful findings for future investigations, or reject what should not be retained.</p>
   <section class="panel" style="padding:18px;margin-bottom:20px" aria-labelledby="create-heading">
     <h2 id="create-heading" style="font-size:18px;margin:0 0 5px">Create a learning</h2>
-    <p class="refinement-copy">Start with a rough note. CORE will make a first pass and check useful sources. You can refine it, then approve it separately.</p>
+    <p class="refinement-copy">Start with a rough note. CORE checks it against sources and auto-approves supported findings; unverified claims stay pending for review.</p>
     <form id="create-learning" class="toolbar" style="align-items:flex-end;margin:14px 0 0">
       <div class="field" style="flex:1 1 100%"><label for="new-statement">Learning or observation</label>
         <textarea id="new-statement" required minlength="15" maxlength="480" rows="3" placeholder="What should CORE remember? Keep unverified claims clearly attributed."></textarea></div>
@@ -139,6 +139,16 @@
       <div class="field" style="flex:1 1 300px"><label for="new-when">When is this useful? (optional)</label><input id="new-when" type="text" maxlength="300" placeholder="CORE can suggest reuse guidance"></div>
       <button type="submit" id="create-button" class="primary">Create and refine</button>
     </form>
+  </section>
+  <section class="panel" style="padding:18px;margin-bottom:20px" aria-labelledby="prefill-heading">
+    <div class="toolbar" style="align-items:center;justify-content:space-between">
+      <div><h2 id="prefill-heading" style="font-size:18px;margin:0 0 5px">Historical prefill</h2>
+        <p class="refinement-copy" id="prefill-summary" style="margin:0">Checking available history…</p></div>
+      <button type="button" id="prefill-button" class="primary" disabled>Prefill from history</button>
+    </div>
+    <p class="refinement-copy" style="margin:10px 0 0">Uses retained, compact audit evidence and re-checks pending learnings. Expired audits and full tool responses that were not retained cannot be recovered.</p>
+    <progress id="prefill-progress" max="1" value="0" hidden aria-label="Historical prefill progress" style="width:100%;margin-top:12px"></progress>
+    <p id="prefill-progress-label" class="refinement-copy" hidden aria-live="polite" style="margin:5px 0 0"></p>
   </section>
   <form class="toolbar" id="filters">
     <div class="field"><label for="status-filter">Status</label><select id="status-filter">
@@ -174,6 +184,7 @@
   const $ = id => document.getElementById(id);
   const pageSize = 25;
   let rows = [], total = 0, offset = 0, active = null, busy = false, generation = 0, loadError = "";
+  let prefillCounts = null, prefillRunning = false;
   const selected = new Set();
   function node(tag, text, className) {
     const item = document.createElement(tag);
@@ -209,6 +220,87 @@
     $("previous").disabled = busy || offset === 0;
     $("next").disabled = busy || offset + rows.length >= total;
     for (const id of ["status-filter", "scope-filter", "refresh"]) $(id).disabled = busy;
+    $("prefill-button").disabled = busy || prefillRunning || !prefillCounts ||
+      (!prefillCounts.historical_investigations && !prefillCounts.pending_learnings);
+  }
+  async function refreshPrefillStatus() {
+    try {
+      prefillCounts = await request(api + "/prefill");
+      $("prefill-summary").textContent =
+        `${prefillCounts.historical_investigations} retained investigations ready; ` +
+        `${prefillCounts.pending_learnings} pending learnings ready to check. ` +
+        `Audit retention: ${prefillCounts.audit_retention_days} days.`;
+    } catch (error) {
+      prefillCounts = null;
+      $("prefill-summary").textContent = error.message || "Historical prefill is unavailable.";
+    }
+    controls();
+  }
+  async function runHistoricalPrefill() {
+    if (prefillRunning || !prefillCounts) return;
+    const historical = Number(prefillCounts.historical_investigations || 0);
+    const pending = Number(prefillCounts.pending_learnings || 0);
+    if (!window.confirm(
+      `CORE will review ${historical} retained investigation audits and re-check ${pending} pending learnings. ` +
+      "This runs sequentially and may use model calls. Only retained, compact evidence can be used. Continue?"
+    )) return;
+    prefillRunning = true;
+    $("prefill-button").textContent = "Prefilling…";
+    $("prefill-progress").hidden = false;
+    $("prefill-progress").max = Math.max(1, historical + pending);
+    $("prefill-progress").value = 0;
+    $("prefill-progress-label").hidden = false;
+    $("prefill-progress-label").textContent = "Starting historical prefill…";
+    controls();
+    try {
+      const accepted = await request(api + "/prefill", {
+        method: "POST",
+        headers: {"Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID()},
+        body: JSON.stringify({})
+      });
+      let cursor = 0, result = null;
+      while (true) {
+        const separator = accepted.status_url.includes("?") ? "&" : "?";
+        const job = await request(accepted.status_url + separator + "after=" + cursor);
+        for (const event of job.events || []) {
+          if (Number.isInteger(event.current) && Number.isInteger(event.total)) {
+            $("prefill-progress").max = Math.max(1, event.total);
+            $("prefill-progress").value = Math.min(event.current, event.total);
+            $("prefill-progress-label").textContent = event.message || "Historical prefill is running";
+          }
+          message(event.message || "Historical prefill is running");
+        }
+        cursor = job.next_cursor ?? cursor;
+        if (job.status === "error") throw new Error(job.error || "Historical prefill failed.");
+        if (job.status === "complete") { result = job.result || {}; break; }
+        await new Promise(resolve => window.setTimeout(resolve, 900));
+      }
+      await load(false);
+      await refreshPrefillStatus();
+      if (!result.paused_for_budget) {
+        $("prefill-progress").value = $("prefill-progress").max;
+        $("prefill-progress-label").textContent = "Historical prefill complete.";
+      } else {
+        $("prefill-progress-label").textContent = "Paused at the token budget. Click again later to continue.";
+      }
+      message(
+        `Prefill complete: ${result.historical_saved || 0} historical learnings saved, ` +
+        `${result.historical_auto_approved || 0} auto-approved; ` +
+        `${Math.max(0, (result.historical_saved || 0) - (result.historical_auto_approved || 0))} historical learnings remain pending; ` +
+        `${result.pending_auto_approved || 0} existing pending learnings verified and approved, ` +
+        `${result.pending_still_pending || 0} remain pending, ${result.pending_failed || 0} failed verification. ` +
+        `${result.tokens_used || 0} model input tokens used.` +
+        (result.paused_for_budget ? " Paused at the token budget; run it again later to continue." : "")
+      );
+    } catch (error) {
+      $("prefill-progress-label").textContent = "Historical prefill stopped: " + error.message;
+      message(error.message, true);
+      await refreshPrefillStatus();
+    } finally {
+      prefillRunning = false;
+      $("prefill-button").textContent = "Prefill from history";
+      controls();
+    }
   }
   function renderList() {
     const list = $("learning-list");
@@ -365,6 +457,8 @@
       refinementState = {id: accepted.memory_id, data: null, loading: true, error: "CORE is refining this learning…"};
       await load(false);
       let hasProposal = false;
+      let autoApproved = false;
+      let autoApprovalReason = "";
       if (accepted.status_url) {
         let cursor = 0;
         while (true) {
@@ -376,6 +470,8 @@
             const result = job.result || {};
             if (result.error) throw new Error(result.error);
             hasProposal = Boolean(result.messages?.at(-1)?.proposal_id);
+            autoApproved = result.auto_approved === true;
+            autoApprovalReason = result.auto_approval_reason || "";
             refinementState = {id: accepted.memory_id, data: result, loading: false, error: ""};
             break;
           }
@@ -384,9 +480,11 @@
       }
       $("create-learning").reset();
       await load(false);
-      message(hasProposal
-        ? "CORE proposed a revision. Review it before approval."
-        : "Learning is pending. Read CORE’s reply for why it could not propose a revision.");
+      message(autoApproved
+        ? "CORE independently verified the claim against source evidence and approved the learning."
+        : hasProposal
+          ? `CORE proposed a revision. It remains pending${autoApprovalReason ? `: ${autoApprovalReason}` : " for review"}.`
+          : "Learning is pending. Read CORE’s reply for why it could not propose a revision.");
     } catch (error) {
       refinementState = {id: active, data: null, loading: false, error: error.message};
       message(error.message, true);
@@ -638,6 +736,7 @@
   }
   $("filters").addEventListener("submit", event => { event.preventDefault(); offset = 0; selected.clear(); load(); });
   $("create-learning").addEventListener("submit", createLearning);
+  $("prefill-button").addEventListener("click", runHistoricalPrefill);
   $("status-filter").addEventListener("change", () => { offset = 0; selected.clear(); load(); });
   $("select-page").addEventListener("change", event => {
     selected.clear(); if (event.target.checked) for (const row of rows) selected.add(row.memory_id);
@@ -648,6 +747,7 @@
   $("previous").addEventListener("click", () => { offset = Math.max(0, offset - pageSize); selected.clear(); load(); });
   $("next").addEventListener("click", () => { offset += pageSize; selected.clear(); load(); });
   load();
+  refreshPrefillStatus();
 })();
 </script>
 </body>

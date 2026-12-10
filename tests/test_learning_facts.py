@@ -18,7 +18,15 @@ class FactLearningTests(unittest.TestCase):
             tool_calls_log=[
                 {
                     "tool": "repository_read_files",
-                    "input": {"files": [{"repo": "service", "path": "app/config.go", "ref": "a" * 40}]},
+                    "input": {
+                        "files": [
+                            {
+                                "repo": "service",
+                                "path": "app/config.go",
+                                "ref": "a" * 40,
+                            }
+                        ]
+                    },
                     "output": "resolved commit: " + "a" * 40 + "\n" + QUOTE,
                 }
             ]
@@ -29,10 +37,17 @@ class FactLearningTests(unittest.TestCase):
         self.memory.find_learning_duplicate.return_value = None
         self.memory.save_learning.return_value = "learning-id"
         self.judge = Mock()
-        self.judge.json_response.return_value = {"decision": "approve", "reason": "explicit code branch"}
+        self.judge.json_response.return_value = {
+            "decision": "approve",
+            "reason": "explicit code branch",
+        }
 
     def save(self, judge="default", quote=QUOTE, tool="repository_read_files"):
-        tools = create_knowledge_tools(self.memory, self.judge if judge == "default" else judge, picker_model_id="test-model")
+        tools = create_knowledge_tools(
+            self.memory,
+            self.judge if judge == "default" else judge,
+            picker_model_id="test-model",
+        )
         save = next(item for item in tools if item.name == "save_learning")
         return save.invoke(
             {
@@ -47,6 +62,10 @@ class FactLearningTests(unittest.TestCase):
         )
 
     def test_matched_fact_retains_source_path_revision_and_waits_for_approval(self):
+        self.judge.json_response.return_value = {
+            "decision": "pending",
+            "reason": "the source supports the observation but review remains open",
+        }
         self.assertIn("PENDING", self.save())
         saved = self.memory.save_learning.call_args.kwargs
         source = saved["facts"][0]["evidence"][0]["source"]
@@ -55,42 +74,66 @@ class FactLearningTests(unittest.TestCase):
         self.assertEqual(saved["facts"][0]["evidence"][0]["quote"], QUOTE)
 
     def test_user_correction_can_be_proposed_as_pending_unverified_inference(self):
-        user_claim = "seceng gateway auth service is the name of the service for auth gateway"
+        user_claim = (
+            "seceng gateway auth service is the name of the service for auth gateway"
+        )
         self.context.request_state["_learning_user_statements"] = [user_claim]
-        tools = create_knowledge_tools(self.memory, self.judge, picker_model_id="test-model")
+        tools = create_knowledge_tools(
+            self.memory, self.judge, picker_model_id="test-model"
+        )
         save = next(item for item in tools if item.name == "save_learning")
-        result = save.invoke({
-            "title": "Possible user-reported service mapping (unverified)",
-            "facts": [{
-                "kind": "inference",
-                "statement": "User reports SecEng Gateway Auth is the service name for Auth Gateway.",
-                "evidence": [
-                    {"tool": "user_query", "quote": user_claim, "location": "user_query"},
+        result = save.invoke(
+            {
+                "title": "Possible user-reported service mapping (unverified)",
+                "facts": [
+                    {
+                        "kind": "inference",
+                        "statement": "User reports SecEng Gateway Auth is the service name for Auth Gateway.",
+                        "evidence": [
+                            {
+                                "tool": "user_query",
+                                "quote": user_claim,
+                                "location": "user_query",
+                            },
+                        ],
+                    }
                 ],
-            }],
-        })
+            }
+        )
         self.assertIn("PENDING", result)
         saved_fact = self.memory.save_learning.call_args.kwargs["facts"][0]
         self.assertEqual(saved_fact["kind"], "inference")
-        self.assertEqual(saved_fact["evidence"][0]["source"]["status"], "unverified_pending_review")
+        self.assertEqual(
+            saved_fact["evidence"][0]["source"]["status"], "unverified_pending_review"
+        )
         self.assertEqual(saved_fact["evidence"][0]["source"]["message_index"], 0)
 
     def test_assistant_thread_text_cannot_be_cited_as_a_user_statement(self):
-        self.context.request_state["_learning_user_statements"] = ["User asks about the auth service mapping."]
-        tools = create_knowledge_tools(self.memory, self.judge, picker_model_id="test-model")
+        self.context.request_state["_learning_user_statements"] = [
+            "User asks about the auth service mapping."
+        ]
+        tools = create_knowledge_tools(
+            self.memory, self.judge, picker_model_id="test-model"
+        )
         save = next(item for item in tools if item.name == "save_learning")
-        result = save.invoke({
-            "title": "User-reported mapping",
-            "facts": [{
-                "kind": "inference",
-                "statement": "User reports the service is auth gateway.",
-                "evidence": [{
-                    "tool": "user_query",
-                    "quote": "Assistant previously claimed this service is auth gateway.",
-                    "location": "user_query",
-                }],
-            }],
-        })
+        result = save.invoke(
+            {
+                "title": "User-reported mapping",
+                "facts": [
+                    {
+                        "kind": "inference",
+                        "statement": "User reports the service is auth gateway.",
+                        "evidence": [
+                            {
+                                "tool": "user_query",
+                                "quote": "Assistant previously claimed this service is auth gateway.",
+                                "location": "user_query",
+                            }
+                        ],
+                    }
+                ],
+            }
+        )
         self.assertIn("rejected", result)
         self.memory.save_learning.assert_not_called()
 
@@ -106,16 +149,23 @@ class FactLearningTests(unittest.TestCase):
                 "evidence_checked": True,
                 "observed_at": "2026-11-17T00:00:00+00:00",
                 "when_to_use": "When routing auth service investigations",
-                "facts": [{
-                    "kind": "inference",
-                    "statement": "SecEng Gateway Auth is the service name for Auth Gateway.",
-                    "evidence": [{
-                        "tool": "user_query",
-                        "location": "user_query",
-                        "quote": "the user-provided mapping",
-                        "source": {"kind": "user_provided_claim", "status": "unverified_pending_review"},
-                    }],
-                }],
+                "facts": [
+                    {
+                        "kind": "inference",
+                        "statement": "SecEng Gateway Auth is the service name for Auth Gateway.",
+                        "evidence": [
+                            {
+                                "tool": "user_query",
+                                "location": "user_query",
+                                "quote": "the user-provided mapping",
+                                "source": {
+                                    "kind": "user_provided_claim",
+                                    "status": "unverified_pending_review",
+                                },
+                            }
+                        ],
+                    }
+                ],
             },
         )
         session = Mock()
@@ -136,11 +186,17 @@ class FactLearningTests(unittest.TestCase):
         self.assertIn("Fact: SecEng Gateway Auth", record.content)
         self.assertNotIn("unverified", record.content)
         repository._embed_one.assert_called_once_with(
-            "user-reported service mapping\nWhen routing auth service investigations"
+            "user-reported service mapping\nWhen routing auth service investigations\n"
+            "SecEng Gateway Auth is the service name for Auth Gateway."
         )
 
-    def test_exact_repeat_skips_quality_judge_and_preserves_existing_review_status(self):
-        self.memory.find_learning_duplicate.return_value = {"memory_id": "original", "status": "rejected"}
+    def test_exact_repeat_skips_quality_judge_and_preserves_existing_review_status(
+        self,
+    ):
+        self.memory.find_learning_duplicate.return_value = {
+            "memory_id": "original",
+            "status": "rejected",
+        }
         result = self.save()
         self.assertIn("already exists", result)
         self.assertIn("status=rejected", result)
@@ -148,8 +204,12 @@ class FactLearningTests(unittest.TestCase):
         self.memory.save_learning.assert_not_called()
 
     def test_unavailable_duplicate_check_fails_closed_with_a_diagnostic(self):
-        self.memory.find_learning_duplicate.side_effect = RuntimeError("fixture database unavailable")
-        with self.assertLogs("src.agents.tools.knowledge_tools", level="WARNING") as logs:
+        self.memory.find_learning_duplicate.side_effect = RuntimeError(
+            "fixture database unavailable"
+        )
+        with self.assertLogs(
+            "src.agents.tools.knowledge_tools", level="WARNING"
+        ) as logs:
             result = self.save()
         self.assertIn("duplicate check unavailable", result)
         self.assertIn("fixture database unavailable", logs.output[0])
@@ -157,7 +217,10 @@ class FactLearningTests(unittest.TestCase):
         self.memory.save_learning.assert_not_called()
 
     def test_invented_quotes_and_failed_sources_cannot_be_saved(self):
-        self.assertIn("rejected", self.save(quote="A fabricated source excerpt that never appeared"))
+        self.assertIn(
+            "rejected",
+            self.save(quote="A fabricated source excerpt that never appeared"),
+        )
         self.context.tool_calls_log[0]["output"] = "Error: source unavailable " + QUOTE
         self.assertIn("rejected", self.save())
         self.judge.json_response.assert_not_called()
@@ -165,25 +228,34 @@ class FactLearningTests(unittest.TestCase):
 
     def test_agent_conclusions_are_not_independent_evidence(self):
         self.context.tool_calls_log = [{"tool": "delegate_to_core", "output": QUOTE}]
-        self.assertIn("not independent source evidence", self.save(tool="delegate_to_core"))
+        self.assertIn(
+            "not independent source evidence", self.save(tool="delegate_to_core")
+        )
         self.memory.save_learning.assert_not_called()
 
     def test_synthesized_code_answers_are_not_source_evidence(self):
-        self.context.tool_calls_log = [{"tool": "sourcebot_ask_codebase", "output": QUOTE}]
-        self.assertIn("not independent source evidence", self.save(tool="sourcebot_ask_codebase"))
+        self.context.tool_calls_log = [
+            {"tool": "sourcebot_ask_codebase", "output": QUOTE}
+        ]
+        self.assertIn(
+            "not independent source evidence", self.save(tool="sourcebot_ask_codebase")
+        )
         self.memory.save_learning.assert_not_called()
 
-    def test_absent_failed_and_invalid_judges_fail_closed(self):
-        self.assertIn("rejected", self.save(judge=None))
+    def test_absent_failed_and_invalid_judges_remain_pending(self):
+        self.assertIn("PENDING", self.save(judge=None))
         self.judge.json_response.side_effect = RuntimeError("unavailable")
-        self.assertIn("rejected", self.save())
+        self.assertIn("PENDING", self.save())
         self.judge.json_response.side_effect = None
         self.judge.json_response.return_value = None
-        self.assertIn("rejected", self.save())
-        self.memory.save_learning.assert_not_called()
+        self.assertIn("PENDING", self.save())
+        self.assertEqual(self.memory.save_learning.call_count, 3)
 
     def test_unsupported_causal_inference_rejected_by_factual_review(self):
-        self.judge.json_response.return_value = {"decision": "reject", "reason": "causality is not established by the quote"}
+        self.judge.json_response.return_value = {
+            "decision": "reject",
+            "reason": "causality is not established by the quote",
+        }
         self.assertIn("causality is not established", self.save())
         self.memory.save_learning.assert_not_called()
 
@@ -191,21 +263,32 @@ class FactLearningTests(unittest.TestCase):
         repository = LearningRepository.__new__(LearningRepository)
         repository._embed_one = Mock()
         with self.assertRaisesRegex(ValueError, "Free-form"):
-            repository.save_learning(title="Guess", content="Probably a cache issue", category="debugging", db_key="agent")
+            repository.save_learning(
+                title="Guess",
+                content="Probably a cache issue",
+                category="debugging",
+                db_key="agent",
+            )
         repository._embed_one.assert_not_called()
 
     def test_legacy_approval_requires_checked_evidence(self):
         repository = LearningRepository.__new__(LearningRepository)
         session = Mock()
-        session.execute.return_value.scalar_one_or_none.return_value = SimpleNamespace(metadata_json={"status": "pending"})
+        session.execute.return_value.scalar_one_or_none.return_value = SimpleNamespace(
+            metadata_json={"status": "pending"}
+        )
         repository._transaction = lambda: nullcontext(session)
         with self.assertRaisesRegex(ValueError, "no checked investigation evidence"):
             repository.update_learning_status("legacy-id", "approved")
 
     def test_free_form_api_cannot_bypass_investigation_evidence(self):
         app = AgentFlask(__name__)
-        app.services = SimpleNamespace(memory_db_manager=SimpleNamespace(get=lambda: self.memory))
+        app.services = SimpleNamespace(
+            memory_db_manager=SimpleNamespace(get=lambda: self.memory)
+        )
         register_learning_routes(app)
-        response = app.test_client().post("/learnings", json={"title": "Guess", "content": "Probably Redis"})
+        response = app.test_client().post(
+            "/learnings", json={"title": "Guess", "content": "Probably Redis"}
+        )
         self.assertEqual(response.status_code, 400)
         self.memory.save_learning.assert_not_called()

@@ -1,12 +1,20 @@
 AGENTIC_PICKER_PROMPT = """\
-You are picking the most relevant approved learnings for a diagnostic query.
+You are ranking approved learnings for a diagnostic query. Candidates were
+retrieved broadly using embedding similarity and exact keyword matches; their
+retrieval_rank and match_signals show the combined rank and which paths found
+them. Use these as hints, not hard relevance cutoffs.
 
-You will receive the user's question and candidate learning summaries. Select at
-most {limit} learnings that can materially help answer the question. Prefer
-relevance over keyword overlap.
+You will receive the user's question and candidate learning summaries. Return
+up to {limit} candidates that may materially help, including close semantic or
+scope-related matches even when wording differs. Do not require exact keyword
+overlap or certainty of usefulness. Exclude only clearly unrelated entries or
+entries whose service/environment scope conflicts. If relevance is ambiguous,
+include the candidate and say why; the investigating agent can judge it with
+the full learning and live/source evidence. Prefer useful recall over a narrow
+empty result, but do not choose an obviously unrelated entry just to fill space.
 
 Reply only as JSON: {{"memory_ids": ["<id>", ...], "reason": "<short rationale>"}}.
-If nothing is relevant, return {{"memory_ids": [], "reason": "no relevant learnings"}}.
+Return an empty list only when all candidates are clearly unrelated.
 """
 
 LEARNING_JUDGE_PROMPT = """\
@@ -29,14 +37,16 @@ patterns; generalize incidental run-specific values out of the reusable
 guidance. If no reusable lesson remains after removing one-off details, reject
 the entry.
 
-Approve only when every direct observation in the title, when_to_use and facts
-is explicitly supported by the quoted evidence. A proposed inference may be
-considered for human approval when it is explicitly marked as an inference, its
-concrete supporting clues are cited, its exact scope is stated, and the missing
-validation is named. If the entry contains an inference, mark it as possible or
-unverified in its title and fact classification. Keep the statement itself as a
-concise declarative claim; its kind and evidence prefix carry the pending status.
-Reject unsupported speculation, unlabeled hypotheses,
+Assess whether each reusable claim has enough evidence to be useful now; do not
+demand certainty or multiple sources when one authoritative source is adequate.
+Weigh source quality, scope and consistency. Return `verified` when the evidence
+reasonably supports reuse in the stated scope, `pending` when a coherent claim
+may be useful but remains uncertain or cannot be checked from available
+sources, and `reject` only when it is not reusable, not an actual claim, or
+directly contradicted by the available evidence. Do not reject a coherent
+user-reported hypothesis merely because it cannot be tested; keep it pending.
+A testable user claim may be verified when source evidence supports it. Do not
+treat merely related clues as confirmation. Reject unlabeled hypotheses,
 unverified resolutions presented as facts, causal claims established only by
 correlation, and generalizations beyond the inspected code/commit/environment.
 A quoted proposal, comment, user belief or historical design does not establish
@@ -91,12 +101,21 @@ source scope and commit provenance.
 An exact excerpt from user_query records what the user asserted; it does not
 independently verify the assertion. A reusable user-provided name, mapping,
 architecture pattern, configuration meaning, query recipe or operational
-finding may still be proposed from the user statement alone as a clearly
-attributed, unverified inference. Do not reject it solely because tool evidence
-does not independently confirm it. Keep the proposal explicitly user-reported
-and pending human approval; approval accepts it as reusable knowledge. Never
-present it as an approved fact before that review.
+finding may be proposed as a clearly attributed inference. If independent
+source evidence reasonably corroborates it, mark it verified. Corroboration can
+come from one strong source or a consistent combination of relevant clues; it
+need not repeat the user's exact wording. If evidence is only loosely related,
+conflicting, or inconclusive, keep it pending. Never treat the user quote itself
+as corroboration.
+
+When an existing approved learning is included for comparison, treat it as a
+useful but revisable hypothesis, not as proof or a constraint on new findings.
+Allow an in-place correction when the new cited evidence reasonably establishes
+the updated claim for its stated scope. Keep the existing entry unchanged when
+the evidence is ambiguous; the candidate can remain pending for later evidence
+or review. Do not require certainty or preserve stale wording just to avoid a
+change.
 
 Candidate JSON includes title, when_to_use and content. Reply only as JSON:
-{{"decision": "approve" | "reject", "reason": "<specific evidence assessment>"}}.
+{{"decision": "verified" | "pending" | "reject", "reason": "<specific evidence assessment>"}}.
 """

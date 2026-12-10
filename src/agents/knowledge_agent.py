@@ -55,9 +55,13 @@ _KNOWLEDGE_ROLE_PROMPT = (
     "query method, code path, or document reference those results revealed. A "
     "blocked or incomplete investigation may still establish an individual durable "
     "fact, but never learn its unresolved conclusion. Require exact quotes from "
-    "source evidence. Never retain "
-    "credentials or signed URLs. Never save assumptions, hypotheses, inferred causes, "
-    "transcripts, or unsupported conclusions. "
+    "source evidence. Never retain credentials or signed URLs. Keep plausible but "
+    "unverified user hypotheses as pending learnings instead of discarding them. "
+    "Do not present them as verified facts. During investigation review, compare a "
+    "genuinely conflicting finding with approved knowledge and correct a stale or wrong "
+    "entry in place when current source evidence reasonably supports the correction. "
+    "Existing learnings are hints, not evidence. Do not save transcripts or unsupported "
+    "conclusions as verified facts. "
     "Report only what sources return."
 )
 _SYSTEM_PROMPT = _KNOWLEDGE_ROLE_PROMPT

@@ -12,6 +12,7 @@ from src.agents.db_registry import DBRegistry
 from src.agents.investigation import create_investigation_tools
 from src.agents.knowledge_agent import KnowledgeAgent
 from src.agents.learning_workflow import (
+    review_historical_investigation,
     schedule_learning_review as schedule_background_learning_review,
 )
 from src.agents.research_policy import documentation_enabled
@@ -324,7 +325,7 @@ class AgentTeam:
         try:
             result = self._search_approved_learnings(
                 normalized,
-                limit=10 if exclude_ids or vector_only else 5,
+                limit=10,
                 vector_only=vector_only,
             )
         except Exception as exc:
@@ -342,7 +343,7 @@ class AgentTeam:
             return "", {}
         result = _exclude_known_learnings(result, exclude_ids or set())
         if exclude_ids is not None:
-            result = _limit_learning_context(result, 5)
+            result = _limit_learning_context(result, 10)
         if not result.strip():
             return "", {}
         return result, _learning_ids_from_context(result)
@@ -384,7 +385,10 @@ class AgentTeam:
         limit: int = 5,
         vector_only: bool = False,
     ) -> str:
-        if not vector_only and self._config.knowledge_search_mode == "agentic":
+        if not vector_only and self._config.knowledge_search_mode in {
+            "agentic",
+            "hybrid",
+        }:
             return search_agentic(
                 self._memory_db,
                 self._llm,
@@ -593,6 +597,29 @@ class AgentTeam:
             evidence_tools=evidence_tools,
             user_statements=user_statements or [],
             shared_findings=shared_findings or [],
+        )
+
+    def prefill_historical_investigation(
+        self, query: str, solution: str, tool_calls: list[dict]
+    ) -> dict[str, Any]:
+        """Extract cited learnings from one retained audit row."""
+        evidence_tools = {
+            tool.name
+            for tools in self._direct_tool_defs.values()
+            for tool in tools
+            if tool.name not in _NON_EVIDENCE_TOOLS
+            or tool.name == "read_investigation_evidence"
+        }
+        evidence_tools.update(
+            {"discover_tools", "read_shared_findings", "update_shared_findings"}
+        )
+        return review_historical_investigation(
+            knowledge_agent=self._knowledge["core"].agent,
+            agent_role="core",
+            query=query,
+            solution=solution,
+            tool_calls=tool_calls,
+            evidence_tools=evidence_tools,
         )
 
     def get_tools_info(self) -> list:

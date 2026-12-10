@@ -384,14 +384,16 @@ class QueryJobs:
                         return
                     events = list(row.events or [])
                     row.sequence += 1
-                    events.append(
-                        {
-                            "sequence": row.sequence,
-                            "type": "progress",
-                            "stage": str(event.get("stage", ""))[:100],
-                            "message": str(event.get("message", ""))[:2000],
-                        }
-                    )
+                    progress_event = {
+                        "sequence": row.sequence,
+                        "type": "progress",
+                        "stage": str(event.get("stage", ""))[:100],
+                        "message": str(event.get("message", ""))[:2000],
+                    }
+                    for key in ("current", "total"):
+                        if isinstance(event.get(key), int) and event[key] >= 0:
+                            progress_event[key] = event[key]
+                    events.append(progress_event)
                     row.events = events[-256:]
                     row.lease_expires_at = datetime.now(timezone.utc) + timedelta(
                         seconds=self._lease_seconds
@@ -462,14 +464,16 @@ class QueryJobs:
             with self._lock:
                 job = self._jobs[job_id]
                 job.sequence += 1
-                job.events.append(
-                    {
-                        "sequence": job.sequence,
-                        "type": "progress",
-                        "stage": str(event.get("stage", ""))[:100],
-                        "message": str(event.get("message", ""))[:2000],
-                    }
-                )
+                progress_event = {
+                    "sequence": job.sequence,
+                    "type": "progress",
+                    "stage": str(event.get("stage", ""))[:100],
+                    "message": str(event.get("message", ""))[:2000],
+                }
+                for key in ("current", "total"):
+                    if isinstance(event.get(key), int) and event[key] >= 0:
+                        progress_event[key] = event[key]
+                job.events.append(progress_event)
 
         try:
             result = work(job_id, publish)

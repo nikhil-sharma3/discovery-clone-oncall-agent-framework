@@ -14,7 +14,7 @@ DEFAULT_BIFROST_BASE_URL = "https://bifrost-llm-proxy-alb-0.cmd.hotstar-prod.com
 DEFAULT_BIFROST_EMBEDDING_BASE_URL = (
     "https://origin-bifrost-llm-proxy.cmd.hotstar-prod.com/v1/embeddings"
 )
-DEFAULT_KNOWLEDGE_SEARCH_MODE = "vector"
+DEFAULT_KNOWLEDGE_SEARCH_MODE = "hybrid"
 
 
 @dataclass

@@ -6,8 +6,14 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from src.agents.tools.knowledge_search import search_agentic, search_vector
-from src.agents.tools.learning_facts import LearningFact, facts_content, grounded_facts
-from src.agents.tools.learning_quality import evaluate_learning_quality
+from src.agents.tools.learning_facts import (
+    LearningFact,
+    facts_content,
+    framework_auto_approval_blocker,
+    grounded_facts,
+    has_independent_source_evidence,
+)
+from src.agents.tools.learning_quality import evaluate_learning_assessment
 from src.agents.tools.tool_def import ToolDef
 from src.integrations.repository_diagnostics import repository_diagnostic
 from src.llm.run_context import current_request_context
@@ -36,7 +42,9 @@ class SearchKnowledgeInput(BaseModel):
     queries: list[str] = Field(
         description="List of 2-4 varied search queries based on the service, symptom, and diagnostic question."
     )
-    limit: int = Field(default=5, description="Maximum number of results to return")
+    limit: int = Field(
+        default=10, description="Maximum number of relevant results to return"
+    )
     db_key: str = Field(
         default="", description="Optional database-key filter. Empty = no filter."
     )
@@ -67,10 +75,55 @@ class SaveLearningInput(BaseModel):
     )
 
 
+class RefineLearningInput(BaseModel):
+    memory_id: str = Field(
+        min_length=1,
+        max_length=64,
+        description="ID of the related approved learning returned by search_knowledge",
+    )
+    title: str = Field(min_length=1, max_length=160)
+    when_to_use: str = Field(default="", max_length=300)
+    facts: list[LearningFact] = Field(min_length=1, max_length=3)
+
+
+def _save_pending_correction(
+    memory_db: Any,
+    memory_id: str,
+    title: str,
+    category: str,
+    when_to_use: str,
+    facts: list[dict],
+    reason: str,
+) -> str:
+    try:
+        duplicate = memory_db.find_learning_duplicate(facts, KNOWLEDGE_DB_KEY, category)
+        if duplicate:
+            return existing_learning_message(
+                duplicate["memory_id"], duplicate["status"]
+            )
+        pending_id = memory_db.save_learning(
+            title=title,
+            content=facts_content(facts),
+            category=category,
+            db_key=KNOWLEDGE_DB_KEY,
+            when_to_use=when_to_use,
+            facts=facts,
+            correction_of=memory_id,
+        )
+        return (
+            f"Learning saved as pending correction candidate (id={pending_id}) for "
+            f"approved learning {memory_id}; {reason}. The approved learning remains unchanged."
+        )
+    except ExistingLearning as existing:
+        return existing_learning_message(existing.memory_id, existing.status)
+    except Exception as exc:
+        return f"Correction candidate was not saved: {repository_diagnostic(str(exc), max_chars=500)}"
+
+
 def create_knowledge_tools(  # noqa: C901
     memory_db: Any,
     llm: Any = None,
-    mode: str = "vector",
+    mode: str = "hybrid",
     *,
     picker_model_id: str,
 ) -> list[ToolDef]:
@@ -79,13 +132,13 @@ def create_knowledge_tools(  # noqa: C901
 
     def search_knowledge(
         queries: list[str],
-        limit: int = 5,
+        limit: int = 10,
         db_key: str = "",
     ) -> str:
         if not memory_db:
             return "Error: memory DB not available"
         resolved_db_key = (db_key or "").strip() or None
-        if mode == "agentic":
+        if mode in {"agentic", "hybrid"}:
             try:
                 return search_agentic(
                     memory_db,
@@ -133,7 +186,7 @@ def create_knowledge_tools(  # noqa: C901
         if existing:
             return existing_learning_message(existing["memory_id"], existing["status"])
         content = facts_content(verified_facts)
-        approved, reason = evaluate_learning_quality(
+        assessment, reason = evaluate_learning_assessment(
             llm,
             title,
             content,
@@ -141,7 +194,7 @@ def create_knowledge_tools(  # noqa: C901
             model_id=picker_model_id,
             category="knowledge",
         )
-        if not approved:
+        if assessment == "reject":
             logger.info(
                 "[save_learning] rejected: title=%r reason=%s",
                 (title or "")[:80],
@@ -167,18 +220,115 @@ def create_knowledge_tools(  # noqa: C901
             return existing_learning_message(existing.memory_id, existing.status)
         except Exception as exc:
             return f"Error saving learning: {repository_diagnostic(str(exc), max_chars=1000)}"
+        blocker = framework_auto_approval_blocker(verified_facts)
+        if assessment != "verified":
+            blocker = f"evidence review is inconclusive: {reason}"
+        if blocker is None:
+            try:
+                auto_approved = memory_db.update_learning_status(
+                    memory_id, "approved", approval_source="framework"
+                )
+                if auto_approved:
+                    return (
+                        f"Learning saved and approved by framework evidence review (id={memory_id}). "
+                        "It is now available to approved knowledge search."
+                    )
+                blocker = "framework could not mark the learning approved"
+            except Exception as exc:
+                logger.warning(
+                    "[save_learning] evidence-backed auto-approval failed for %s: %s",
+                    memory_id,
+                    repository_diagnostic(str(exc), max_chars=500),
+                )
+                blocker = "framework approval could not be persisted"
         return (
-            f"Learning saved as PENDING (id={memory_id}). "
-            f"A user must approve it via PATCH /learnings/{memory_id} "
-            f"before it appears in knowledge search results."
+            f"Learning saved as PENDING (id={memory_id}); {blocker}. "
+            f"It needs review via PATCH /learnings/{memory_id} before appearing in knowledge search results."
         )
+
+    def refine_learning(
+        memory_id: str,
+        title: str,
+        facts: list[dict],
+        when_to_use: str = "",
+    ) -> str:
+        context = current_request_context.get(None)
+        if not context or not context.request_state.get("_learning_review"):
+            return "Approved learnings can only be refined by the investigation learning review."
+        try:
+            existing = memory_db.get_learning_for_refinement(memory_id)
+            if not existing or existing.get("status") != "approved":
+                return "The referenced approved learning was not found; save this as a new learning instead."
+            verified_facts = grounded_facts(facts)
+            if not has_independent_source_evidence(verified_facts):
+                return "Existing learning unchanged: no source-backed correction to propose."
+            blocker = framework_auto_approval_blocker(verified_facts)
+            if blocker:
+                return _save_pending_correction(
+                    memory_db,
+                    memory_id,
+                    title,
+                    existing.get("category", "knowledge"),
+                    when_to_use,
+                    verified_facts,
+                    blocker,
+                )
+            assessment, reason = evaluate_learning_assessment(
+                llm,
+                title,
+                facts_content(verified_facts),
+                when_to_use,
+                model_id=picker_model_id,
+                category=existing.get("category", "knowledge"),
+                comparison_learning={
+                    "title": existing.get("title", ""),
+                    "when_to_use": existing.get("when_to_use", ""),
+                    "content": existing.get("content", ""),
+                },
+            )
+            if assessment == "pending":
+                return _save_pending_correction(
+                    memory_db,
+                    memory_id,
+                    title,
+                    existing.get("category", "knowledge"),
+                    when_to_use,
+                    verified_facts,
+                    reason,
+                )
+            if assessment == "reject":
+                return (
+                    "Existing learning unchanged: the proposed correction was rejected "
+                    f"({reason})."
+                )
+            refined = memory_db.replace_approved_learning(
+                memory_id=memory_id,
+                title=title,
+                category=existing.get("category", "knowledge"),
+                when_to_use=when_to_use,
+                facts=verified_facts,
+                reason=reason,
+            )
+            if not refined:
+                return "Existing learning changed or is no longer approved; save a pending candidate instead."
+            return f"Verified learning refined in place (id={memory_id}); no prior version was retained."
+        except (ExistingLearning, ValueError) as error:
+            return f"Learning refinement left unchanged: {error}"
+        except Exception as exc:
+            logger.warning(
+                "[refine_learning] update failed for %s: %s",
+                memory_id,
+                repository_diagnostic(str(exc), max_chars=500),
+            )
+            return "Learning refinement could not be saved; the approved learning remains unchanged."
 
     return [
         ToolDef(
             name="search_knowledge",
             description=(
                 "Search approved domain, architecture, configuration, and operational facts. "
-                "The mode (vector vs agentic) is set by KNOWLEDGE_SEARCH_MODE. Use "
+                "Retrieval broadly blends embedding similarity and exact keyword matches, then uses "
+                "an LLM to rank semantic relevance. Use "
                 "this BEFORE search_atlassian — it's faster and contains curated, verified "
                 "information."
             ),
@@ -201,11 +351,25 @@ def create_knowledge_tools(  # noqa: C901
                 "Each statement needs exact quotes from successful investigation source results or an exact "
                 "user-authored prompt/follow-up. User-authored "
                 "claims must be labeled as user-reported inferences "
-                "until human approval. No unsupported speculation or inferred root causes. "
-                "The factual-support check must pass; approval is still required through PATCH /learnings/<id>."
+                "until independent source evidence corroborates them. User statements alone never count as verification. "
+                "No unsupported speculation or inferred root causes. Source-backed claims are assessed for "
+                "evidence strength: independently verified hypotheses may be auto-approved, while uncertain or "
+                "untestable claims remain pending for human review."
             ),
             func=save_learning,
             args_schema=SaveLearningInput,
+            agent_roles=_SERVICE_AGENT_ROLES,
+        ),
+        ToolDef(
+            name="refine_learning",
+            description=(
+                "Correct an existing approved learning in place when current investigation source evidence "
+                "establishes that it is wrong, incomplete, or outdated. Search for its memory_id first. "
+                "The framework checks the cited evidence; uncertain corrections leave the existing learning unchanged. "
+                "Available only during background investigation learning review."
+            ),
+            func=refine_learning,
+            args_schema=RefineLearningInput,
             agent_roles=_SERVICE_AGENT_ROLES,
         ),
     ]

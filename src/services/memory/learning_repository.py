@@ -2,12 +2,16 @@
 
 import logging
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, cast
 
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import delete, func, literal_column, or_, select
 
-from src.agents.tools.learning_facts import facts_content
+from src.agents.tools.learning_facts import (
+    facts_content,
+    framework_auto_approval_blocker,
+    has_independent_source_evidence,
+)
 from src.db.models import AgentMemory
 from src.services.memory.learning_limits import (
     ExistingLearning,
@@ -24,6 +28,15 @@ _VALID_STATUSES = frozenset({"approved", "rejected"})
 MAX_REFINEMENT_TURNS = 12
 
 
+def _proposal_has_source_evidence(proposal: dict[str, Any]) -> bool:
+    metadata = proposal.get("metadata")
+    return bool(
+        isinstance(metadata, dict)
+        and metadata.get("evidence_checked") is True
+        and has_independent_source_evidence(metadata.get("facts"))
+    )
+
+
 def _refinement_proposals(
     refinement: dict[str, Any],
 ) -> tuple[list[dict], str | None, dict | None]:
@@ -33,8 +46,13 @@ def _refinement_proposals(
         if isinstance(item, dict)
         and isinstance(item.get("id"), str)
         and isinstance(item.get("proposal"), dict)
+        and _proposal_has_source_evidence(item["proposal"])
     ]
-    if not proposals and isinstance(refinement.get("draft"), dict):
+    if (
+        not proposals
+        and isinstance(refinement.get("draft"), dict)
+        and _proposal_has_source_evidence(refinement["draft"])
+    ):
         revision = int(
             refinement.get("draft_revision") or refinement.get("revision", 0)
         )
@@ -54,6 +72,30 @@ def _refinement_proposals(
     return proposals, selected_id, selected
 
 
+def _retain_source_backed_proposals(refinement: dict[str, Any]) -> list[dict]:
+    proposals, _, _ = _refinement_proposals(refinement)
+    proposals = proposals[-MAX_REFINEMENT_TURNS:]
+    refinement["proposals"] = proposals
+    if proposals:
+        selected = proposals[-1]
+        refinement.update(
+            {
+                "selected_proposal_id": selected["id"],
+                "draft": selected["proposal"],
+                "draft_revision": selected["revision"],
+            }
+        )
+    else:
+        for key in (
+            "selected_proposal_id",
+            "draft",
+            "draft_revision",
+            "applied_proposal_id",
+        ):
+            refinement.pop(key, None)
+    return proposals
+
+
 class LearningRevisionConflict(ValueError):
     """Another reviewer update changed this learning during refinement."""
 
@@ -70,24 +112,39 @@ def _approved_title(title: str) -> str:
     return cleaned or title
 
 
+def _learning_embedding_text(title: str, when_to_use: str, facts: list[dict]) -> str:
+    return "\n".join(
+        text
+        for text in [
+            title,
+            when_to_use,
+            *(str(fact.get("statement") or "") for fact in facts),
+        ]
+        if text
+    )
+
+
 class LearningRepository(PostgresMemoryRepository):
     """Manage pending, approved, and rejected agent learnings."""
 
     @staticmethod
-    def _existing(session, facts, db_key, category="knowledge"):
+    def _existing(session, facts, db_key, category="knowledge", exclude_memory_id=None):
         fingerprints = [fingerprint(facts, db_key, category)]
         if category != "tool_usage":
             fingerprints.append(fingerprint(facts, db_key, None))
+        filters = [
+            AgentMemory.memory_type == "knowledge",
+            AgentMemory.database_key == db_key,
+            AgentMemory.metadata_json["fingerprint"].astext.in_(fingerprints),
+        ]
+        if exclude_memory_id is not None:
+            filters.append(AgentMemory.memory_id != exclude_memory_id)
         row = session.execute(
             select(
                 AgentMemory.memory_id,
                 AgentMemory.metadata_json["status"].astext.label("status"),
             )
-            .where(
-                AgentMemory.memory_type == "knowledge",
-                AgentMemory.database_key == db_key,
-                AgentMemory.metadata_json["fingerprint"].astext.in_(fingerprints),
-            )
+            .where(*filters)
             .limit(1)
         ).first()
         return {"memory_id": str(row.memory_id), "status": row.status} if row else None
@@ -95,6 +152,91 @@ class LearningRepository(PostgresMemoryRepository):
     def find_learning_duplicate(self, facts, db_key, category="knowledge"):
         with self._session() as session:
             return self._existing(session, facts, db_key, category)
+
+    def replace_approved_learning(
+        self,
+        *,
+        memory_id: str,
+        title: str,
+        category: str,
+        when_to_use: str,
+        facts: list[dict],
+        reason: str,
+    ) -> bool:
+        """Replace an approved learning in place after source-backed verification."""
+        with self._transaction() as session:
+            record = session.execute(
+                select(AgentMemory)
+                .where(
+                    AgentMemory.memory_id == memory_id,
+                    AgentMemory.memory_type == "knowledge",
+                )
+                .with_for_update()
+            ).scalar_one_or_none()
+            if record is None:
+                return False
+            current_metadata = dict(
+                cast(dict[str, Any] | None, record.metadata_json) or {}
+            )
+            if current_metadata.get("status") != "approved":
+                return False
+            lock_key = int.from_bytes(
+                bytes.fromhex(fingerprint([], record.database_key))[:8], signed=True
+            )
+            session.execute(select(func.pg_advisory_xact_lock(lock_key)))
+            _content, metadata = prepare_learning(
+                title, facts, when_to_use, record.database_key, category
+            )
+            duplicate = self._existing(
+                session,
+                facts,
+                record.database_key,
+                category,
+                exclude_memory_id=record.memory_id,
+            )
+            if duplicate:
+                raise ExistingLearning(duplicate["memory_id"], duplicate["status"])
+            for fact in metadata["facts"]:
+                if fact.get("kind") == "inference":
+                    fact["proposed_kind"] = "inference"
+                    fact["kind"] = "observation"
+                for citation in fact.get("evidence", []):
+                    if citation.get("location") == "user_query":
+                        source = dict(citation.get("source") or {})
+                        source["status"] = "corroborated_by_framework_evidence"
+                        citation["source"] = source
+            metadata.update(
+                {
+                    "status": "approved",
+                    "approval_source": "framework_refinement",
+                    "approved_at": current_metadata.get("approved_at")
+                    or datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                    "framework_refined_at": datetime.now(timezone.utc).isoformat(
+                        timespec="seconds"
+                    ),
+                    "framework_refinement_count": int(
+                        current_metadata.get("framework_refinement_count", 0)
+                    )
+                    + 1,
+                    "framework_refinement_reason": str(reason)[:500],
+                }
+            )
+            record.question = _approved_title(title)
+            record.content = (
+                f"Observed at: {metadata.get('observed_at', 'unknown')}\n"
+                + facts_content(metadata["facts"], include_quotes=False)
+            )
+            record.context_type = category
+            embed_text = _learning_embedding_text(
+                record.question, when_to_use, metadata["facts"]
+            )
+            record.embedding_query = self._embed_one(embed_text)
+            record.metadata_json = cast(Any, metadata)
+        logger.info(
+            "[agent_memory_pg] approved learning refined in place: id=%s",
+            memory_id,
+        )
+        return True
 
     def save_learning(
         self,
@@ -104,13 +246,16 @@ class LearningRepository(PostgresMemoryRepository):
         db_key: str,
         when_to_use: str = "",
         facts: list[dict] | None = None,
+        correction_of: str | None = None,
     ) -> str:
         if category.strip().casefold() == "tool_usage":
             raise ValueError("This learning category is no longer available.")
         content, metadata = prepare_learning(
             title, facts, when_to_use, db_key, category
         )
-        embed_text = f"{title}\n{when_to_use}" if when_to_use else title
+        if correction_of:
+            metadata["correction_of"] = str(correction_of)
+        embed_text = _learning_embedding_text(title, when_to_use, facts or [])
         with self._transaction() as session:
             # Serialize proposals within a scope across pods, before embeddings or writes.
             lock_key = int.from_bytes(
@@ -165,33 +310,51 @@ class LearningRepository(PostgresMemoryRepository):
         limit: int = 5,
         category: str | None = "knowledge",
     ) -> list[dict[str, Any]]:
-        limit = self._bounded_limit(limit)
+        limit = self._bounded_limit(limit, maximum=100)
         embedding = self._embed_one(query)
         distance = AgentMemory.embedding_query.cosine_distance(embedding)
         similarity = (1 - distance).label("similarity")
+        # Match schema.sql's expression index exactly; these are fixed SQL literals.
+        text_config = literal_column("'simple'")
+        searchable_text = func.to_tsvector(
+            text_config,
+            func.concat_ws(
+                literal_column("' '"),
+                AgentMemory.question,
+                AgentMemory.content,
+                AgentMemory.metadata_json.op("->>")(literal_column("'when_to_use'")),
+            ),
+        )
+        terms = list(dict.fromkeys(re.findall(r"[\w.-]+", query, flags=re.UNICODE)))
+        text_terms = [func.plainto_tsquery(text_config, term) for term in terms]
+        text_query = (
+            text_terms[0] if text_terms else func.plainto_tsquery(text_config, query)
+        )
+        for text_term in text_terms[1:]:
+            text_query = text_query.op("||")(text_term)
+        text_rank = func.ts_rank_cd(searchable_text, text_query).label("text_rank")
 
         logger.debug(
-            "[semantic_query] knowledge search: db=%s, query=%r, threshold=%s, limit=%s",
+            "[hybrid_query] knowledge search: db=%s, query=%r, threshold=%s, limit=%s",
             db_key,
             query,
             self.similarity_threshold,
             limit,
         )
-        filters = [
+        common_filters = [
             AgentMemory.memory_type == "knowledge",
             AgentMemory.metadata_json["status"].astext == "approved",
             AgentMemory.metadata_json["evidence_checked"].astext == "true",
-            distance < 1 - self.similarity_threshold,
         ]
         if category == "knowledge":
-            filters.append(AgentMemory.context_type != "tool_usage")
+            common_filters.append(AgentMemory.context_type != "tool_usage")
         elif category:
-            filters.append(AgentMemory.context_type == category)
+            common_filters.append(AgentMemory.context_type == category)
         if db_key:
-            filters.append(AgentMemory.database_key == db_key)
+            common_filters.append(AgentMemory.database_key == db_key)
 
         with self._session() as session:
-            rows = session.execute(
+            semantic_rows = session.execute(
                 select(
                     AgentMemory.memory_id,
                     AgentMemory.question,
@@ -202,22 +365,58 @@ class LearningRepository(PostgresMemoryRepository):
                     ),
                     similarity,
                 )
-                .where(*filters)
+                .where(
+                    *common_filters,
+                )
                 .order_by(distance)
                 .limit(limit)
             ).all()
+            lexical_rows = session.execute(
+                select(
+                    AgentMemory.memory_id,
+                    AgentMemory.question,
+                    AgentMemory.content,
+                    AgentMemory.context_type,
+                    AgentMemory.metadata_json["when_to_use"].astext.label(
+                        "when_to_use"
+                    ),
+                    text_rank,
+                )
+                .where(*common_filters, searchable_text.op("@@")(text_query))
+                .order_by(text_rank.desc())
+                .limit(limit)
+            ).all()
 
-        results = [
-            {
-                "memory_id": str(row.memory_id),
-                "title": row.question,
-                "content": row.content,
-                "category": row.context_type,
-                "when_to_use": row.when_to_use or "",
-                "similarity": float(row.similarity),
-            }
-            for row in rows
-        ]
+        ranked: dict[str, dict[str, Any]] = {}
+
+        def add_ranked(rows, rank_key: str) -> None:
+            for position, row in enumerate(rows, start=1):
+                memory_id = str(row.memory_id)
+                entry = ranked.setdefault(
+                    memory_id,
+                    {
+                        "memory_id": memory_id,
+                        "title": row.question,
+                        "content": row.content,
+                        "category": row.context_type,
+                        "when_to_use": row.when_to_use or "",
+                        "similarity": 0.0,
+                        "hybrid_score": 0.0,
+                        "match_signals": [],
+                    },
+                )
+                entry["hybrid_score"] += 1.0 / (60 + position)
+                if rank_key == "similarity":
+                    entry["similarity"] = float(row.similarity)
+                    entry["match_signals"].append("embedding")
+                else:
+                    entry["match_signals"].append("keyword")
+
+        add_ranked(semantic_rows, "similarity")
+        add_ranked(lexical_rows, "text_rank")
+        results = sorted(
+            ranked.values(), key=lambda item: item["hybrid_score"], reverse=True
+        )
         logger.debug(
             "[agent_memory_pg] search_knowledge: found %d approved articles",
             len(results),
@@ -333,7 +532,9 @@ class LearningRepository(PostgresMemoryRepository):
             reverse=True,
         )[:limit]
 
-    def update_learning_status(self, memory_id: str, status: str) -> bool:
+    def update_learning_status(  # noqa: C901 - validates status and evidence provenance
+        self, memory_id: str, status: str, *, approval_source: str = "human"
+    ) -> bool:
         if status not in _VALID_STATUSES:
             raise ValueError(
                 f"Invalid status: {status}. Must be 'approved' or 'rejected'."
@@ -368,11 +569,19 @@ class LearningRepository(PostgresMemoryRepository):
                     "Legacy learning has no checked investigation evidence; repropose it from source facts"
                 )
             if status == "approved":
+                if approval_source not in {"human", "framework"}:
+                    raise ValueError("approval_source must be 'human' or 'framework'")
                 facts = [
                     dict(fact)
                     for fact in metadata.get("facts", [])
                     if isinstance(fact, dict)
                 ]
+                if approval_source == "framework":
+                    blocker = framework_auto_approval_blocker(facts)
+                    if blocker:
+                        raise ValueError(
+                            f"Framework cannot auto-approve this learning: {blocker}"
+                        )
                 for fact in facts:
                     if fact.get("kind") == "inference":
                         fact["proposed_kind"] = "inference"
@@ -380,9 +589,14 @@ class LearningRepository(PostgresMemoryRepository):
                     for citation in fact.get("evidence", []):
                         if citation.get("location") == "user_query":
                             source = dict(citation.get("source") or {})
-                            source["status"] = "accepted_by_human_review"
+                            source["status"] = (
+                                "corroborated_by_framework_evidence"
+                                if approval_source == "framework"
+                                else "accepted_by_human_review"
+                            )
                             citation["source"] = source
                 metadata["facts"] = facts
+                metadata["approval_source"] = approval_source
                 metadata["approved_at"] = datetime.now(timezone.utc).isoformat(
                     timespec="seconds"
                 )
@@ -392,10 +606,8 @@ class LearningRepository(PostgresMemoryRepository):
                     + facts_content(facts, include_quotes=False)
                 )
                 when_to_use = str(metadata.get("when_to_use") or "")
-                embed_text = (
-                    f"{record.question}\n{when_to_use}"
-                    if when_to_use
-                    else record.question
+                embed_text = _learning_embedding_text(
+                    record.question, when_to_use, facts
                 )
                 record.embedding_query = self._embed_one(embed_text)
             metadata["status"] = status
@@ -441,6 +653,92 @@ class LearningRepository(PostgresMemoryRepository):
                 },
             }
 
+    def claim_historical_learning_prefill(
+        self, memory_id: str, *, revision: int, job_id: str
+    ) -> bool:
+        """Claim one pending learning for a historical verification job."""
+        with self._transaction() as session:
+            record = session.execute(
+                select(AgentMemory)
+                .where(
+                    AgentMemory.memory_id == memory_id,
+                    AgentMemory.memory_type == "knowledge",
+                )
+                .with_for_update()
+            ).scalar_one_or_none()
+            if record is None:
+                return False
+            metadata = dict(cast(dict[str, Any] | None, record.metadata_json) or {})
+            state = dict(metadata.get("historical_prefill") or {})
+            status = state.get("status")
+            updated_at = state.get("updated_at")
+            stale_before = datetime.now(timezone.utc) - timedelta(minutes=30)
+            try:
+                stale = (
+                    not updated_at or datetime.fromisoformat(updated_at) < stale_before
+                )
+            except (TypeError, ValueError):
+                stale = True
+            if status == "complete":
+                return False
+            attempts = int(state.get("attempts", 0))
+            if status == "processing" and state.get("job_id") != job_id:
+                if not stale or attempts >= 3:
+                    return False
+            if status == "failed" and attempts >= 3:
+                return False
+            state.update(
+                {
+                    "status": "processing",
+                    "revision": int(revision),
+                    "job_id": job_id,
+                    "attempts": attempts + 1,
+                    "updated_at": datetime.now(timezone.utc).isoformat(
+                        timespec="seconds"
+                    ),
+                }
+            )
+            metadata["historical_prefill"] = state
+            record.metadata_json = cast(Any, metadata)
+        return True
+
+    def finish_historical_learning_prefill(
+        self,
+        memory_id: str,
+        *,
+        revision: int,
+        approved: bool,
+        error: str | None = None,
+    ) -> bool:
+        """Record the historical verification outcome without storing chat content."""
+        with self._transaction() as session:
+            record = session.execute(
+                select(AgentMemory)
+                .where(
+                    AgentMemory.memory_id == memory_id,
+                    AgentMemory.memory_type == "knowledge",
+                )
+                .with_for_update()
+            ).scalar_one_or_none()
+            if record is None:
+                return False
+            metadata = dict(cast(dict[str, Any] | None, record.metadata_json) or {})
+            state = dict(metadata.get("historical_prefill") or {})
+            state.update(
+                status="failed" if error else "complete",
+                revision=int(revision),
+                approved=bool(approved),
+                updated_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            )
+            state.pop("job_id", None)
+            if error:
+                state["error"] = str(error)[:120]
+            else:
+                state.pop("error", None)
+            metadata["historical_prefill"] = state
+            record.metadata_json = cast(Any, metadata)
+        return True
+
     def save_learning_refinement_turn(
         self,
         memory_id: str,
@@ -482,8 +780,10 @@ class LearningRepository(PostgresMemoryRepository):
                     f"A refinement chat can contain at most {MAX_REFINEMENT_TURNS} turns"
                 )
             timestamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            if proposal is not None and not _proposal_has_source_evidence(proposal):
+                proposal = None
             messages = list(refinement.get("messages") or [])
-            proposals, _, _ = _refinement_proposals(refinement)
+            proposals = _retain_source_backed_proposals(refinement)
             messages.extend(
                 [
                     {"role": "user", "content": user_message, "created_at": timestamp},
@@ -517,6 +817,11 @@ class LearningRepository(PostgresMemoryRepository):
                 refinement["draft_revision"] = revision
             refinement["updated_at"] = timestamp
             metadata["refinement"] = refinement
+            prefill = metadata.get("historical_prefill")
+            if isinstance(prefill, dict):
+                prefill = dict(prefill)
+                prefill["status"] = "stale"
+                metadata["historical_prefill"] = prefill
             record.metadata_json = cast(Any, metadata)
         return revision
 
@@ -541,7 +846,9 @@ class LearningRepository(PostgresMemoryRepository):
             metadata = dict(cast(dict[str, Any] | None, record.metadata_json) or {})
             original_status = metadata.get("status")
             if original_status not in {"pending", "approved"}:
-                raise ValueError("Only pending or approved learnings can use a refinement")
+                raise ValueError(
+                    "Only pending or approved learnings can use a refinement"
+                )
             refinement = dict(metadata.get("refinement") or {})
             if int(refinement.get("revision", 0)) != expected_revision:
                 raise LearningRevisionConflict(
@@ -555,7 +862,7 @@ class LearningRepository(PostgresMemoryRepository):
                 selected_id = proposal_id if selected else None
                 if selected is None:
                     raise ValueError("The selected suggested revision no longer exists")
-            draft = selected.get("proposal") if selected else refinement.get("draft")
+            draft = selected.get("proposal") if selected else None
             if not isinstance(draft, dict):
                 raise ValueError("There is no suggested revision to apply")
             draft_metadata = draft.get("metadata")
@@ -591,13 +898,24 @@ class LearningRepository(PostgresMemoryRepository):
             approved_at = metadata.get("approved_at")
             metadata.update(draft_metadata)
             metadata["status"] = original_status
-            metadata["refinement"] = refinement
+            if original_status == "approved":
+                # The applied learning is the source of truth. Keep only the
+                # concurrency counter and timestamp; do not retain old drafts
+                # or chat turns as a growing revision history.
+                metadata["refinement"] = {
+                    "revision": refinement["revision"],
+                    "updated_at": timestamp,
+                }
+            else:
+                metadata["refinement"] = refinement
             record.question = str(draft["title"])
             record.content = str(draft["content"])
             record.context_type = str(draft["category"])
             if original_status == "approved":
                 if not metadata.get("evidence_checked"):
-                    raise ValueError("The suggested revision has no validated source evidence")
+                    raise ValueError(
+                        "The suggested revision has no validated source evidence"
+                    )
                 facts = [
                     dict(fact)
                     for fact in metadata.get("facts", [])
@@ -623,7 +941,7 @@ class LearningRepository(PostgresMemoryRepository):
                 )
             when_to_use = str(metadata.get("when_to_use") or "")
             record.embedding_query = self._embed_one(
-                f"{record.question}\n{when_to_use}" if when_to_use else record.question
+                _learning_embedding_text(record.question, when_to_use, facts)
             )
             record.metadata_json = cast(Any, metadata)
             return {

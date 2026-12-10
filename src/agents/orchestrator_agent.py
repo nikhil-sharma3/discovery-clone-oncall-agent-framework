@@ -335,8 +335,8 @@ class OrchestratorAgent:
                     if call.get("tool")
                 },
             )
-            # The learning pipeline validates proposed facts against
-            # successful source evidence and leaves them pending approval.
+            # The learning pipeline validates proposed facts against successful
+            # source evidence and auto-approves only claims the judge verifies.
             schedule_learning(draft)
             return self._build_result(ctx, formatted, agent_info=agent_info)
         except Exception as e:

@@ -1,6 +1,9 @@
 """Query audit log with PostgreSQL persistence."""
 
 import logging
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import Integer, case, cast, func, or_, select
 
 from src.db.models import QueryAuditLogRecord, QueryFeedback
 from src.services.audit.capture import compact_tool_calls
@@ -106,5 +109,199 @@ class QueryAuditLog:
             session.rollback()
             logger.exception("[audit_log] failed to record feedback for query_id=%s", query_id)
             raise
+        finally:
+            session.close()
+
+    def historical_learning_prefill_counts(
+        self, *, before: datetime | None = None
+    ) -> dict[str, int]:
+        """Count retained investigation rows and those eligible for prefill."""
+        session = self.session_factory()
+        now = datetime.now(timezone.utc)
+        cutoff = (now - timedelta(minutes=30)).isoformat(timespec="seconds")
+        tools = QueryAuditLogRecord.metadata_json["tool_calls"]
+        tool_array = case(
+            (func.jsonb_typeof(tools) == "array", tools),
+            else_=func.jsonb_build_array(),
+        )
+        status = QueryAuditLogRecord.metadata_json["learning_prefill"]["status"].astext
+        attempts = cast(
+            QueryAuditLogRecord.metadata_json["learning_prefill"]["attempts"].astext,
+            Integer,
+        )
+        before_filter = (
+            QueryAuditLogRecord.created_at <= before if before is not None else True
+        )
+        try:
+            retained = (
+                session.scalar(
+                    select(func.count()).where(
+                        func.jsonb_array_length(tool_array) > 0,
+                        before_filter,
+                    )
+                )
+                or 0
+            )
+            eligible = (
+                session.scalar(
+                    select(func.count()).where(
+                        func.jsonb_array_length(tool_array) > 0,
+                        before_filter,
+                        or_(
+                            status.is_(None),
+                            status == "deferred",
+                            (status == "failed") & (func.coalesce(attempts, 0) < 3),
+                            (status == "processing")
+                            & (
+                                QueryAuditLogRecord.metadata_json["learning_prefill"][
+                                    "last_attempt_at"
+                                ].astext
+                                < cutoff
+                            )
+                            & (func.coalesce(attempts, 0) < 3),
+                        ),
+                    )
+                )
+                or 0
+            )
+            return {"retained": int(retained), "eligible": int(eligible)}
+        finally:
+            session.close()
+
+    def claim_historical_learning_prefill(
+        self, *, job_started_at: str, job_id: str
+    ) -> dict | None:
+        """Atomically claim one historical audit row for a prefill job."""
+        session = self.session_factory()
+        now = datetime.now(timezone.utc)
+        stale_before = (now - timedelta(minutes=30)).isoformat(timespec="seconds")
+        cutoff = datetime.fromisoformat(job_started_at)
+        tools = QueryAuditLogRecord.metadata_json["tool_calls"]
+        tool_array = case(
+            (func.jsonb_typeof(tools) == "array", tools),
+            else_=func.jsonb_build_array(),
+        )
+        status = QueryAuditLogRecord.metadata_json["learning_prefill"]["status"].astext
+        attempts = cast(
+            QueryAuditLogRecord.metadata_json["learning_prefill"]["attempts"].astext,
+            Integer,
+        )
+        last_attempt = QueryAuditLogRecord.metadata_json["learning_prefill"][
+            "last_attempt_at"
+        ].astext
+        eligible = or_(
+            status.is_(None),
+            status == "deferred",
+            (status == "failed")
+            & (func.coalesce(attempts, 0) < 3)
+            & (last_attempt < job_started_at),
+            (status == "processing")
+            & (
+                (
+                    QueryAuditLogRecord.metadata_json["learning_prefill"][
+                        "job_id"
+                    ].astext
+                    == job_id
+                )
+                | ((last_attempt < stale_before) & (func.coalesce(attempts, 0) < 3))
+            ),
+        )
+        try:
+            with session.begin():
+                row = session.execute(
+                    select(QueryAuditLogRecord)
+                    .where(
+                        func.jsonb_array_length(tool_array) > 0,
+                        QueryAuditLogRecord.created_at <= cutoff,
+                        eligible,
+                    )
+                    .order_by(
+                        QueryAuditLogRecord.created_at,
+                        QueryAuditLogRecord.query_id,
+                    )
+                    .with_for_update(skip_locked=True)
+                    .limit(1)
+                ).scalar_one_or_none()
+                if row is None:
+                    return None
+                metadata = dict(row.metadata_json or {})
+                state = dict(metadata.get("learning_prefill") or {})
+                state.update(
+                    status="processing",
+                    attempts=int(state.get("attempts", 0)) + 1,
+                    last_attempt_at=now.isoformat(timespec="seconds"),
+                    job_id=job_id,
+                )
+                metadata["learning_prefill"] = state
+                row.metadata_json = metadata
+                return {
+                    "query_id": str(row.query_id),
+                    "created_at": row.created_at.isoformat()
+                    if row.created_at
+                    else None,
+                    "question": row.question or "",
+                    "response": row.response or "",
+                    "tool_calls": metadata.get("tool_calls") or [],
+                }
+        finally:
+            session.close()
+
+    def defer_historical_learning_prefill(self, query_id: str) -> None:
+        """Release a claimed audit row when the hourly token budget is reached."""
+        session = self.session_factory()
+        try:
+            with session.begin():
+                row = session.execute(
+                    select(QueryAuditLogRecord)
+                    .where(QueryAuditLogRecord.query_id == query_id)
+                    .with_for_update()
+                ).scalar_one_or_none()
+                if row is None:
+                    return
+                metadata = dict(row.metadata_json or {})
+                state = dict(metadata.get("learning_prefill") or {})
+                state["status"] = "deferred"
+                state["updated_at"] = datetime.now(timezone.utc).isoformat(
+                    timespec="seconds"
+                )
+                state.pop("job_id", None)
+                metadata["learning_prefill"] = state
+                row.metadata_json = metadata
+        finally:
+            session.close()
+
+    def finish_historical_learning_prefill(
+        self, query_id: str, *, result: dict, error: str | None = None
+    ) -> None:
+        session = self.session_factory()
+        try:
+            with session.begin():
+                row = session.execute(
+                    select(QueryAuditLogRecord)
+                    .where(QueryAuditLogRecord.query_id == query_id)
+                    .with_for_update()
+                ).scalar_one_or_none()
+                if row is None:
+                    return
+                metadata = dict(row.metadata_json or {})
+                state = dict(metadata.get("learning_prefill") or {})
+                state.update(
+                    status="failed" if error else "complete",
+                    finished_at=datetime.now(timezone.utc).isoformat(
+                        timespec="seconds"
+                    ),
+                    result={
+                        key: value
+                        for key, value in result.items()
+                        if key in {"outcome", "saved", "approved"}
+                    },
+                )
+                state.pop("job_id", None)
+                if error:
+                    state["error"] = str(error)[:300]
+                else:
+                    state.pop("error", None)
+                metadata["learning_prefill"] = state
+                row.metadata_json = metadata
         finally:
             session.close()

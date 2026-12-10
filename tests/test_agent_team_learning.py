@@ -66,7 +66,7 @@ class AgentTeamLearningTests(unittest.TestCase):
         self.assertEqual(context, result)
         self.assertEqual(known, {"learn-1": "EKS query pattern"})
         self.assertEqual(search.call_args.args[1], ["older turn", "latest turn"])
-        self.assertEqual(search.call_args.args[2:], (5, None))
+        self.assertEqual(search.call_args.args[2:], (10, None))
         self.assertNotIn("category", search.call_args.kwargs)
 
     def test_automatic_search_uses_configured_agentic_picker(self):
@@ -85,7 +85,7 @@ class AgentTeamLearningTests(unittest.TestCase):
             context, _known = team.search_approved_learnings(["question"])
 
         self.assertEqual(context, "approved context")
-        self.assertEqual(search.call_args.args[2:5], (["question"], 5, None))
+        self.assertEqual(search.call_args.args[2:5], (["question"], 10, None))
         self.assertEqual(search.call_args.kwargs["picker_model_id"], "knowledge-model")
         self.assertNotIn("category", search.call_args.kwargs)
 
@@ -185,7 +185,7 @@ class AgentTeamLearningTests(unittest.TestCase):
         )
         agentic.assert_not_called()
 
-    def test_task_search_keeps_full_content_for_up_to_five_relevant_learnings(self):
+    def test_task_search_keeps_full_content_for_available_relevant_learnings(self):
         team = AgentTeam.__new__(AgentTeam)
         team._memory_enabled = True
         team._memory_db = object()
@@ -201,10 +201,10 @@ class AgentTeamLearningTests(unittest.TestCase):
         context = team.search_task_learnings("deployment", "Find a deployment", state)
 
         self.assertGreater(len(context), 12_000)
-        self.assertEqual(context.count("learning_id: "), 5)
+        self.assertEqual(context.count("learning_id: "), 6)
         self.assertIn("learn-1", state["_agent_known_learnings"]["deployment"])
         self.assertIn("learn-4", state["_agent_known_learnings"]["deployment"])
-        self.assertNotIn("learn-5", state["_agent_known_learnings"]["deployment"])
+        self.assertIn("learn-5", state["_agent_known_learnings"]["deployment"])
 
     def test_automatic_search_skips_when_memory_is_disabled(self):
         team = AgentTeam.__new__(AgentTeam)

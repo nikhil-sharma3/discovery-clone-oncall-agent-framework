@@ -20,10 +20,35 @@ def evaluate_learning_quality(
     model_id: str,
     category: str = "knowledge",
 ) -> tuple[bool, str]:
+    decision, reason = evaluate_learning_assessment(
+        llm,
+        title,
+        content,
+        when_to_use,
+        model_id=model_id,
+        category=category,
+    )
+    return decision == "verified", reason
+
+
+def evaluate_learning_assessment(
+    llm: Any,
+    title: str,
+    content: str,
+    when_to_use: str = "",
+    *,
+    model_id: str,
+    category: str = "knowledge",
+    comparison_learning: dict[str, Any] | None = None,
+) -> tuple[str, str]:
+    """Return verified, pending, or reject plus the judge's evidence assessment."""
     if len(content or "") < MIN_LEARNING_CONTENT_CHARS:
-        return False, (f"content too short ({len(content or '')} chars; min {MIN_LEARNING_CONTENT_CHARS})")
+        return "reject", (
+            f"content too short ({len(content or '')} chars; "
+            f"min {MIN_LEARNING_CONTENT_CHARS})"
+        )
     if llm is None:
-        return False, "factual-support judge unavailable; nothing saved"
+        return "pending", "factual-support judge unavailable; human review required"
 
     payload = json.dumps(
         {
@@ -31,6 +56,7 @@ def evaluate_learning_quality(
             "when_to_use": when_to_use or "",
             "content": content or "",
             "category": category,
+            "existing_approved_learning": comparison_learning,
         },
         ensure_ascii=False,
     )
@@ -43,15 +69,25 @@ def evaluate_learning_quality(
             raise_errors=True,
         )
     except Exception as exc:
-        logger.warning("[save_learning] factual-support judge failed; nothing saved: %s", type(exc).__name__)
-        return False, "factual-support judge failed; nothing saved"
+        logger.warning(
+            "[save_learning] factual-support judge failed; keeping proposal pending: %s",
+            type(exc).__name__,
+        )
+        return "pending", "factual-support judge failed; human review required"
 
     if not isinstance(result, dict):
-        return False, "factual-support judge returned an invalid result; nothing saved"
+        return (
+            "pending",
+            "factual-support judge returned an invalid result; human review required",
+        )
     decision = str(result.get("decision") or "").lower().strip()
     reason = str(result.get("reason") or "").strip() or "(no reason)"
+    if decision in {"verified", "pending", "reject"}:
+        return decision, reason
+    # Accept the former judge response during rolling deployments.
     if decision == "approve":
-        return True, reason
-    if decision == "reject":
-        return False, reason
-    return False, f"judge returned unknown decision: {decision!r}"
+        return "verified", reason
+    return (
+        "pending",
+        f"judge returned unknown decision: {decision!r}; human review required",
+    )

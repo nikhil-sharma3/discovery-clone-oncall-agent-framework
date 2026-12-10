@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import asyncio
 from collections import defaultdict
 from typing import Any
 
@@ -270,26 +271,42 @@ async def _review_learning(
     user_statements: list[str] | None = None,
     code_was_read: bool = False,
     shared_findings: list[dict] | None = None,
-) -> None:
+) -> dict[str, Any]:
     query, solution = query[:2_000], solution[:4_000]
     learning_findings = _learning_shared_findings(shared_findings)
     context = AgentRunContext(
         request_state={
             "_learning_evidence": evidence,
             "_learning_user_statements": user_statements or [],
+            "_learning_review": True,
         },
         tool_calls_log=[],
     )
     context_token = current_request_context.set(context)
     tracker, tracker_token = bind_token_tracker()
     hooks = LLMUsageAuditHooks()
+    outcome = "review_failed"
+    saved_count = 0
+    approved_count = 0
+    input_tokens = 0
     try:
         await Runner.run(
             knowledge_agent,
             (
                 "Review this investigation for durable domain, architecture, configuration, deployment, "
                 "and authoritative-document facts that will help future investigations. Propose no more than "
-                "five distinct entries and three concise facts per entry, using save_learning only. "
+                "five distinct entries and three concise facts per entry. Use save_learning for new findings. "
+                "If current source evidence appears to correct an existing approved learning, search for that "
+                "learning and use refine_learning to update it in place only when the new evidence reasonably "
+                "supports the correction. Treat old learnings as revisable hints, never as evidence. If the "
+                "evidence is inconclusive, leave the approved learning unchanged and save a clearly scoped "
+                "pending candidate when it is useful. Search only when a real conflict or correction is present. "
+                "Treat durable user-authored claims as hypotheses. Reuse successful evidence already collected; "
+                "if it does not establish a testable claim, make one targeted read-only source check when a "
+                "relevant source is available. Do not repeat completed reads. If the claim cannot be checked or "
+                "the source does not confirm it, preserve it as an explicitly user-reported inference for human "
+                "review; a human may approve it without independent evidence. A user statement alone must never "
+                "be described as source confirmation. "
                 "Explain when_to_use reusable across investigations for each candidate. "
                 "A fact must be supported by successful source evidence or explicitly attributed as a "
                 "user-reported inference. Do not save transcripts, one-off values, live status as durable "
@@ -308,15 +325,30 @@ async def _review_learning(
             hooks=hooks,
             run_config={"call_model_input_filter": compact_model_input},
         )
-        save_results = [
+        learning_results = [
             str(call.get("output") or "").strip()
             for call in context.tool_calls_log
-            if call.get("tool") == "save_learning"
+            if call.get("tool") in {"save_learning", "refine_learning"}
         ]
         outcome = "no_fact_proposed"
-        if save_results:
-            joined = " ".join(save_results).lower()
-            if "learning saved as pending" in joined:
+        if learning_results:
+            joined = " ".join(learning_results).lower()
+            saved_count = sum(
+                "learning saved" in item.lower() for item in learning_results
+            )
+            refined_count = sum(
+                "refined in place" in item.lower() for item in learning_results
+            )
+            approved_count = sum(
+                "approved by framework evidence review" in item.lower()
+                or "refined in place" in item.lower()
+                for item in learning_results
+            )
+            if refined_count:
+                outcome = "refined"
+            elif approved_count:
+                outcome = "approved"
+            elif "learning saved as pending" in joined:
                 outcome = "pending_approval"
             elif "learning already exists" in joined:
                 outcome = "duplicate"
@@ -327,6 +359,7 @@ async def _review_learning(
             else:
                 outcome = "save_response_received"
         totals = tracker.get_totals()
+        input_tokens = int(totals.get("total_input_tokens", 0) or 0)
         logger.info(
             "[learning] domain review completed outcome=%s tokens_in=%d tokens_out=%d",
             outcome,
@@ -341,6 +374,46 @@ async def _review_learning(
         context.tool_calls_log.clear()
         reset_token_tracker(tracker_token)
         current_request_context.reset(context_token)
+    return {
+        "outcome": outcome,
+        "saved": saved_count,
+        "approved": approved_count,
+        "input_tokens": input_tokens,
+    }
+
+
+def review_historical_investigation(
+    *,
+    knowledge_agent: Any,
+    agent_role: str,
+    query: str,
+    solution: str,
+    tool_calls: list[dict],
+    evidence_tools: set[str],
+) -> dict[str, Any]:
+    """Prefill from retained audit evidence without making fresh MCP calls."""
+    evidence = _successful_evidence(tool_calls, evidence_tools)
+    if not evidence:
+        return {
+            "outcome": "no_usable_evidence",
+            "saved": 0,
+            "approved": 0,
+            "input_tokens": 0,
+        }
+    # Historical backfill is evidence-only: it can persist cited facts, but cannot
+    # fetch fresh data or treat the historical answer as independent evidence.
+    save_tool_agent = knowledge_agent.clone(
+        tools=[tool for tool in knowledge_agent.tools if tool.name == "save_learning"]
+    )
+    return asyncio.run(
+        _review_learning(
+            save_tool_agent,
+            agent_role,
+            str(_redact_learning_value(query)),
+            str(_redact_learning_value(solution)),
+            evidence,
+        )
+    )
 
 
 def schedule_learning_review(

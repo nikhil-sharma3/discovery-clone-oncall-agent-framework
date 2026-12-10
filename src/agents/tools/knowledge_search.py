@@ -8,7 +8,7 @@ from src.agents.tools.knowledge_prompts import AGENTIC_PICKER_PROMPT
 
 logger = logging.getLogger(__name__)
 
-_MAX_CANDIDATES = 50
+_MAX_CANDIDATES = 100
 _SUMMARY_CHARS = 400
 _FULL_CONTENT_CHARS = 4_000
 
@@ -18,14 +18,19 @@ def _render_learning(
     body: str,
     *,
     similarity: float | None = None,
+    hybrid_score: float | None = None,
 ) -> str:
     metadata = [f"learning_id: {learning.get('memory_id')}"]
     if learning.get("category"):
         metadata.append(f"category: {learning['category']}")
     if learning.get("when_to_use"):
         metadata.append(f"when_to_use: {learning['when_to_use']}")
-    if similarity is not None:
-        metadata.append(f"similarity: {similarity:.2f}")
+    if hybrid_score is not None:
+        metadata.append(f"hybrid_relevance: {hybrid_score:.4f}")
+    if similarity is not None and similarity > 0:
+        metadata.append(f"embedding_similarity: {similarity:.2f}")
+    if learning.get("match_signals"):
+        metadata.append("matched_by: " + ", ".join(learning["match_signals"]))
     if learning.get("graph_related"):
         shared = ", ".join(
             f"{item['name']} ({item['kind']})"
@@ -69,29 +74,44 @@ def format_approved_learning_context(
     return "\n\n".join(sections)
 
 
+def _merge_candidate(matches: dict[str, dict], learning: dict) -> None:
+    memory_id = learning["memory_id"]
+    previous = matches.get(memory_id)
+    if previous is None:
+        matches[memory_id] = dict(learning)
+        return
+    previous["hybrid_score"] = previous.get(
+        "hybrid_score", previous.get("similarity", 0.0)
+    ) + learning.get("hybrid_score", learning.get("similarity", 0.0))
+    previous["similarity"] = max(
+        previous.get("similarity", 0.0), learning.get("similarity", 0.0)
+    )
+    previous["match_signals"] = sorted(
+        set(previous.get("match_signals", [])) | set(learning.get("match_signals", []))
+    )
+
+
 def search_vector(
     memory_db: Any,
     queries: list[str],
     limit: int,
     db_key: str | None,
 ) -> str:
+    candidate_limit = min(_MAX_CANDIDATES, max(50, limit * 10))
     matches: dict[str, dict] = {}
     for query in queries:
         for learning in memory_db.search_knowledge(
             query,
             db_key=db_key,
-            limit=limit,
+            limit=candidate_limit,
         ):
-            memory_id = learning["memory_id"]
-            previous = matches.get(memory_id)
-            if previous is None or learning["similarity"] > previous["similarity"]:
-                matches[memory_id] = learning
+            _merge_candidate(matches, learning)
 
     if not matches:
         return decisive_empty_message()
     ranked = sorted(
         matches.values(),
-        key=lambda item: item["similarity"],
+        key=lambda item: item.get("hybrid_score", item["similarity"]),
         reverse=True,
     )
     graph_search = getattr(type(memory_db), "search_related_knowledge", None)
@@ -111,12 +131,13 @@ def search_vector(
             learning,
             learning["content"],
             similarity=learning["similarity"],
+            hybrid_score=learning.get("hybrid_score"),
         )
         for learning in ranked
     )
 
 
-def search_agentic(
+def search_agentic(  # noqa: C901 - coordinates broad retrieval, reranking, and fallback
     memory_db: Any,
     llm: Any,
     queries: list[str],
@@ -125,17 +146,27 @@ def search_agentic(
     *,
     picker_model_id: str,
 ) -> str:
-    learnings, _total = memory_db.list_learnings(
-        status="approved",
-        db_key=db_key,
-        limit=_MAX_CANDIDATES,
-    )
+    candidate_limit = min(_MAX_CANDIDATES, max(50, limit * 10))
+    by_id: dict[str, dict] = {}
+    for query in queries:
+        for learning in memory_db.search_knowledge(
+            query,
+            db_key=db_key,
+            limit=candidate_limit,
+        ):
+            _merge_candidate(by_id, learning)
+    learnings = sorted(
+        by_id.values(),
+        key=lambda item: item.get("hybrid_score", item["similarity"]),
+        reverse=True,
+    )[:_MAX_CANDIDATES]
     candidates = [
         {
             "memory_id": learning.get("memory_id"),
             "title": learning.get("title"),
             "when_to_use": learning.get("when_to_use") or "",
             "content": learning.get("content") or "",
+            "match_signals": learning.get("match_signals") or [],
         }
         for learning in learnings
     ]
@@ -144,12 +175,14 @@ def search_agentic(
 
     summaries = [
         {
+            "retrieval_rank": rank,
             "memory_id": candidate["memory_id"],
             "title": candidate["title"],
             "when_to_use": candidate["when_to_use"],
             "summary": candidate["content"][:_SUMMARY_CHARS],
+            "match_signals": candidate["match_signals"],
         }
-        for candidate in candidates
+        for rank, candidate in enumerate(candidates, start=1)
     ]
     if llm is None:
         return _render_fallback(summaries, limit)
@@ -175,24 +208,31 @@ def search_agentic(
         logger.warning("[search_knowledge] picker returned invalid memory_ids")
         return _render_fallback(summaries, limit)
     if not picked_ids:
-        return f"No relevant learnings selected. {reason}"
+        return _render_fallback(summaries, limit, reason=reason)
 
     by_id = {candidate["memory_id"]: candidate for candidate in candidates}
     selected = [
         by_id[memory_id] for memory_id in picked_ids[:limit] if memory_id in by_id
     ]
     if not selected:
-        return f"No relevant learnings selected. {reason}"
+        return _render_fallback(summaries, limit, reason=reason)
     return "\n\n---\n\n".join(
         _render_learning(learning, learning["content"][:_FULL_CONTENT_CHARS])
         for learning in selected
     )
 
 
-def _render_fallback(summaries: list[dict], limit: int) -> str:
-    return "\n\n---\n\n".join(
+def _render_fallback(summaries: list[dict], limit: int, *, reason: str = "") -> str:
+    intro = (
+        "These are the closest broad embedding/keyword candidates; treat them "
+        "as leads and judge relevance to the current scope before use."
+    )
+    if reason:
+        intro += f" Ranker note: {reason}"
+    entries = "\n\n---\n\n".join(
         _render_learning(summary, summary["summary"]) for summary in summaries[:limit]
     )
+    return intro + ("\n\n" + entries if entries else "")
 
 
 def decisive_empty_message() -> str:
