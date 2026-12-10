@@ -1,0 +1,56 @@
+src/services/audit/query_audit_log.py
+  s_d40a2ace22dd5d::t_de41fa368710a4 125,131-133,135,137-145,147-153,157,159-160,177,193-198
+  s_d40a2ace22dd5d::t_f556caed078949 146,187,238-261
+  s_d40a2ace22dd5d::t_b9337cc8e995da 166,191-192,200,225,291
+  s_d40a2ace22dd5d::t_c5ff021b73f978 4,114-120,126-130,136,156,158,161-165,167-172,178-186,188-190,201-206,208-224,226-237,262-290,292-299
+  s_d40a2ace22dd5d::t_131d7202fd38f8 6,121-124,134,173-176,207
+  s_d40a2ace22dd5d::t_ca20997efe7d92 154-155,199
+  s_d40a2ace22dd5d::t_7d1823d1467b3d 5
+src/api/templates/learnings.html
+  s_d40a2ace22dd5d::t_e29e4a66c47452 134,271-272
+  s_d40a2ace22dd5d::t_ae8aa6a8538194 143-150,185,221-270,276-284,720,731
+  s_d40a2ace22dd5d::t_f0944d448e2c37 273-275
+src/agents/agent_team.py
+  s_d40a2ace22dd5d::t_8917fc1a83ef83 15,599-620
+  s_d40a2ace22dd5d::t_8503e8c35e02c3 621
+src/services/memory/learning_repository.py
+  s_d40a2ace22dd5d::t_b9337cc8e995da 462-463,465,478-482,486-490,494-496,506-536,538-544
+  s_d40a2ace22dd5d::t_4ab7d5b13d1aa7 464,466-477,545-547
+  s_d40a2ace22dd5d::t_e0d4b6ef3d7b35 5,497-505
+  s_d40a2ace22dd5d::t_de41fa368710a4 483-485,537
+  s_d40a2ace22dd5d::t_ca20997efe7d92 491-493
+  s_d40a2ace22dd5d::t_a64f7d697dcd40 624-628
+src/agents/learning_workflow.py
+  s_d40a2ace22dd5d::t_75dd2fcdfafbf1 290,342,357-362,377-382
+  s_d40a2ace22dd5d::t_d17254cfef1221 6,274,287-289,324-331,363-376,383-391,394-396
+  s_d40a2ace22dd5d::t_e29e4a66c47452 392-393
+src/api/learning_routes.py
+  s_d40a2ace22dd5d::t_75dd2fcdfafbf1 339,422-430
+  s_d40a2ace22dd5d::t_a238933ec3943b 569
+  s_d40a2ace22dd5d::t_6c519c50faf3cf 151-152,154-161,187-191,501,504,507,509-513,517,541
+  s_d40a2ace22dd5d::t_de41fa368710a4 166-169,179-182,329-331,370-373,514-516,549-551,558-560
+  s_d40a2ace22dd5d::t_452332dc26c976 29
+  s_d40a2ace22dd5d::t_6a74fb180c0803 7,555-557
+  s_d40a2ace22dd5d::t_4dff943a219d24 142-147,326-328,332-338,340-341,343-347,353-361,363-369,374-387,409-421,431-455,457-461,482-500,502-503,505-506,518-540,542-548,552-554,561-568,570-592
+  s_d40a2ace22dd5d::t_640bc5e860ab67 342,388-408,456,462-475
+  s_d40a2ace22dd5d::t_ca20997efe7d92 150,172-176,349
+  s_d40a2ace22dd5d::t_f6a2f4dc6ba4f4 153,162-165,170-171,177-178,183-186,362,476-481,508
+  s_d40a2ace22dd5d::t_9aca13f80b5fba 348,350-352
+  s_d40a2ace22dd5d::t_37e8a5d7cb7e65 593
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "c181f71a0ec385e370b12736554b083132a5f686",
+  "prompts": {},
+  "sessions": {
+    "s_d40a2ace22dd5d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2426e-466d-7f72-83ba-c3706f7b1ab5",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
