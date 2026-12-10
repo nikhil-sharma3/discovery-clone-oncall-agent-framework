@@ -621,12 +621,19 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
         try:
             if not memory_db.update_learning_status(learning_id, status):
                 return jsonify({"error": f"Learning not found: {learning_id}"}), 404
-            logger.info("[learnings] updated: id=%s status=%s", learning_id, status)
+            if status == "rejected":
+                logger.info("[learnings] rejected learning deleted: id=%s", learning_id)
+            else:
+                logger.info("[learnings] updated: id=%s status=%s", learning_id, status)
             return jsonify(
                 {
                     "memory_id": learning_id,
                     "status": status,
-                    "message": f"Learning {status}",
+                    "message": (
+                        "Learning rejected and deleted"
+                        if status == "rejected"
+                        else "Learning approved"
+                    ),
                 }
             )
         except ValueError as error:

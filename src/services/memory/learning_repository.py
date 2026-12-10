@@ -355,6 +355,13 @@ class LearningRepository(PostgresMemoryRepository):
                 )
                 return False
 
+            if status == "rejected":
+                session.delete(record)
+                logger.info(
+                    "[agent_memory_pg] rejected learning deleted: id=%s", memory_id
+                )
+                return True
+
             metadata = dict(cast(dict[str, Any] | None, record.metadata_json) or {})
             if status == "approved" and not metadata.get("evidence_checked"):
                 raise ValueError(
