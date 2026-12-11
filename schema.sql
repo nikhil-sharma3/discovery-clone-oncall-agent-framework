@@ -70,6 +70,13 @@ CREATE TABLE IF NOT EXISTS schema_file_checksums (
 );
 CREATE INDEX IF NOT EXISTS idx_schema_file_checksums_db ON schema_file_checksums(database_key);
 
+-- Version ledger for transactional, one-time database migrations.
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    version VARCHAR(128) PRIMARY KEY,
+    description TEXT NOT NULL,
+    applied_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 -- User feedback on query responses
 CREATE TABLE IF NOT EXISTS query_feedback (
     id BIGSERIAL PRIMARY KEY,
@@ -121,6 +128,22 @@ CREATE TABLE IF NOT EXISTS tool_recommendation_weights (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (tool_name, feature_key)
 );
+
+-- One shared switch lets the workbench pause tool ranker and guidance evolution
+-- across all service pods without disabling use of existing learned state.
+CREATE TABLE IF NOT EXISTS online_learning_controls (
+    control_key VARCHAR(64) PRIMARY KEY,
+    enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+INSERT INTO online_learning_controls (control_key, enabled)
+VALUES ('tool_evolution', TRUE)
+ON CONFLICT (control_key) DO NOTHING;
+
+INSERT INTO online_learning_controls (control_key, enabled)
+VALUES ('historical_prefill', TRUE)
+ON CONFLICT (control_key) DO NOTHING;
 
 -- Cross-team evolving procedural guidance per MCP/tool, kept separate from
 -- domain learning proposals and next-tool ranking weights.

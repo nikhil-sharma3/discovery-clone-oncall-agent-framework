@@ -25,6 +25,7 @@ services:
       CORE_ONCALL_AGENT_DB_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     volumes:
       - ./src:/app/src:ro,z
+      - ./migrations:/app/migrations:ro,z
       - ./schema.sql:/app/schema.sql:ro,z
       - ./configs/local-playground.yaml:/app/configs/default.yaml:ro,z
 

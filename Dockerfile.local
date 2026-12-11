@@ -41,6 +41,7 @@ RUN mkdir -p /app/repository-cache && chown -R 1000:1000 /app
 
 COPY --chown=1000:1000 src/ src/
 COPY --chown=1000:1000 configs/ configs/
+COPY --chown=1000:1000 migrations/ migrations/
 COPY --chown=1001:1001 python-worker/ /app/python-worker/
 COPY --chown=1000:1000 schema.sql /app/schema.sql
 COPY --chown=1000:1000 --chmod=0755 entrypoint.sh /app/entrypoint.sh

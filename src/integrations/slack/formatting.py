@@ -3,6 +3,7 @@
 import re
 from datetime import datetime, timezone
 
+from src.agents.conversation import SLACK_RESPONSE_STYLE
 from src.agents.response_formatter import parse_response_envelope
 
 
@@ -17,7 +18,7 @@ class SlackFormattingMixin:
 
     @staticmethod
     def _prepend_slack_response_format(query: str) -> str:
-        return f"Reply concisely in Slack mrkdwn, without tables. Preserve source links and material limitations.\n\n{query}"
+        return f"{SLACK_RESPONSE_STYLE}{query}"
 
     @staticmethod
     def _prepend_current_time(query: str, event_ts: str) -> str:
@@ -40,9 +41,7 @@ class SlackFormattingMixin:
         if envelope and envelope["draft"].strip():
             response = envelope["draft"].strip()
         if SlackFormattingMixin._needs_clarification(result):
-            return (
-                result.get("question") or response or "Which agent should handle this?"
-            )
+            response = result.get("question") or response or "What details can you share?"
         return self._markdown_to_mrkdwn(response)
 
     @staticmethod
@@ -115,42 +114,6 @@ class SlackFormattingMixin:
             output.append(line)
             index += 1
         return "\n".join(output)
-
-    @staticmethod
-    def _clarification_blocks(result: dict, clarification_id: str) -> list[dict]:
-        question = (
-            result.get("question")
-            or result.get("response")
-            or "Which agent should handle this?"
-        )
-        options = result.get("options") or [
-            {"key": "core", "label": "CORE"},
-        ]
-        elements = [
-            {
-                "type": "button",
-                "text": {
-                    "type": "plain_text",
-                    "text": str(opt.get("label") or opt.get("key") or "Option"),
-                    "emoji": True,
-                },
-                "action_id": f"clarify_{opt['key']}",
-                "value": clarification_id,
-            }
-            for opt in options
-            if opt.get("key")
-        ]
-        return [
-            {
-                "type": "section",
-                "text": {"type": "mrkdwn", "text": question},
-            },
-            {
-                "type": "actions",
-                "block_id": f"clarify_{clarification_id}",
-                "elements": elements,
-            },
-        ]
 
     @staticmethod
     def _markdown_to_mrkdwn(text: str) -> str:

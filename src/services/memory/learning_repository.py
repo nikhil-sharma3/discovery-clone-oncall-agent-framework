@@ -37,6 +37,21 @@ def _proposal_has_source_evidence(proposal: dict[str, Any]) -> bool:
     )
 
 
+def _has_live_prefill_claim(metadata: dict[str, Any], stale_before: datetime) -> bool:
+    if metadata.get("status") != "pending":
+        return False
+    prefill = metadata.get("historical_prefill") or {}
+    if not isinstance(prefill, dict) or prefill.get("status") != "processing":
+        return False
+    try:
+        updated_at = datetime.fromisoformat(prefill.get("updated_at", ""))
+        if updated_at.tzinfo is None:
+            updated_at = updated_at.replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        updated_at = stale_before
+    return updated_at >= stale_before
+
+
 def _refinement_proposals(
     refinement: dict[str, Any],
 ) -> tuple[list[dict], str | None, dict | None]:
@@ -744,6 +759,78 @@ class LearningRepository(PostgresMemoryRepository):
             metadata["historical_prefill"] = state
             record.metadata_json = cast(Any, metadata)
         return True
+
+    def release_historical_learning_prefill_claims(self, job_id: str) -> int:
+        """Release pending-learning claims left by a job that paused or restarted."""
+        released = 0
+        with self._transaction() as session:
+            records = (
+                session.execute(
+                    select(AgentMemory)
+                    .where(
+                        AgentMemory.memory_type == "knowledge",
+                        AgentMemory.database_key == KNOWLEDGE_DB_KEY,
+                        AgentMemory.context_type != "tool_usage",
+                    )
+                    .with_for_update()
+                )
+                .scalars()
+                .all()
+            )
+            now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            for record in records:
+                metadata = dict(cast(dict[str, Any] | None, record.metadata_json) or {})
+                state = dict(metadata.get("historical_prefill") or {})
+                if state.get("status") != "processing" or state.get("job_id") != job_id:
+                    continue
+                state.update(status="deferred", updated_at=now)
+                state.pop("job_id", None)
+                metadata["historical_prefill"] = state
+                record.metadata_json = cast(Any, metadata)
+                released += 1
+        return released
+
+    def clear_learning_refinements_and_requeue_pending(self) -> dict[str, int]:
+        """Clear review chats and make every pending domain learning eligible again."""
+        now = datetime.now(timezone.utc)
+        stale_before = now - timedelta(minutes=30)
+        with self._transaction() as session:
+            records = (
+                session.execute(
+                    select(AgentMemory)
+                    .where(
+                        AgentMemory.memory_type == "knowledge",
+                        AgentMemory.database_key == KNOWLEDGE_DB_KEY,
+                        AgentMemory.context_type != "tool_usage",
+                    )
+                    .with_for_update()
+                )
+                .scalars()
+                .all()
+            )
+
+            for record in records:
+                metadata = cast(dict[str, Any] | None, record.metadata_json) or {}
+                if _has_live_prefill_claim(metadata, stale_before):
+                    raise ValueError(
+                        "Historical prefill is still processing a learning. Wait for it to finish, then retry."
+                    )
+
+            refinements_cleared = 0
+            pending_requeued = 0
+            for record in records:
+                metadata = dict(cast(dict[str, Any] | None, record.metadata_json) or {})
+                if metadata.pop("refinement", None) is not None:
+                    refinements_cleared += 1
+                if metadata.get("status") == "pending":
+                    metadata.pop("historical_prefill", None)
+                    pending_requeued += 1
+                record.metadata_json = cast(Any, metadata)
+
+        return {
+            "refinements_cleared": refinements_cleared,
+            "pending_requeued": pending_requeued,
+        }
 
     def save_learning_refinement_turn(
         self,

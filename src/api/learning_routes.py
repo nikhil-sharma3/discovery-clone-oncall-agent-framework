@@ -28,6 +28,10 @@ from src.services.memory.learning_repository import (
     ExistingLearning,
     LearningRevisionConflict,
 )
+from src.services.online_learning_control import (
+    HISTORICAL_PREFILL_KEY,
+    OnlineLearningControlService,
+)
 from src.settings import setting
 
 logger = logging.getLogger(__name__)
@@ -99,6 +103,10 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
 
     memory_db = app.services.memory_db_manager.get()
     jobs = app.extensions.get("core_query_jobs")
+    session_factory = getattr(app.services, "session_factory", None)
+    prefill_control = (
+        OnlineLearningControlService(session_factory) if session_factory else None
+    )
     if memory_db is None:
 
         def unavailable(**_params):
@@ -147,7 +155,31 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
             unavailable,
             methods=["GET", "POST"],
         )
+        app.add_url_rule(
+            "/learnings/prefill/reset",
+            "learning_prefill_reset_disabled",
+            unavailable,
+            methods=["POST"],
+        )
+        app.add_url_rule(
+            "/learnings/prefill/control",
+            "learning_prefill_control_disabled",
+            unavailable,
+            methods=["POST"],
+        )
         return
+
+    def historical_prefill_enabled() -> bool:
+        return prefill_control is None or prefill_control.is_enabled(
+            HISTORICAL_PREFILL_KEY
+        )
+
+    def set_historical_prefill_enabled(enabled: bool) -> dict:
+        if prefill_control is None:
+            raise RuntimeError(
+                "Historical prefill control requires database persistence."
+            )
+        return prefill_control.set_enabled(enabled, HISTORICAL_PREFILL_KEY)
 
     def pending_learning_prefill_ids(job_id: str | None = None):
         learning_ids = []
@@ -354,6 +386,24 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
                 "pending_still_pending": 0,
                 "pending_failed": 0,
             }
+
+            def pause_if_requested() -> bool:
+                if historical_prefill_enabled():
+                    return False
+                audit_log.defer_historical_learning_prefill_for_job(job_id)
+                memory_db.release_historical_learning_prefill_claims(job_id)
+                result["paused_by_user"] = True
+                publish(
+                    {
+                        "type": "progress",
+                        "stage": "paused",
+                        "message": "Prefill paused after the current learning. Resume to continue.",
+                    }
+                )
+                return True
+
+            if pause_if_requested():
+                return result
             pending_ids = (
                 pending_learning_prefill_ids(job_id)
                 if payload.get("include_pending", True)
@@ -376,6 +426,8 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
                 }
             )
             while True:
+                if pause_if_requested():
+                    break
                 record = audit_log.claim_historical_learning_prefill(
                     job_started_at=job_started_at, job_id=job_id
                 )
@@ -487,6 +539,8 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
 
             if payload.get("include_pending", True) and not result["paused_for_budget"]:
                 for index, learning_id in enumerate(pending_ids, start=1):
+                    if pause_if_requested():
+                        break
                     learning = memory_db.get_learning_for_refinement(learning_id)
                     if learning is None or learning.get("status") != "pending":
                         continue
@@ -525,22 +579,63 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
                             }
                         )
                         time.sleep(5)
-                    pending_result = run_learning_refinement(
-                        {
-                            "learning_id": learning_id,
-                            "revision": int(refinement.get("revision", 0)),
-                            "messages": refinement.get("messages", []),
-                            "message": (
-                                "Re-check this historical pending learning against its independent source evidence. "
-                                "Investigate material gaps with read-only tools. Propose a source-supported "
-                                "observation only when verified; retain unsupported, conflicting, or uncertain "
-                                "claims as pending and explain why."
-                            ),
-                            "verify_user_submission": True,
-                        },
-                        job_id,
-                        publish,
-                    )
+                    pending_result = None
+                    provenance = learning.get("provenance") or {}
+                    stored_facts = provenance.get("facts") or []
+                    if provenance.get(
+                        "evidence_checked"
+                    ) is True and has_independent_source_evidence(stored_facts):
+                        blocker = framework_auto_approval_blocker(stored_facts)
+                        if blocker is None:
+                            config = getattr(app.services.agent, "_config", None)
+                            assessment, _reason = evaluate_learning_assessment(
+                                getattr(
+                                    getattr(app.services.agent, "_team", None),
+                                    "_llm",
+                                    None,
+                                ),
+                                learning.get("title", ""),
+                                facts_content(stored_facts),
+                                learning.get("when_to_use", ""),
+                                model_id=getattr(
+                                    getattr(config, "llm", None),
+                                    "knowledge_model_id",
+                                    "",
+                                ),
+                                category=learning.get("category", "knowledge"),
+                            )
+                            if assessment == "verified":
+                                try:
+                                    approved = memory_db.update_learning_status(
+                                        learning_id,
+                                        "approved",
+                                        approval_source="framework",
+                                    )
+                                except (ValueError, LookupError):
+                                    approved = False
+                                    logger.exception(
+                                        "[learning_prefill] existing facts could not be approved id=%s",
+                                        learning_id,
+                                    )
+                                if approved:
+                                    pending_result = {"auto_approved": True}
+                    if pending_result is None:
+                        pending_result = run_learning_refinement(
+                            {
+                                "learning_id": learning_id,
+                                "revision": int(refinement.get("revision", 0)),
+                                "messages": refinement.get("messages", []),
+                                "message": (
+                                    "Re-check this historical pending learning against its independent source evidence. "
+                                    "Investigate material gaps with read-only tools. Propose a source-supported "
+                                    "observation only when verified; retain unsupported, conflicting, or uncertain "
+                                    "claims as pending and explain why."
+                                ),
+                                "verify_user_submission": True,
+                            },
+                            job_id,
+                            publish,
+                        )
                     result["pending_reviewed"] += 1
                     if pending_result.get("error"):
                         result["pending_failed"] += 1
@@ -589,6 +684,7 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
                     "audit_retention_days": max(
                         1, min(int(setting("DB_AUDIT_RETENTION_DAYS", "14")), 3650)
                     ),
+                    "enabled": historical_prefill_enabled(),
                 }
             )
         except Exception:
@@ -596,6 +692,53 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
             return jsonify(
                 {"error": "Could not inspect historical learning sources."}
             ), 503
+
+    @app.post("/learnings/prefill/control")
+    def set_historical_learning_prefill_control():
+        body = request.get_json(silent=True) or {}
+        enabled = body.get("enabled") if isinstance(body, dict) else None
+        if not isinstance(enabled, bool):
+            return jsonify({"error": "enabled must be a boolean."}), 400
+        try:
+            return jsonify(set_historical_prefill_enabled(enabled))
+        except Exception:
+            logger.exception("[learning_prefill] failed to update pause state")
+            return jsonify({"error": "Could not update historical prefill state."}), 500
+
+    @app.post("/learnings/prefill/reset")
+    def reset_historical_learning_prefill():
+        try:
+            result = memory_db.clear_learning_refinements_and_requeue_pending()
+            return jsonify(result)
+        except ValueError as error:
+            if "still processing a learning" in str(error):
+                if prefill_control is None:
+                    return jsonify({"error": str(error)}), 409
+                try:
+                    set_historical_prefill_enabled(False)
+                except Exception:
+                    logger.exception("[learning_prefill] could not pause before reset")
+                    return jsonify(
+                        {"error": "Could not pause historical prefill before reset."}
+                    ), 503
+                return jsonify(
+                    {
+                        "paused": True,
+                        "enabled": False,
+                        "message": (
+                            "Pause requested. The current learning will finish; "
+                            "retry the reset after prefill stops."
+                        ),
+                    }
+                ), 202
+            return jsonify({"error": str(error)}), 409
+        except Exception:
+            logger.exception(
+                "[learning_prefill] failed to reset pending learning reviews"
+            )
+            return jsonify(
+                {"error": "Could not reset learning reviews for prefill."}
+            ), 500
 
     @app.post("/learnings/prefill")
     def start_historical_learning_prefill():
@@ -605,6 +748,10 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
             return jsonify(
                 {"error": "Historical learning prefill is unavailable."}
             ), 503
+        if not historical_prefill_enabled():
+            return jsonify(
+                {"error": "Historical prefill is paused. Resume it to continue."}
+            ), 409
         try:
             request_id = request.headers.get("Idempotency-Key")
             if request_id:
@@ -626,6 +773,7 @@ def register_learning_routes(app: AgentFlask) -> None:  # noqa: C901
                 fingerprint,
                 job_type="historical_learning_prefill",
                 payload=job_payload,
+                exclusive=True,
             )
         except JobCapacityError as error:
             return jsonify({"error": str(error)}), 429, {"Retry-After": "5"}

@@ -2,7 +2,16 @@
 
 import re
 
-_SLACK_STYLE = 'Reply concisely in Slack mrkdwn, without tables. Preserve source links and material limitations.\n\n'
+SLACK_RESPONSE_STYLE = (
+    "Write a clear Slack reply in plain, direct language. Start with the answer. "
+    "Use short sentences and short paragraphs; briefly explain technical terms. "
+    "Use bullets when listing several findings or details needed from the user. "
+    "Separate confirmed facts from what remains unknown, and ask only for the specific "
+    "information needed next. Preserve useful links and important caveats. Use Slack "
+    "mrkdwn, not tables.\n\n"
+)
+
+_SLACK_STYLE = SLACK_RESPONSE_STYLE
 
 
 def current_user_text(query: str) -> str:

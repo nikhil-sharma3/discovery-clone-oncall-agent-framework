@@ -42,7 +42,17 @@ class GatewayResponsesModel(OpenAIResponsesModel):
     """The application uses non-streaming Runner.run; SSE carries progress only."""
 
     async def get_response(self, *args, **kwargs):
-        tools = kwargs.get("tools", args[3] if len(args) > 3 else [])
+        # Stable tool ordering keeps otherwise identical prompt prefixes aligned
+        # across requests, improving provider-side prompt-cache reuse.
+        args = list(args)
+        tools = list(kwargs.get("tools", args[3] if len(args) > 3 else []) or [])
+        tools.sort(
+            key=lambda tool: (str(getattr(tool, "name", "")), type(tool).__name__)
+        )
+        if "tools" in kwargs:
+            kwargs["tools"] = tools
+        elif len(args) > 3:
+            args[3] = tools
 
         async def request():
             result = await super(GatewayResponsesModel, self).get_response(

@@ -80,6 +80,14 @@ Database retention runs in bounded batches from the durable job worker, even whe
 
 This recovery requires `DATABASE_ENABLED: true` and a shared, persistent PostgreSQL database. With persistence disabled, async jobs remain process-local and cannot survive a pod restart. `/healthz` is a liveness endpoint; use `/readyz` as the Kubernetes readiness probe so a pod is removed from service when its shared database is unreachable. Deployments should allow a replacement pod to become ready before terminating the old pod.
 
+The additive base schema is in `schema.sql`. Startup applies only numbered SQL
+files under `migrations/versions/`, once and in order, while holding the
+database advisory lock. Each DDL/data migration and its `schema_migrations`
+ledger entry commit together, so concurrent pods cannot partially apply or
+duplicate a migration. Other scripts under `migrations/` remain manual-only.
+Treat applied version files as immutable and add a new version for later
+changes.
+
 ### Local playground with persistent learning storage
 
 Use the playground Compose override to run an isolated pgvector database in a named Podman volume. This keeps local learning and approval data off PP Aurora:

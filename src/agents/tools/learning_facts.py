@@ -129,6 +129,7 @@ def grounded_facts(facts):  # noqa: C901
         citations = []
         for citation in fact["evidence"]:
             location = citation.get("location", "output")
+            source_tool = citation["tool"]
             if location == "user_query":
                 user_statements = (
                     context.request_state.get("_learning_user_statements") or []
@@ -181,59 +182,144 @@ def grounded_facts(facts):  # noqa: C901
                     }
                 )
                 continue
-            match = next(
-                (
-                    call
-                    for call in calls
-                    if call.get("tool") == citation["tool"]
-                    and not call.get("internal")
-                    and (
-                        (
-                            location == "error_output"
-                            and (call.get("status") == "failed" or failed_call(call))
-                        )
-                        or (
-                            location == "output"
-                            and call.get("status") != "failed"
-                            and not failed_call(call)
-                        )
-                        or (
-                            location == "error_input"
-                            and (call.get("status") == "failed" or failed_call(call))
-                        )
-                        or (
-                            location == "input"
-                            and call.get("status") != "failed"
-                            and not failed_call(call)
-                        )
+            match = None
+            if (
+                source_tool
+                in {
+                    "read_investigation_evidence",
+                    "process_investigation_evidence",
+                }
+                and location == "output"
+            ):
+                derived_call = next(
+                    (
+                        call
+                        for call in calls
+                        if call.get("tool") == source_tool
+                        and not call.get("internal")
+                        and not failed_call(call)
+                        and citation["quote"] in str(call.get("output", ""))
+                    ),
+                    None,
+                )
+                evidence_id = (derived_call or {}).get("input", {}).get("evidence_id")
+                if not evidence_id and derived_call is not None:
+                    try:
+                        evidence_id = json.loads(derived_call.get("output", "{}"))[
+                            "evidence_id"
+                        ]
+                    except (KeyError, TypeError, ValueError):
+                        evidence_id = None
+                state = context.request_state
+                origin = (state.get("_evidence_source_records") or {}).get(evidence_id)
+                full_output = (state.get("_evidence_outputs") or {}).get(evidence_id)
+                if (
+                    origin
+                    and full_output is not None
+                    and citation["quote"] in str(full_output)
+                    and origin.get("status") != "failed"
+                ):
+                    source_tool = origin["tool"]
+                    match = {
+                        "tool": source_tool,
+                        "input": origin.get("input") or {},
+                        "output": str(full_output),
+                        "status": origin.get("status", "succeeded"),
+                        "provider": origin.get("provider"),
+                        "call_index": origin.get("call_index"),
+                    }
+                else:
+                    raise ValueError(
+                        "Cached evidence must be traceable to its original successful source tool"
                     )
-                    and (
-                        citation["quote"] in str(call.get("output", ""))
-                        if location in {"output", "error_output"}
-                        else contains_input_quote(
-                            call.get("input", {}), citation["quote"]
+            if match is None:
+                match = next(
+                    (
+                        call
+                        for call in calls
+                        if call.get("tool") == source_tool
+                        and not call.get("internal")
+                        and (
+                            (
+                                location == "error_output"
+                                and (
+                                    call.get("status") == "failed" or failed_call(call)
+                                )
+                            )
+                            or (
+                                location == "output"
+                                and call.get("status") != "failed"
+                                and not failed_call(call)
+                            )
+                            or (
+                                location == "error_input"
+                                and (
+                                    call.get("status") == "failed" or failed_call(call)
+                                )
+                            )
+                            or (
+                                location == "input"
+                                and call.get("status") != "failed"
+                                and not failed_call(call)
+                            )
                         )
-                    )
-                ),
-                None,
-            )
+                        and (
+                            citation["quote"] in str(call.get("output", ""))
+                            if location in {"output", "error_output"}
+                            else contains_input_quote(
+                                call.get("input", {}), citation["quote"]
+                            )
+                        )
+                    ),
+                    None,
+                )
+            if match is None and location in {"output", "error_output"}:
+                # Large tool results are returned to the model as a short page,
+                # while the request-local cache retains the complete response.
+                # Resolve that page back to the originating call so a cited
+                # excerpt can be grounded without copying the full payload into
+                # the tool log or the model prompt.
+                state = context.request_state
+                evidence_outputs = state.get("_evidence_outputs") or {}
+                evidence_sources = state.get("_evidence_source_records") or {}
+                for evidence_id, full_output in evidence_outputs.items():
+                    origin = evidence_sources.get(evidence_id) or {}
+                    if (
+                        origin.get("tool") == source_tool
+                        and citation["quote"] in str(full_output)
+                        and (
+                            (location == "output" and origin.get("status") != "failed")
+                            or (
+                                location == "error_output"
+                                and origin.get("status") == "failed"
+                            )
+                        )
+                    ):
+                        match = {
+                            "tool": origin["tool"],
+                            "input": origin.get("input") or {},
+                            "output": str(full_output),
+                            "status": origin.get("status", "succeeded"),
+                            "provider": origin.get("provider"),
+                            "call_index": origin.get("call_index"),
+                        }
+                        break
             if match is None:
                 raise ValueError(
                     "No successful investigation result supports the exact excerpt from "
-                    f"{citation['tool']}"
+                    f"{source_tool}"
                 )
             if (
-                citation["tool"]
+                source_tool
                 in {
                     "search_knowledge",
                     "save_learning",
                     "update_investigation",
                 }
                 or citation["tool"].startswith("delegate_to_")
-                or "ask_codebase" in citation["tool"]
+                or "ask_codebase" in source_tool
                 or (
-                    citation["tool"].startswith("read_")
-                    and citation["tool"].endswith("_context")
+                    source_tool.startswith("read_") and source_tool.endswith("_context")
                 )
             ):
                 raise ValueError(
@@ -245,7 +331,7 @@ def grounded_facts(facts):  # noqa: C901
                     "status", "failed" if failed_call(match) else "succeeded"
                 ),
                 "provider": match.get("provider")
-                or mcp_provider_for_tool(citation["tool"])
+                or mcp_provider_for_tool(source_tool)
                 or "local",
                 **{
                     key: match[key]
@@ -301,9 +387,14 @@ def grounded_facts(facts):  # noqa: C901
                     if key in args
                 },
             }
+            if source_tool in {"repository_read_files", "repository_search"}:
+                source.setdefault("ref", args.get("ref", "HEAD"))
             if isinstance(args.get("files"), list):
                 source["files"] = [
-                    {key: item[key] for key in ("repo", "path", "ref") if key in item}
+                    {
+                        **{key: item[key] for key in ("repo", "path") if key in item},
+                        "ref": item.get("ref", "HEAD"),
+                    }
                     for item in args["files"]
                     if isinstance(item, dict)
                 ]
@@ -316,7 +407,7 @@ def grounded_facts(facts):  # noqa: C901
                 source["resolved_commits"] = sorted(set(commits))
             citations.append(
                 {
-                    "tool": citation["tool"],
+                    "tool": source_tool,
                     "quote": citation["quote"],
                     "location": location,
                     "source": source,
@@ -423,6 +514,57 @@ def has_independent_source_evidence(facts) -> bool:
     )
 
 
+def _is_user_query_citation(citation) -> bool:
+    return citation.get("location") == "user_query" or citation.get("tool") == "user_query"
+
+
+def _repository_evidence_ref_classification(source) -> tuple[bool, bool]:
+    requested_ref = source.get("ref")
+    resolved_commits = {
+        str(commit).strip().casefold()
+        for commit in source.get("resolved_commits", [])
+        if commit
+    }
+    refs = [requested_ref]
+    for item in source.get("files", []):
+        if not isinstance(item, dict):
+            continue
+        file_ref = item.get("ref")
+        # Older learning records put the resolved commit in each file's ref field.
+        # When the request was HEAD, that SHA is resolution metadata, not a custom ref.
+        if (
+            requested_ref
+            and str(requested_ref).strip().casefold()
+            in {"head", "default", "default-branch"}
+            and str(file_ref or "").strip().casefold() in resolved_commits
+        ):
+            continue
+        refs.append(file_ref)
+    explicit_refs = [str(ref).strip() for ref in refs if ref]
+    is_default_branch = bool(explicit_refs) and all(
+        ref.casefold() in {"head", "default", "default-branch"}
+        for ref in explicit_refs
+    )
+    return not is_default_branch, is_default_branch
+
+
+def _citation_has_runtime_scope(source) -> bool:
+    provider = str(source.get("provider") or "").casefold()
+    return provider in {"coralogix", "eks", "harness", "launchdarkly", "statsig"} and any(
+        source.get(key)
+        for key in (
+            "environment",
+            "cluster_name",
+            "namespace",
+            "service",
+            "project",
+            "time_range",
+            "start_time",
+            "start_epoch",
+        )
+    )
+
+
 def framework_auto_approval_blocker(facts) -> str | None:
     """Require independent source evidence before the judge may auto-approve claims."""
     for fact in facts or []:
@@ -430,18 +572,30 @@ def framework_auto_approval_blocker(facts) -> str | None:
         source_citations = [
             citation
             for citation in citations
-            if citation.get("location") != "user_query"
-            and citation.get("tool") != "user_query"
+            if not _is_user_query_citation(citation)
         ]
-        has_user_claim = any(
-            citation.get("location") == "user_query"
-            or citation.get("tool") == "user_query"
-            for citation in citations
-        )
+        has_user_claim = any(_is_user_query_citation(citation) for citation in citations)
         if fact.get("kind", "observation") == "inference" and not source_citations:
             return "the hypothesis has no independent source evidence"
         if has_user_claim and not source_citations:
             return "a user-provided claim has no independent source evidence"
+        custom_ref_code = False
+        default_branch_code = False
+        has_live_scope = False
+        for citation in source_citations:
+            source = citation.get("source") or {}
+            tool = citation.get("tool", "")
+            if tool in {"repository_read_files", "repository_search"}:
+                has_custom_ref, is_default_branch = _repository_evidence_ref_classification(source)
+                custom_ref_code = custom_ref_code or has_custom_ref
+                default_branch_code = default_branch_code or is_default_branch
+            if _citation_has_runtime_scope(source):
+                has_live_scope = True
+        if custom_ref_code and not (default_branch_code or has_live_scope):
+            return (
+                "code evidence is pinned to a custom ref; verify it on the default branch "
+                "or corroborate it with live/deployed evidence before auto-approval"
+            )
     return None
 
 

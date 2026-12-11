@@ -40,14 +40,34 @@ def create_postgres_engine(
 
 
 def initialize_postgres_schema(engine) -> None:
-    """Initialize bundled additive DDL once at startup, serialized across pods."""
-    schema = (Path(__file__).resolve().parents[2] / "schema.sql").read_text()
+    """Initialize base schema and apply unapplied migrations under one DB lock."""
+    root = Path(__file__).resolve().parents[2]
+    schema = (root / "schema.sql").read_text()
+    migration_dir = root / "migrations" / "versions"
+    if not migration_dir.is_dir():
+        raise FileNotFoundError(f"Database migrations directory missing: {migration_dir}")
+    migration_files = sorted(migration_dir.glob("*.sql"))
     with engine.begin() as connection:
         connection.exec_driver_sql("SELECT pg_advisory_xact_lock(33954001)")
-        # No parameters/prepared statement: the trusted file contains multiple DDL statements.
         with connection.connection.driver_connection.cursor() as cursor:
+            # The trusted base schema contains multiple DDL statements.
             cursor.execute(schema, prepare=False)
-    logger.info("PostgreSQL schema initialization complete")
+            for migration_path in migration_files:
+                version = migration_path.stem
+                cursor.execute(
+                    "SELECT 1 FROM schema_migrations WHERE version = %s", (version,)
+                )
+                if cursor.fetchone() is not None:
+                    continue
+                migration_sql = migration_path.read_text()
+                cursor.execute(migration_sql, prepare=False)
+                cursor.execute(
+                    "INSERT INTO schema_migrations (version, description) "
+                    "VALUES (%s, %s)",
+                    (version, version),
+                )
+                logger.info("Applied PostgreSQL migration %s", version)
+    logger.info("PostgreSQL schema and migrations are up to date")
 
 
 def get_session_factory(engine) -> sessionmaker:

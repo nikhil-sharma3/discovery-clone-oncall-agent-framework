@@ -272,6 +272,26 @@ class AgentTeamLearningTests(unittest.TestCase):
         self.assertIn("Page deployments by time.", deployment_context)
         self.assertNotIn("Page deployments by time.", coralogix_context)
 
+    def test_focused_request_is_rearranged_without_dropping_assignment(self):
+        agent = ServiceAgent.__new__(ServiceAgent)
+        agent._agent_key = "deployment"
+        ctx = AgentContext(
+            query=(
+                "Original user question:\nInvestigate alpha.\n\n"
+                "Focused task:\nVerify deployment history and image."
+            ),
+            agent_role="deployment",
+            request_state={"query": "Investigate alpha."},
+            focused_task="Verify deployment history",
+            assignment="Verify deployment history and image.",
+        )
+
+        message = agent.build_user_message(ctx)
+
+        self.assertIn("Original user question:\nInvestigate alpha.", message)
+        self.assertIn("Focused task:\nVerify deployment history and image.", message)
+        self.assertNotIn("Original user question:\nOriginal user question:", message)
+
     def test_core_collation_searches_knowledge_for_the_synthesis_task(self):
         team = SimpleNamespace(search_task_learnings=Mock(return_value=""))
         core = CoreCoordinator.__new__(CoreCoordinator)

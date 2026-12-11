@@ -261,6 +261,22 @@ def _successful_evidence(  # noqa: C901
     return _diverse_evidence(evidence)
 
 
+def _learning_request_state(evidence: list[dict], user_statements: list[str] | None):
+    request_state = {
+        "_learning_evidence": evidence,
+        "_learning_user_statements": user_statements or [],
+        "_learning_review": True,
+    }
+    source_context = current_request_context.get(None)
+    if source_context is not None:
+        # Share request-local caches; the learning LLM still sees bounded excerpts.
+        for key in ("_evidence_outputs", "_evidence_source_records"):
+            cached = source_context.request_state.get(key)
+            if isinstance(cached, dict) and cached:
+                request_state[key] = cached
+    return request_state
+
+
 async def _review_learning(
     knowledge_agent: Any,
     agent_role: str,
@@ -274,11 +290,7 @@ async def _review_learning(
     query, solution = query[:2_000], solution[:4_000]
     learning_findings = _learning_shared_findings(shared_findings)
     context = AgentRunContext(
-        request_state={
-            "_learning_evidence": evidence,
-            "_learning_user_statements": user_statements or [],
-            "_learning_review": True,
-        },
+        request_state=_learning_request_state(evidence, user_statements),
         tool_calls_log=[],
     )
     context_token = current_request_context.set(context)

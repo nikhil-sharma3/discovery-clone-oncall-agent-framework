@@ -344,6 +344,20 @@ async def _invoke_tool(  # noqa: C901
 
     succeeded = _tool_result_succeeded(result)
     status = "success" if succeeded else "failure"
+    try:
+        result_metadata = json.loads(result)
+    except (TypeError, ValueError):
+        result_metadata = None
+    if isinstance(result_metadata, dict) and isinstance(
+        result_metadata.get("evidence_id"), str
+    ):
+        evidence_id = result_metadata["evidence_id"]
+        source_record = (state.get("_evidence_source_records") or {}).get(evidence_id)
+        raw_output = (state.get("_evidence_outputs") or {}).get(evidence_id)
+        if source_record is not None and raw_output is not None:
+            source_record["status"] = (
+                "succeeded" if _tool_result_succeeded(str(raw_output)) else "failed"
+            )
     track_tool_call(tool.name, status, time.monotonic() - started)
     if status == "success" and tool.authorizes_returned_urls:
         _register_returned_urls(result, state)

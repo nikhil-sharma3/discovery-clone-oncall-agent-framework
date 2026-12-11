@@ -2,8 +2,14 @@ import unittest
 from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock
+from pydantic import BaseModel
 
 from src.agents.tools.knowledge_tools import create_knowledge_tools
+from src.agents.tools.learning_facts import (
+    framework_auto_approval_blocker,
+    grounded_facts,
+)
+from src.agents.tools.tool_def import ToolDef
 from src.api.learning_routes import register_learning_routes
 from src.api.types import AgentFlask
 from src.llm.run_context import AgentRunContext, current_request_context
@@ -72,6 +78,102 @@ class FactLearningTests(unittest.TestCase):
         self.assertEqual(source["files"][0]["path"], "app/config.go")
         self.assertEqual(source["resolved_commits"], ["a" * 40])
         self.assertEqual(saved["facts"][0]["evidence"][0]["quote"], QUOTE)
+
+    def test_custom_repository_ref_cannot_auto_approve_durable_code_learning(self):
+        custom_ref_context = AgentRunContext(
+            tool_calls_log=[
+                {
+                    "tool": "repository_read_files",
+                    "input": {
+                        "files": [
+                            {
+                                "repo": "service",
+                                "path": "app.go",
+                                "ref": "feature-branch",
+                            }
+                        ]
+                    },
+                    "output": "code behavior " + QUOTE,
+                }
+            ]
+        )
+        token = current_request_context.set(custom_ref_context)
+        self.addCleanup(current_request_context.reset, token)
+        self.judge.json_response.return_value = {
+            "decision": "verified",
+            "reason": "supported",
+        }
+
+        result = self.save()
+
+        self.assertIn("PENDING", result)
+        fact = self.memory.save_learning.call_args.kwargs["facts"][0]
+        self.assertIn("custom ref", framework_auto_approval_blocker([fact]))
+        self.memory.update_learning_status.assert_not_called()
+
+    def test_cached_large_result_can_ground_a_full_response_excerpt(self):
+        class EmptyInput(BaseModel):
+            pass
+
+        quote = "A cached response excerpt beyond the compact tool page."
+        tool = ToolDef(
+            name="repository_read_files",
+            description="large source reader",
+            func=lambda: ("x" * 500_010) + quote,
+            args_schema=EmptyInput,
+        )
+        result = tool.invoke({})
+        self.assertIn("evidence_id", result)
+        self.assertIn(quote, str(self.context.request_state["_evidence_outputs"]))
+
+        facts = grounded_facts(
+            [
+                {
+                    "statement": "A reusable source claim supported by a cached result.",
+                    "evidence": [{"tool": "repository_read_files", "quote": quote}],
+                }
+            ]
+        )
+        self.assertEqual(facts[0]["evidence"][0]["quote"], quote)
+
+    def test_local_evidence_processing_retains_original_source_provenance(self):
+        quote = "the original MCP response contains this selected field"
+        self.context.request_state["_evidence_outputs"] = {"evidence-1": quote}
+        self.context.request_state["_evidence_source_records"] = {
+            "evidence-1": {
+                "tool": "repository_read_files",
+                "input": {"files": [{"repo": "service", "path": "app.go"}]},
+                "status": "succeeded",
+                "provider": "repository",
+            }
+        }
+        self.context.tool_calls_log = [
+            {
+                "tool": "process_investigation_evidence",
+                "input": {"evidence_id": "evidence-1", "fields": ["value"]},
+                "output": '{"evidence_id":"evidence-1","items":[{"value":"'
+                + quote
+                + '"}]}',
+                "status": "success",
+            }
+        ]
+
+        facts = grounded_facts(
+            [
+                {
+                    "statement": "A reusable behavior supported by selected source data.",
+                    "evidence": [
+                        {
+                            "tool": "process_investigation_evidence",
+                            "quote": quote,
+                        }
+                    ],
+                }
+            ]
+        )
+
+        self.assertEqual(facts[0]["evidence"][0]["tool"], "repository_read_files")
+        self.assertEqual(facts[0]["evidence"][0]["source"]["ref"], "HEAD")
 
     def test_user_correction_can_be_proposed_as_pending_unverified_inference(self):
         user_claim = (

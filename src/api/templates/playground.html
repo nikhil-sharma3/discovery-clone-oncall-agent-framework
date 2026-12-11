@@ -113,6 +113,12 @@
       .activity-top { display: flex; align-items: center; gap: 10px; color: #52625a; font-size: 12px; }
       .activity-current { flex: 1; font-weight: 700; }
       .activity-time { color: #89938d; font-variant-numeric: tabular-nums; }
+      .query-controls { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
+      .query-control { padding: 5px 9px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: #536159; cursor: pointer; font-size: 11px; font-weight: 650; }
+      .query-control[data-action="abort"] { color: var(--red); }
+      .query-control:disabled { cursor: wait; opacity: .55; }
+      .prefill-control-panel { display:flex;align-items:center;justify-content:space-between;gap:14px;margin:-8px 0 18px;padding:12px 15px;border:1px solid var(--line);border-radius:12px;background:rgb(255 255 255 / 72%); }
+      .prefill-control-copy { color:var(--muted);font-size:12px; }
       .spinner { width: 14px; height: 14px; border: 2px solid #cbd9ce; border-top-color: var(--green); border-radius: 50%; animation: spin .8s linear infinite; }
       .spinner[hidden] { display: none; }
       @keyframes spin { to { transform: rotate(360deg); } }
@@ -182,6 +188,10 @@
         <h1 id="page-title">Ask. Investigate. Understand.</h1>
         <p class="intro-copy">Investigate in a thread. Reply with an environment, clarify a symptom, or ask a follow-up—just like Slack.</p>
       </section>
+      <section class="prefill-control-panel" aria-label="Historical prefill control">
+        <div><strong id="prefill-control-state">Checking historical prefill…</strong><div class="prefill-control-copy" id="prefill-control-help">Pause or resume the background review of retained investigations and pending learnings.</div></div>
+        <button class="copy" id="prefill-control-toggle" type="button" disabled>Loading…</button>
+      </section>
 
       <section class="workspace" aria-label="Agent playground">
         <form class="panel composer" id="query-form">
@@ -223,6 +233,12 @@
           <div class="result-body">
             <section class="activity" id="activity" aria-live="polite" aria-label="Investigation progress" hidden>
               <div class="activity-top"><span class="spinner" id="activity-spinner" aria-hidden="true" hidden></span><span class="activity-current" id="activity-current">Preparing investigation</span><span class="activity-time" id="activity-time">0:00</span></div>
+              <div class="query-controls" id="query-controls" hidden>
+                <button class="query-control" id="pause-query" type="button">Pause query</button>
+                <button class="query-control" id="resume-query" type="button" hidden>Resume query</button>
+                <button class="query-control" id="abort-query" data-action="abort" type="button">Abort query</button>
+                <span class="prefill-control-copy">Pause and abort take effect after the current tool or model call returns.</span>
+              </div>
               <ol class="activity-events" id="activity-events"></ol>
             </section>
             <div class="placeholder" id="placeholder">
@@ -270,6 +286,13 @@
       const activitySpinner = document.getElementById("activity-spinner");
       const activityTime = document.getElementById("activity-time");
       const activityEvents = document.getElementById("activity-events");
+      const queryControls = document.getElementById("query-controls");
+      const pauseQueryButton = document.getElementById("pause-query");
+      const resumeQueryButton = document.getElementById("resume-query");
+      const abortQueryButton = document.getElementById("abort-query");
+      const prefillControlState = document.getElementById("prefill-control-state");
+      const prefillControlHelp = document.getElementById("prefill-control-help");
+      const prefillControlToggle = document.getElementById("prefill-control-toggle");
       const newThreadButton = document.getElementById("new-thread-button");
       const threadHint = document.getElementById("thread-hint");
       const conversationIdStorageKey = "core-oncall-playground-conversation-id-v1";
@@ -305,6 +328,7 @@
       let lastRunDetails = "";
       let startedAt = 0;
       let timerId = null;
+      let queryControlAction = null;
 
       function updateThreadHint() {
         threadHint.textContent = threadHistory.length
@@ -448,6 +472,86 @@
         activityEvents.scrollTop = activityEvents.scrollHeight;
       }
 
+      function updateQueryControls(controlAction, status) {
+        queryControlAction = controlAction || null;
+        const active = status === "queued" || status === "running";
+        const controllable = active && queryControlAction !== "finalizing";
+        queryControls.hidden = !controllable;
+        pauseQueryButton.hidden = !controllable || Boolean(queryControlAction);
+        resumeQueryButton.hidden = !controllable || !["pause_requested", "paused"].includes(queryControlAction);
+        abortQueryButton.hidden = !controllable;
+        pauseQueryButton.disabled = !pendingJob;
+        resumeQueryButton.disabled = !pendingJob;
+        abortQueryButton.disabled = !pendingJob || queryControlAction === "abort_requested";
+        activitySpinner.hidden = !active || queryControlAction === "paused";
+        if (queryControlAction === "pause_requested") {
+          activityCurrent.textContent = "Pause requested; waiting for the current step to finish…";
+        } else if (queryControlAction === "paused") {
+          activityCurrent.textContent = "Paused safely between investigation steps.";
+          activitySpinner.hidden = true;
+        } else if (queryControlAction === "abort_requested") {
+          activityCurrent.textContent = "Abort requested; waiting for the current step to finish…";
+        } else if (queryControlAction === "finalizing") {
+          activityCurrent.textContent = "Investigation is finishing…";
+        }
+      }
+
+      async function controlQuery(action) {
+        if (!pendingJob) return;
+        for (const button of [pauseQueryButton, resumeQueryButton, abortQueryButton]) button.disabled = true;
+        try {
+          const response = await fetch(`/query/jobs/${encodeURIComponent(pendingJob.id)}/control`, {
+            method: "POST", headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({action}), cache: "no-store",
+          });
+          const data = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(data.error || `Could not ${action} query (${response.status})`);
+          updateQueryControls(data.control_action, data.status);
+          showProgress(action === "abort" ? "Abort requested; the current step will finish safely" :
+            action === "pause" ? "Pause requested; the current step will finish safely" : "Resuming investigation", action);
+        } catch (error) {
+          showProgress(error.message || "Could not change query state", "error");
+          pauseQueryButton.disabled = false;
+          resumeQueryButton.disabled = false;
+          abortQueryButton.disabled = false;
+        }
+      }
+
+      async function refreshPrefillControl() {
+        try {
+          const response = await fetch("/learnings/prefill", {cache:"no-store"});
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.error || "Could not read prefill state");
+          prefillControlToggle.dataset.enabled = String(data.enabled !== false);
+          prefillControlState.textContent = data.enabled === false ? "Historical prefill is paused" : "Historical prefill is enabled";
+          prefillControlToggle.textContent = data.enabled === false ? "Resume prefill" : "Pause prefill";
+          prefillControlToggle.disabled = false;
+          prefillControlHelp.textContent = `${data.historical_investigations || 0} retained investigations and ${data.pending_learnings || 0} pending learnings available.`;
+        } catch (error) {
+          prefillControlState.textContent = "Historical prefill status unavailable";
+          prefillControlHelp.textContent = error.message || "Could not read prefill state.";
+          prefillControlToggle.disabled = true;
+        }
+      }
+
+      async function togglePrefillControl() {
+        const enabled = prefillControlToggle.dataset.enabled !== "true";
+        prefillControlToggle.disabled = true;
+        prefillControlHelp.textContent = enabled ? "Resuming prefill…" : "Pause requested; the current learning will finish first.";
+        try {
+          const response = await fetch("/learnings/prefill/control", {
+            method:"POST", headers:{"Content-Type":"application/json"},
+            body:JSON.stringify({enabled}), cache:"no-store",
+          });
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.error || "Could not change prefill state");
+          await refreshPrefillControl();
+        } catch (error) {
+          prefillControlHelp.textContent = error.message || "Could not change prefill state.";
+          prefillControlToggle.disabled = false;
+        }
+      }
+
       async function pollInvestigation(id) {
         let cursor = 0;
         let failures = 0;
@@ -476,11 +580,16 @@
           }
           failures = 0;
           for (const event of data.events || []) showProgress(event.message, event.stage);
+          updateQueryControls(data.control_action, data.status);
           cursor = data.next_cursor ?? cursor;
           if (data.status === "complete") return data.result;
           if (data.status === "error") {
             savePending(null);
             throw new Error(data.error || "Investigation failed.");
+          }
+          if (data.status === "cancelled") {
+            savePending(null);
+            throw new Error("Investigation aborted safely. Its partial answer was not added to this conversation; you can run the question again.");
           }
           await new Promise(resolve => window.setTimeout(resolve, 1000));
         }
@@ -736,6 +845,12 @@
         if (usage.total_input_tokens != null || usage.total_output_tokens != null) {
           addChip(`Tokens · ${usage.total_input_tokens || 0} in / ${usage.total_output_tokens || 0} out`);
         }
+        const cacheRead = usage.total_cache_read_input_tokens || 0;
+        const cacheWrite = usage.total_cache_creation_input_tokens || 0;
+        const cacheRate = usage.total_input_tokens
+          ? Math.round((cacheRead / usage.total_input_tokens) * 100)
+          : 0;
+        addChip(`Prompt cache · ${cacheRead} read / ${cacheWrite} written · ${cacheRate}% read`);
         if (data.query_id) addChip(`Query · ${data.query_id.slice(0, 8)}`);
         if (data.thread_context?.previous_messages) addChip(`${data.thread_context.previous_messages} prior messages in thread`);
         if (data.thread_context?.messages_compacted) addChip(`${data.thread_context.messages_compacted} older turns compacted · ~${data.thread_context.approx_context_tokens} context tokens`);
@@ -804,6 +919,7 @@
         submitButton.querySelector("span").textContent = "Running…";
         setStatus("Investigating", "loading");
         activity.hidden = false;
+        queryControls.hidden = true;
         activityEvents.replaceChildren();
         startedAt = pendingJob?.startedAt || Date.now();
         activityTime.textContent = "0:00";
@@ -936,6 +1052,12 @@
         setStatus("New thread", "idle");
         questionField.focus();
       });
+
+      pauseQueryButton.addEventListener("click", () => controlQuery("pause"));
+      resumeQueryButton.addEventListener("click", () => controlQuery("resume"));
+      abortQueryButton.addEventListener("click", () => controlQuery("abort"));
+      prefillControlToggle.addEventListener("click", togglePrefillControl);
+      refreshPrefillControl();
 
       form.addEventListener("submit", (event) => {
         event.preventDefault();

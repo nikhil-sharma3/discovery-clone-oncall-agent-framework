@@ -26,7 +26,12 @@ from src.agents.thread_context import (
 from src.agents.tool_guidance import guidance_from_stats, input_contract_for_tool
 from src.agents.tool_selection import mcp_provider_for_tool
 from src.api.playground_conversations import PlaygroundConversations
-from src.api.query_jobs import JobCapacityError, JobConflictError, QueryJobs
+from src.api.query_jobs import (
+    JobAborted,
+    JobCapacityError,
+    JobConflictError,
+    QueryJobs,
+)
 from src.api.types import AgentFlask
 from src.db.models import ToolGuidance
 from src.settings import setting
@@ -241,6 +246,7 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
             for item in payload.get("uploads", [])
         ]
         try:
+            publish({"type": "checkpoint"})
             result = services.agent.process_query(
                 payload["question"],
                 progress_callback=publish,
@@ -248,6 +254,9 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
                 user_attachments=uploads,
                 prior_findings=payload["prior_findings"],
             ).to_dict()
+            publish({"type": "checkpoint", "stage": "finalizing"})
+        except JobAborted:
+            raise
         except Exception:
             logger.exception("[query_job] failed query_id=%s", query_id)
             raise
@@ -448,6 +457,23 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
         )
         response.headers["Cache-Control"] = "no-store"
         return response
+
+    @app.post("/query/jobs/<uuid:query_id>/control")
+    def control_query_job(query_id):
+        body = request.get_json(silent=True) or {}
+        action = body.get("action") if isinstance(body, dict) else None
+        try:
+            result = jobs.control(str(query_id), action)
+            return jsonify(result), 202
+        except ValueError as error:
+            return jsonify({"error": str(error)}), 400
+        except LookupError as error:
+            return jsonify({"error": str(error)}), 404
+        except JobConflictError as error:
+            return jsonify({"error": str(error)}), 409
+        except Exception:
+            logger.exception("[query_job] control request failed query_id=%s", query_id)
+            return jsonify({"error": "Could not control this investigation."}), 503
 
     @app.get("/")
     @app.get("/playground")

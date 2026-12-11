@@ -22,7 +22,10 @@ from src.agents.investigation import (
 )
 from src.agents.prompts import strip_tool_limits
 from src.agents.response_formatter import parse_response_envelope
-from src.agents.shared_findings import format_shared_findings, shared_findings
+from src.agents.shared_findings import (
+    format_shared_findings,
+    shared_findings,
+)
 from src.agents.tools.deployment_snapshot import snapshot_evidence
 from src.agents.tools.knowledge_search import format_approved_learning_context
 from src.config import Config
@@ -33,6 +36,18 @@ from src.llm.evidence_compaction import compact_model_input
 from src.llm.progress import report_progress
 
 logger = logging.getLogger(__name__)
+
+
+def _request_text_for_prompt(ctx: AgentContext) -> str:
+    request_text = ctx.request_state.get("query")
+    if isinstance(request_text, str) and request_text:
+        return request_text
+    request_text = ctx.query
+    if ctx.assignment:
+        for marker in ("\n\nFocused task:\n", "\n\nCORE focused task:\n"):
+            if marker in request_text:
+                return request_text.split(marker, 1)[0]
+    return request_text
 
 
 class ServiceAgent:
@@ -282,19 +297,28 @@ class ServiceAgent:
 
     def collate(self, ctx: AgentContext, draft: str) -> str:
         """CORE reconciles team evidence, closes material gaps, and writes the answer."""
+        completed = completed_investigation_findings(ctx.request_state)
+        included_findings = set()
+        if "[additional findings omitted]" not in completed:
+            for role, ledger in ctx.request_state.get("_investigations", {}).items():
+                for check in ledger.get("checks", []):
+                    if check.get("status") == "checked" and check.get("finding"):
+                        included_findings.add((role, str(check.get("id", ""))))
         message = (
             f"Original user question:\n{ctx.query}\n\n"
             + format_approved_learning_context(ctx.request_state, self._agent_key)
             + "\n\n"
-            + completed_investigation_findings(ctx.request_state)
+            + completed
             + "\nCORE's evidence-based directions to teammates (verify each outcome): "
             + json.dumps(ctx.request_state.get("_core_peer_guidance", {}))
             + f"\n\nTeam findings:\n{draft}\n\n"
             + self._format_tool_log(ctx.tool_calls_log)
             + "\n"
             + format_shared_findings(ctx.request_state)
-            + "\nEvidence checklist:\n"
-            + investigation_summary(ctx.request_state)
+            + "\nCheck status and coverage (finding text is listed above):\n"
+            + investigation_summary(
+                ctx.request_state, omit_findings_for=included_findings
+            )
             + "\nCORE owns the final synthesis. Answer the user's requested question directly. "
             "Use the completed findings above as the authoritative current investigation results: "
             "carry their measured trend, revision, and timing conclusions into the response. "
@@ -423,7 +447,11 @@ class ServiceAgent:
                     for learning_id, title in known_learnings.items()
                 )
             )
-        parts.append(f"Original user question:\n{ctx.query}")
+        request_text = _request_text_for_prompt(ctx)
+        parts.append(f"Original user question:\n{request_text}")
+        if ctx.assignment:
+            label = "CORE focused task" if self._agent_key == "core" else "Focused task"
+            parts.append(f"{label}:\n{ctx.assignment}")
         if learning_context := format_approved_learning_context(
             ctx.request_state, self._agent_key
         ):

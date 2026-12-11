@@ -35,6 +35,31 @@ def mention(text="<@UBOT> Check PComp", **changes):
 
 
 class SlackBotTests(unittest.IsolatedAsyncioTestCase):
+    async def test_clarification_posts_plain_request_with_framework_mention(self):
+        bot = client()
+        bot._reply_in_thread = AsyncMock(return_value="101.2")
+        bot._remember_thread_note = Mock()
+        bot._record_audit_and_tokens = AsyncMock(return_value="query-id")
+
+        await bot._post_clarification_prompt(
+            channel_id="CONE",
+            thread_ts="101.1",
+            user_id="UALICE",
+            query="Investigate the issue",
+            result={
+                "needs_clarification": True,
+                "question": "Please share the [request](https://example.org).",
+            },
+            user_email=None,
+        )
+
+        post = bot._reply_in_thread.await_args.kwargs
+        self.assertEqual(post["thread_ts"], "101.1")
+        self.assertIn("<https://example.org|request>", post["text"])
+        self.assertIn("tag <@UBOT>", post["text"])
+        self.assertNotIn("blocks", post)
+        self.assertNotIn("CORE button", post["text"])
+
     async def test_bot_mention_routes_once_and_preserves_other_people(self):
         bot = client()
         await bot._handle_event(SimpleNamespace(payload={"event": mention("<@UBOT> ask <@UBOB> about PComp")}))

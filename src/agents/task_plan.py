@@ -417,6 +417,7 @@ async def _run_assigned_task(ctx, task, *, agents, learning_search):
         core_ctx = replace(
             ctx,
             query=f"{ctx.query}\n\nCORE focused task:\n{question}",
+            assignment=question,
             draft=None,
         )
         return str(await agents[task.agent].run_in_event_loop(core_ctx))
@@ -435,6 +436,7 @@ async def _run_assigned_task(ctx, task, *, agents, learning_search):
         progress_callback=ctx.progress_callback,
         progress_review_tool=ctx.progress_review_tool,
         focused_task=task.task,
+        assignment=question,
     )
     start_call = len(ctx.tool_calls_log)
     try:

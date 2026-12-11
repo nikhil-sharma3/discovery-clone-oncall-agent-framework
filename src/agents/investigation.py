@@ -405,10 +405,33 @@ def failed_call(call: dict) -> bool:
     return bool(re.search(r'"error"\s*:\s*true', output[:1000]))
 
 
-def investigation_summary(state: dict, *, role: str | None = None) -> str:
+def investigation_summary(
+    state: dict,
+    *,
+    role: str | None = None,
+    omit_findings_for: set[tuple[str, str]] | None = None,
+) -> str:
     investigations = state.get("_investigations", {})
     if role is not None:
         investigations = {role: investigations.get(role, {})}
+    if omit_findings_for and isinstance(investigations, dict):
+        investigations = {
+            agent: {
+                **ledger,
+                "checks": [
+                    {
+                        key: value
+                        for key, value in check.items()
+                        if key != "finding"
+                        or (agent, str(check.get("id", ""))) not in omit_findings_for
+                    }
+                    for check in ledger.get("checks", [])
+                    if isinstance(check, dict)
+                ],
+            }
+            for agent, ledger in investigations.items()
+            if isinstance(ledger, dict)
+        }
     return json.dumps(investigations, ensure_ascii=False)
 
 

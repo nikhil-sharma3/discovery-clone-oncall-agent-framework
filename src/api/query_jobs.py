@@ -27,6 +27,10 @@ class JobConflictError(Exception):
     pass
 
 
+class JobAborted(Exception):
+    """Raised at a cooperative checkpoint after a user aborts a job."""
+
+
 @dataclass
 class QueryJob:
     fingerprint: str = ""
@@ -35,6 +39,7 @@ class QueryJob:
     sequence: int = 0
     result: dict | None = None
     error: str | None = None
+    control_action: str | None = None
     finished_at: float | None = None
 
 
@@ -93,10 +98,13 @@ class QueryJobs:
         *,
         job_type: str | None = None,
         payload: dict | None = None,
+        exclusive: bool = False,
     ) -> str:
         job_id = str(job_id or uuid.uuid4())
         if self._session_factory is not None and job_type and payload is not None:
-            self._persist_start(job_id, job_type, fingerprint, payload)
+            job_id = self._persist_start(
+                job_id, job_type, fingerprint, payload, exclusive=exclusive
+            )
             self._wake.set()
             return job_id
         if work is None:
@@ -106,7 +114,9 @@ class QueryJobs:
         self._start_local(work, job_id, fingerprint)
         return job_id
 
-    def _persist_start(self, job_id, job_type, fingerprint, payload):
+    def _persist_start(
+        self, job_id, job_type, fingerprint, payload, *, exclusive=False
+    ):
         session = self._session_factory()
         try:
             with session.begin():
@@ -120,8 +130,24 @@ class QueryJobs:
                         raise JobConflictError(
                             "This request ID belongs to a different job."
                         )
-                    return
+                    return job_id
                 now = datetime.now(timezone.utc)
+                if exclusive:
+                    active = session.execute(
+                        select(AsyncJobRecord.job_id)
+                        .where(
+                            AsyncJobRecord.job_type == job_type,
+                            or_(
+                                AsyncJobRecord.status == "queued",
+                                (AsyncJobRecord.status == "running")
+                                & (AsyncJobRecord.lease_expires_at > now),
+                            ),
+                        )
+                        .order_by(AsyncJobRecord.created_at)
+                        .limit(1)
+                    ).scalar_one_or_none()
+                    if active is not None:
+                        return str(active)
                 active = (
                     session.scalar(
                         select(func.count())
@@ -153,6 +179,7 @@ class QueryJobs:
                         updated_at=now,
                     )
                 )
+                return job_id
         except IntegrityError:
             session.rollback()
             existing = session.get(AsyncJobRecord, uuid.UUID(job_id))
@@ -162,8 +189,17 @@ class QueryJobs:
                 or existing.job_type != job_type
             ):
                 raise JobConflictError("This request ID belongs to a different job.")
+            return job_id
         finally:
             session.close()
+
+    @staticmethod
+    def _control_action(row) -> str | None:
+        return row.control_action
+
+    @staticmethod
+    def _set_control_action(row, action: str | None) -> None:
+        row.control_action = action
 
     def _start_local(self, work, job_id, fingerprint):
         with self._lock:
@@ -281,6 +317,9 @@ class QueryJobs:
                             "Investigation stopped after repeated pod interruptions. "
                             "Submit it again to retry."
                         ),
+                        payload={},
+                        result=None,
+                        control_action=None,
                         lease_owner=None,
                         lease_expires_at=None,
                         finished_at=now,
@@ -305,7 +344,8 @@ class QueryJobs:
                     .where(
                         AsyncJobRecord.job_type.in_(tuple(self._handlers)),
                         or_(
-                            AsyncJobRecord.status == "queued",
+                            (AsyncJobRecord.status == "queued")
+                            & AsyncJobRecord.control_action.is_(None),
                             (AsyncJobRecord.status == "running")
                             & (AsyncJobRecord.lease_expires_at <= now),
                         ),
@@ -366,53 +406,22 @@ class QueryJobs:
         heartbeat_thread.start()
 
         def publish(event):
-            if event.get("type") != "progress":
+            if event.get("type") not in {"checkpoint", "progress"}:
                 return
-            session = self._session_factory()
-            try:
-                with session.begin():
-                    row = session.execute(
-                        select(AsyncJobRecord)
-                        .where(
-                            AsyncJobRecord.job_id == uuid.UUID(job_id),
-                            AsyncJobRecord.status == "running",
-                            AsyncJobRecord.lease_owner == owner,
-                        )
-                        .with_for_update()
-                    ).scalar_one_or_none()
-                    if row is None:
-                        return
-                    events = list(row.events or [])
-                    row.sequence += 1
-                    progress_event = {
-                        "sequence": row.sequence,
-                        "type": "progress",
-                        "stage": str(event.get("stage", ""))[:100],
-                        "message": str(event.get("message", ""))[:2000],
-                    }
-                    for key in ("current", "total"):
-                        if isinstance(event.get(key), int) and event[key] >= 0:
-                            progress_event[key] = event[key]
-                    events.append(progress_event)
-                    row.events = events[-256:]
-                    row.lease_expires_at = datetime.now(timezone.utc) + timedelta(
-                        seconds=self._lease_seconds
-                    )
-                    row.updated_at = datetime.now(timezone.utc)
-            except Exception:
-                logger.warning(
-                    "[async_jobs] failed to persist progress job_id=%s",
-                    job_id,
-                    exc_info=True,
-                )
-            finally:
-                session.close()
+            self._checkpoint(
+                job_id,
+                owner,
+                event=event if event.get("type") == "progress" else None,
+                finalizing=event.get("stage") == "finalizing",
+            )
 
         try:
             result = handler(payload, job_id, publish)
             if result is not None:
                 result = json.loads(json.dumps(result, ensure_ascii=False, default=str))
             self._finish(job_id, owner, status="complete", result=result)
+        except JobAborted:
+            self._finish(job_id, owner, status="cancelled", error="Aborted by user.")
         except Exception:
             logger.exception(
                 "[async_jobs] job failed job_id=%s type=%s attempt=%s",
@@ -433,23 +442,34 @@ class QueryJobs:
         now = datetime.now(timezone.utc)
         session = self._session_factory()
         try:
-            session.query(AsyncJobRecord).filter_by(
-                job_id=uuid.UUID(job_id), status="running", lease_owner=owner
-            ).update(
-                {
-                    AsyncJobRecord.status: status,
-                    AsyncJobRecord.result: result,
-                    AsyncJobRecord.error: error,
-                    AsyncJobRecord.lease_owner: None,
-                    AsyncJobRecord.lease_expires_at: None,
-                    AsyncJobRecord.updated_at: now,
-                    AsyncJobRecord.finished_at: now
-                    if status in {"complete", "error"}
-                    else None,
-                },
-                synchronize_session=False,
-            )
-            session.commit()
+            with session.begin():
+                row = session.execute(
+                    select(AsyncJobRecord)
+                    .where(
+                        AsyncJobRecord.job_id == uuid.UUID(job_id),
+                        AsyncJobRecord.status == "running",
+                        AsyncJobRecord.lease_owner == owner,
+                    )
+                    .with_for_update()
+                ).scalar_one_or_none()
+                if row is None:
+                    return
+                if self._control_action(row) == "abort_requested":
+                    status, result, error = "cancelled", None, "Aborted by user."
+                row.status = status
+                row.result = result
+                row.error = error
+                row.control_action = None
+                if status in {"complete", "error", "cancelled"}:
+                    # The job no longer needs its input payload. In particular,
+                    # uploaded file bytes should not remain in Postgres until TTL.
+                    row.payload = {}
+                row.lease_owner = None
+                row.lease_expires_at = None
+                row.updated_at = now
+                row.finished_at = (
+                    now if status in {"complete", "error", "cancelled"} else None
+                )
         except Exception:
             session.rollback()
             logger.exception("[async_jobs] failed to save job result job_id=%s", job_id)
@@ -500,9 +520,11 @@ class QueryJobs:
                 row = session.get(AsyncJobRecord, uuid.UUID(job_id))
                 if row is None:
                     return None
+                control_action = self._control_action(row)
                 return {
                     "query_id": job_id,
                     "status": row.status,
+                    "control_action": control_action,
                     "events": [
                         event
                         for event in (row.events or [])
@@ -522,8 +544,143 @@ class QueryJobs:
             return {
                 "query_id": job_id,
                 "status": job.status,
+                "control_action": job.control_action,
                 "events": [event for event in job.events if event["sequence"] > after],
                 "next_cursor": job.sequence,
                 "result": job.result,
                 "error": job.error,
             }
+
+    @staticmethod
+    def _mark_paused(row) -> None:
+        QueryJobs._set_control_action(row, "paused")
+        events = list(row.events or [])
+        row.sequence += 1
+        events.append(
+            {
+                "sequence": row.sequence,
+                "type": "progress",
+                "stage": "paused",
+                "message": "Paused safely between investigation steps.",
+            }
+        )
+        row.events = events[-256:]
+        row.updated_at = datetime.now(timezone.utc)
+
+    def _append_progress(self, row, event) -> None:
+        events = list(row.events or [])
+        row.sequence += 1
+        progress_event = {
+            "sequence": row.sequence,
+            "type": "progress",
+            "stage": str(event.get("stage", ""))[:100],
+            "message": str(event.get("message", ""))[:2000],
+        }
+        for key in ("current", "total"):
+            if isinstance(event.get(key), int) and event[key] >= 0:
+                progress_event[key] = event[key]
+        events.append(progress_event)
+        row.events = events[-256:]
+        row.lease_expires_at = datetime.now(timezone.utc) + timedelta(
+            seconds=self._lease_seconds
+        )
+        row.updated_at = datetime.now(timezone.utc)
+
+    def _checkpoint(
+        self, job_id: str, owner: str, *, event=None, finalizing: bool = False
+    ) -> None:
+        """Persist progress and wait at safe boundaries while paused or aborting."""
+        while True:
+            session = self._session_factory()
+            try:
+                with session.begin():
+                    row = session.execute(
+                        select(AsyncJobRecord)
+                        .where(
+                            AsyncJobRecord.job_id == uuid.UUID(job_id),
+                            AsyncJobRecord.status == "running",
+                            AsyncJobRecord.lease_owner == owner,
+                        )
+                        .with_for_update()
+                    ).scalar_one_or_none()
+                    if row is None:
+                        raise JobAborted("Job lease ended before checkpoint.")
+                    control_action = self._control_action(row)
+                    if control_action == "abort_requested":
+                        raise JobAborted("Aborted by user.")
+                    if control_action == "pause_requested":
+                        self._mark_paused(row)
+                        control_action = "paused"
+                    paused = control_action == "paused"
+                    if finalizing and not paused:
+                        self._set_control_action(row, "finalizing")
+                    if event is not None and not paused:
+                        self._append_progress(row, event)
+            finally:
+                session.close()
+            if not paused:
+                return
+            time.sleep(0.5)
+
+    @staticmethod
+    def _validate_control(row, action: str) -> None:
+        if row.status in {"complete", "error", "cancelled"}:
+            raise JobConflictError("This investigation has already finished.")
+        if QueryJobs._control_action(row) == "finalizing":
+            raise JobConflictError(
+                "This investigation is finishing and can no longer be controlled."
+            )
+        if QueryJobs._control_action(row) == "abort_requested" and action != "abort":
+            raise JobConflictError("This investigation is already being aborted.")
+
+    @staticmethod
+    def _apply_control(row, action: str, now: datetime) -> None:
+        if action == "pause":
+            if QueryJobs._control_action(row) not in {"pause_requested", "paused"}:
+                QueryJobs._set_control_action(row, "pause_requested")
+        elif action == "resume":
+            if QueryJobs._control_action(row) not in {"pause_requested", "paused"}:
+                raise JobConflictError("This investigation is not paused.")
+            QueryJobs._set_control_action(row, None)
+        elif row.status == "queued":
+            row.status = "cancelled"
+            row.error = "Aborted by user."
+            row.payload = {}
+            row.finished_at = now
+            row.lease_owner = None
+            row.lease_expires_at = None
+            QueryJobs._set_control_action(row, None)
+        else:
+            QueryJobs._set_control_action(row, "abort_requested")
+        row.updated_at = now
+
+    def control(self, job_id: str, action: str) -> dict:
+        """Request a safe pause, resume, or abort for a durable job."""
+        if action not in {"pause", "resume", "abort"}:
+            raise ValueError("action must be pause, resume, or abort")
+        session = self._session_factory()
+        try:
+            with session.begin():
+                row = session.execute(
+                    select(AsyncJobRecord)
+                    .where(AsyncJobRecord.job_id == uuid.UUID(job_id))
+                    .with_for_update()
+                ).scalar_one_or_none()
+                if row is None:
+                    raise LookupError("Investigation not found or expired.")
+                if row.job_type != "playground_query":
+                    raise ValueError(
+                        "Only Playground investigations can be controlled here."
+                    )
+                self._validate_control(row, action)
+                now = datetime.now(timezone.utc)
+                self._apply_control(row, action, now)
+                result = {
+                    "query_id": job_id,
+                    "status": row.status,
+                    "control_action": self._control_action(row),
+                }
+            self._wake.set()
+            return result
+        finally:
+            session.close()

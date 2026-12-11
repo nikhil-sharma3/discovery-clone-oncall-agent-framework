@@ -61,3 +61,4 @@ class AgentContext:
     progress_callback: ProgressCallback | None = None
     progress_review_tool: FunctionTool | None = None
     focused_task: str | None = None
+    assignment: str | None = None

@@ -137,6 +137,7 @@ class AsyncJobRecord(Base):
     sequence = Column(Integer, nullable=False, default=0)
     result = Column(JSONB)
     error = Column(String)
+    control_action = Column(String(24))
     attempts = Column(Integer, nullable=False, default=0)
     lease_owner = Column(String(36))
     lease_expires_at = Column(DateTime(timezone=True), index=True)
@@ -178,6 +179,21 @@ class ToolRecommendationWeight(Base):
         DateTime(timezone=True),
         nullable=False,
         server_default="CURRENT_TIMESTAMP",
+    )
+
+
+class OnlineLearningControl(Base):
+    """Shared switch for pausing tool ranker and guidance evolution."""
+
+    __tablename__ = "online_learning_controls"
+
+    control_key = Column(String(64), primary_key=True)
+    enabled = Column(Boolean, nullable=False, default=True)
+    updated_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
     )
 
 

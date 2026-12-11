@@ -270,6 +270,37 @@ class QueryAuditLog:
         finally:
             session.close()
 
+    def defer_historical_learning_prefill_for_job(self, job_id: str) -> int:
+        """Release audit claims left behind when a durable prefill job is paused."""
+        session = self.session_factory()
+        released = 0
+        try:
+            with session.begin():
+                rows = session.execute(
+                    select(QueryAuditLogRecord)
+                    .where(
+                        QueryAuditLogRecord.metadata_json["learning_prefill"][
+                            "job_id"
+                        ].astext
+                        == job_id
+                    )
+                    .with_for_update()
+                ).scalars()
+                now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+                for row in rows:
+                    metadata = dict(row.metadata_json or {})
+                    state = dict(metadata.get("learning_prefill") or {})
+                    if state.get("status") != "processing":
+                        continue
+                    state.update(status="deferred", updated_at=now)
+                    state.pop("job_id", None)
+                    metadata["learning_prefill"] = state
+                    row.metadata_json = metadata
+                    released += 1
+            return released
+        finally:
+            session.close()
+
     def finish_historical_learning_prefill(
         self, query_id: str, *, result: dict, error: str | None = None
     ) -> None:

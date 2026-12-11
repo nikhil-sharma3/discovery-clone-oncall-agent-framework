@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock
 
 from pydantic import ValidationError
 
+from src.agents.shared_findings import format_shared_findings, restore_shared_findings
 from src.agents.thread_context import (
     ThreadNotes,
     compact_thread,
@@ -161,9 +162,12 @@ class FollowupContextTests(unittest.TestCase):
         query, _ = prepare_thread_question(
             {"question": "continue", "thread_history": history}
         )
-        self.assertIn("auth-flow", query)
-        self.assertIn("validator", query)
         self.assertEqual(thread_shared_findings(history), [finding])
+        state = {}
+        restore_shared_findings(state, thread_shared_findings(history))
+        complete_prompt_context = query + "\n" + format_shared_findings(state)
+        self.assertIn("auth-flow", complete_prompt_context)
+        self.assertIn("validator", complete_prompt_context)
 
     def test_followup_note_preserves_expanded_findings_and_checklist(self):
         findings = {
@@ -175,7 +179,14 @@ class FollowupContextTests(unittest.TestCase):
             for index in range(32)
         }
         checks = [
-            {"id": f"check-{index}", "status": "open", "question": "Review."}
+            {
+                "id": f"check-{index}",
+                "status": "open",
+                "question": "Review.",
+                "finding": f"Check detail {index}.",
+                "evidence_call_numbers": [index + 1],
+                "evidence_usefulness": "unclear",
+            }
             for index in range(24)
         ]
         note = investigation_note(
@@ -183,6 +194,8 @@ class FollowupContextTests(unittest.TestCase):
                 request_state={
                     "_investigations": {"core": {"checks": checks}},
                     "_shared_findings": {"version": 1, "items": findings},
+                    "_repository_revisions": {("repository", "main"): "abc123"},
+                    "_repository_files": {("repository", "src/auth.go", "main"): True},
                 },
                 agent_role="core",
                 verifications=[],
@@ -195,6 +208,18 @@ class FollowupContextTests(unittest.TestCase):
             {"role": "assistant", "content": "summary", "investigation_context": note}
         ]
         self.assertEqual(len(thread_shared_findings(history)), 32)
+        query, _ = prepare_thread_question(
+            {"question": "continue", "thread_history": history}
+        )
+        state = {}
+        restore_shared_findings(state, thread_shared_findings(history))
+        full_context = query + "\n" + format_shared_findings(state)
+        self.assertIn("check-23", query)
+        self.assertIn("Check detail 23.", query)
+        self.assertIn("evidence_call_numbers", query)
+        self.assertIn("abc123", query)
+        self.assertIn("src/auth.go", query)
+        self.assertIn("Compact finding 31.", full_context)
 
     def test_slack_notes_are_bounded_expire_and_are_isolated_by_thread(self):
         clock = [0]

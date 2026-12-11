@@ -145,9 +145,14 @@
     <div class="toolbar" style="align-items:center;justify-content:space-between">
       <div><h2 id="prefill-heading" style="font-size:18px;margin:0 0 5px">Historical prefill</h2>
         <p class="refinement-copy" id="prefill-summary" style="margin:0">Checking available history…</p></div>
-      <button type="button" id="prefill-button" class="primary" disabled>Prefill from history</button>
+      <div class="actions">
+        <button type="button" id="prefill-button" class="primary" disabled>Prefill from history</button>
+        <button type="button" id="prefill-control-button" disabled>Pause prefill</button>
+        <button type="button" id="reset-prefill-button" disabled>Clear revisions &amp; requeue pending</button>
+      </div>
     </div>
     <p class="refinement-copy" style="margin:10px 0 0">Uses retained, compact audit evidence and re-checks pending learnings. Expired audits and full tool responses that were not retained cannot be recovered.</p>
+    <p class="refinement-copy" style="margin:6px 0 0">Reset clears saved revision discussions and suggestions while preserving learning facts, evidence, and approval status. It makes every pending domain learning eligible for prefill again; processed audit rows are unchanged.</p>
     <progress id="prefill-progress" max="1" value="0" hidden aria-label="Historical prefill progress" style="width:100%;margin-top:12px"></progress>
     <p id="prefill-progress-label" class="refinement-copy" hidden aria-live="polite" style="margin:5px 0 0"></p>
   </section>
@@ -222,7 +227,12 @@
     $("next").disabled = busy || offset + rows.length >= total;
     for (const id of ["status-filter", "scope-filter", "refresh"]) $(id).disabled = busy;
     $("prefill-button").disabled = busy || prefillRunning || !prefillCounts ||
+      prefillCounts.enabled === false ||
       (!prefillCounts.historical_investigations && !prefillCounts.pending_learnings);
+    $("prefill-control-button").disabled = busy || !prefillCounts;
+    $("prefill-control-button").textContent = prefillCounts?.enabled === false
+      ? "Resume prefill" : "Pause prefill";
+    $("reset-prefill-button").disabled = busy || prefillRunning;
   }
   async function refreshPrefillStatus() {
     try {
@@ -230,12 +240,38 @@
       $("prefill-summary").textContent =
         `${prefillCounts.historical_investigations} retained investigations ready; ` +
         `${prefillCounts.pending_learnings} pending learnings ready to check. ` +
-        `Audit retention: ${prefillCounts.audit_retention_days} days.`;
+        `Audit retention: ${prefillCounts.audit_retention_days} days.` +
+        (prefillCounts.enabled === false ? " Historical prefill is paused." : "");
     } catch (error) {
       prefillCounts = null;
       $("prefill-summary").textContent = error.message || "Historical prefill is unavailable.";
     }
     controls();
+  }
+  async function toggleHistoricalPrefill() {
+    if (busy || !prefillCounts) return;
+    const enabled = prefillCounts.enabled === false;
+    $("prefill-control-button").disabled = true;
+    try {
+      const result = await request(api + "/prefill/control", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({enabled})
+      });
+      await refreshPrefillStatus();
+      message(enabled
+        ? "Historical prefill resumed."
+        : "Pause requested. Any current learning will finish before prefill stops.");
+      if (!enabled) {
+        $("prefill-progress-label").hidden = false;
+        $("prefill-progress-label").textContent = "Pause requested; the current learning will finish.";
+      }
+    } catch (error) {
+      message(error.message || "Could not change historical prefill state.", true);
+      await refreshPrefillStatus();
+    } finally {
+      controls();
+    }
   }
   async function runHistoricalPrefill() {
     if (prefillRunning || !prefillCounts) return;
@@ -278,21 +314,23 @@
       }
       await load(false);
       await refreshPrefillStatus();
-      if (!result.paused_for_budget) {
+      if (result.paused_by_user) {
+        $("prefill-progress-label").textContent = "Paused after the current learning. Resume to continue.";
+      } else if (!result.paused_for_budget) {
         $("prefill-progress").value = $("prefill-progress").max;
         $("prefill-progress-label").textContent = "Historical prefill complete.";
       } else {
         $("prefill-progress-label").textContent = "Paused at the token budget. Click again later to continue.";
       }
-      message(
-        `Prefill complete: ${result.historical_saved || 0} historical learnings saved, ` +
+      message(result.paused_by_user
+        ? "Historical prefill paused after the current learning. Resume to continue."
+        : `Prefill complete: ${result.historical_saved || 0} historical learnings saved, ` +
         `${result.historical_auto_approved || 0} auto-approved; ` +
         `${Math.max(0, (result.historical_saved || 0) - (result.historical_auto_approved || 0))} historical learnings remain pending; ` +
         `${result.pending_auto_approved || 0} existing pending learnings verified and approved, ` +
         `${result.pending_still_pending || 0} remain pending, ${result.pending_failed || 0} failed verification. ` +
         `${result.tokens_used || 0} model input tokens used.` +
-        (result.paused_for_budget ? " Paused at the token budget; run it again later to continue." : "")
-      );
+        (result.paused_for_budget ? " Paused at the token budget; run it again later to continue." : ""));
     } catch (error) {
       $("prefill-progress-label").textContent = "Historical prefill stopped: " + error.message;
       message(error.message, true);
@@ -300,6 +338,37 @@
     } finally {
       prefillRunning = false;
       $("prefill-button").textContent = "Prefill from history";
+      controls();
+    }
+  }
+  async function resetPrefillReviews() {
+    if (busy || prefillRunning) return;
+    if (!window.confirm(
+      "This permanently clears saved revision discussions and suggestions for domain learnings, " +
+      "preserves their facts, evidence, and approval status, and makes all pending domain learnings " +
+      "eligible for prefill again. Processed audit rows are unchanged. Continue?"
+    )) return;
+    busy = true;
+    $("reset-prefill-button").textContent = "Resetting…";
+    controls();
+    try {
+      const result = await request(api + "/prefill/reset", {method: "POST"});
+      if (result.paused) {
+        await refreshPrefillStatus();
+        message(result.message || "Pause requested. Retry reset after prefill stops.");
+        return;
+      }
+      await load(false);
+      await refreshPrefillStatus();
+      message(
+        `Cleared ${result.refinements_cleared || 0} revision histories and requeued ` +
+        `${result.pending_requeued || 0} pending learnings. Click Prefill from history to retry them.`
+      );
+    } catch (error) {
+      message(error.message || "Could not reset pending learning reviews.", true);
+    } finally {
+      busy = false;
+      $("reset-prefill-button").textContent = "Clear revisions & requeue pending";
       controls();
     }
   }
@@ -738,6 +807,8 @@
   $("filters").addEventListener("submit", event => { event.preventDefault(); offset = 0; selected.clear(); load(); });
   $("create-learning").addEventListener("submit", createLearning);
   $("prefill-button").addEventListener("click", runHistoricalPrefill);
+  $("prefill-control-button").addEventListener("click", toggleHistoricalPrefill);
+  $("reset-prefill-button").addEventListener("click", resetPrefillReviews);
   $("status-filter").addEventListener("change", () => { offset = 0; selected.clear(); load(); });
   $("select-page").addEventListener("change", event => {
     selected.clear(); if (event.target.checked) for (const row of rows) selected.add(row.memory_id);

@@ -45,6 +45,7 @@
     <h1>How the next-tool ranker learns</h1>
     <p class="muted">It recommends one eligible next tool to the LLM. The LLM evaluates the suggestion, runs a tool, and the result updates the model.</p>
   </section>
+  <section class="panel" aria-live="polite" style="display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:18px"><div><strong id="evolution-state">Loading tool evolution…</strong><div class="muted">Pausing stops new ranker and guidance updates; existing learned data stays in use.</div></div><button class="submit" id="evolution-toggle" type="button" disabled>Loading…</button><div class="muted" id="evolution-message" role="status"></div></section>
 
   <section class="facts" aria-label="Live model totals">
     <div class="fact"><strong>{{ "{:,}".format(feedback_updates) }}</strong><span>persisted feedback updates</span></div>
@@ -110,6 +111,9 @@
   </section>
 </main>
 <script>
+  const evolutionRoot={{ request.script_root|tojson }};const evolutionState=document.getElementById('evolution-state');const evolutionToggle=document.getElementById('evolution-toggle');const evolutionMessage=document.getElementById('evolution-message');
+  async function refreshEvolution(){try{const response=await fetch(`${evolutionRoot}/tool-evolution`);const data=await response.json();if(!response.ok)throw new Error(data.error||'Could not load evolution state');evolutionToggle.disabled=false;evolutionToggle.dataset.enabled=String(data.enabled);evolutionState.textContent=`Tool evolution ${data.enabled?'is active':'is paused'}`;evolutionToggle.textContent=data.enabled?'Pause evolution':'Resume evolution';evolutionMessage.textContent=data.updated_at?`Updated ${new Date(data.updated_at).toLocaleString()}`:''}catch(error){evolutionState.textContent='Tool evolution status unavailable';evolutionMessage.textContent=error.message}}
+  evolutionToggle.addEventListener('click',async()=>{evolutionToggle.disabled=true;evolutionMessage.textContent='Saving…';try{const response=await fetch(`${evolutionRoot}/tool-evolution`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:evolutionToggle.dataset.enabled!=='true'})});const data=await response.json();if(!response.ok)throw new Error(data.error||'Could not update evolution state');evolutionToggle.dataset.enabled=String(data.enabled);evolutionState.textContent=`Tool evolution ${data.enabled?'is active':'is paused'}`;evolutionToggle.textContent=data.enabled?'Pause evolution':'Resume evolution';evolutionMessage.textContent='Saved for all pods.'}catch(error){evolutionMessage.textContent=error.message}finally{evolutionToggle.disabled=false}});refreshEvolution();
   const toolCatalog = {{ tool_catalog|tojson }};
   const previewForm = document.getElementById("preview-form");
   if (previewForm) {

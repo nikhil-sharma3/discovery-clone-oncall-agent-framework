@@ -64,6 +64,7 @@ from src.integrations.rovo_mcp_client import RovoMcpClient
 from src.llm.agent_audit_hooks import LLMUsageAuditHooks
 from src.llm.tool_quotas import configured_quotas as _quotas_for
 from src.llm.tool_to_function import bind_tools
+from src.services.online_learning_control import OnlineLearningControlService
 
 logger = logging.getLogger(__name__)
 
@@ -138,11 +139,19 @@ class AgentTeam:
         self._config = config
         self._memory_enabled = memory_db is not None
         self._memory_db = memory_db
+        session_factory = getattr(memory_db, "session_factory", None)
+        self._tool_evolution_control = (
+            OnlineLearningControlService(session_factory)
+            if session_factory is not None
+            else None
+        )
         self._tool_recommender = OnlineToolRecommender(
-            getattr(memory_db, "session_factory", None)
+            session_factory,
+            evolution_control=self._tool_evolution_control,
         )
         self._tool_guidance = OnlineToolGuidance(
-            getattr(memory_db, "session_factory", None)
+            session_factory,
+            evolution_control=self._tool_evolution_control,
         )
         self._llm = llm
         self._repository_cache = None

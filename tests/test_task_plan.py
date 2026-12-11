@@ -728,10 +728,13 @@ def test_core_can_steer_a_running_peer_after_agreeing_on_evidence():
         assert compact_model_input(data) is data.model_data
         planned_task_id.set("b")
         result = compact_model_input(data)
-        assert "Default completed Nov 2" in result.instructions
-        assert "Compare RSS across the default stage" in result.instructions
-        assert "Unconfirmed date" not in result.instructions
-        assert "Superseded comparison" not in result.instructions
+        assert result.instructions == "original"
+        runtime_context = result.input[-1]
+        assert runtime_context["role"] == "system"
+        assert "Default completed Nov 2" in runtime_context["content"]
+        assert "Compare RSS across the default stage" in runtime_context["content"]
+        assert "Unconfirmed date" not in runtime_context["content"]
+        assert "Superseded comparison" not in runtime_context["content"]
         compact_model_input(data)
         trace = ctx.request_state["trace"]
         assert sum(e["event"] == "core_direction_delivered" for e in trace) == 1

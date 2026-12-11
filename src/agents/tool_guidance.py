@@ -856,8 +856,9 @@ def _safe_input_fingerprint(arguments: Any) -> str:
 class OnlineToolGuidance:
     """Evolve a compact MCP/tool guide from useful evidence and failure observations."""
 
-    def __init__(self, session_factory=None) -> None:
+    def __init__(self, session_factory=None, *, evolution_control=None) -> None:
         self._session_factory = session_factory
+        self._evolution_control = evolution_control
         self._queue: queue.Queue[dict[str, Any]] | None = None
         if session_factory is not None:
             self._queue = queue.Queue(maxsize=_QUEUE_CAPACITY)
@@ -891,6 +892,17 @@ class OnlineToolGuidance:
         self, calls: list[dict[str, Any]], usefulness: dict[int, float]
     ) -> dict[str, int]:
         if self._queue is None:
+            return {
+                "tools": 0,
+                "calls": 0,
+                "useful": 0,
+                "failed": 0,
+                "dropped_calls": 0,
+            }
+        if (
+            self._evolution_control is not None
+            and not self._evolution_control.is_enabled()
+        ):
             return {
                 "tools": 0,
                 "calls": 0,
@@ -1010,6 +1022,12 @@ class OnlineToolGuidance:
         provider = payload["provider"]
         tool_name = payload["tool_name"]
         with self._session_factory() as session:
+            if (
+                self._evolution_control is not None
+                and not self._evolution_control.enabled_in_session(session, lock=True)
+            ):
+                session.rollback()
+                return
             lock_key = f"tool-guidance:{provider}:{tool_name}"
             from sqlalchemy import func
 

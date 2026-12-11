@@ -10,6 +10,14 @@ from src.services.llm.token_tracker import token_tracker_scope
 
 
 class ConversationTests(unittest.TestCase):
+    def test_slack_style_asks_for_plain_explanatory_messages(self):
+        question = SlackFormattingMixin._prepend_slack_response_format('Investigate this')
+        self.assertIn('plain, direct language', question)
+        self.assertIn('Start with the answer', question)
+        self.assertIn('Use bullets', question)
+        self.assertIn('Separate confirmed facts', question)
+        self.assertTrue(question.endswith('Investigate this'))
+
     def test_only_pure_social_messages_are_short_circuited(self):
         for text in ('hi', 'Hello!', 'Hey team 👋', 'Good morning', 'Thanks!', 'thank you very much',
                      'great, thanks', 'Much appreciated'):

@@ -430,6 +430,7 @@ def compact_model_input(data):  # noqa: C901 - integrates evidence, direction, a
     model_data = _compact_model_input(data)
     run = getattr(data.context, "context", data.context)
     state = getattr(run, "request_state", {})
+    runtime_context = []
     if state.get("_core_peer_guidance"):
         from src.agents.agent_context import planned_task_id
 
@@ -453,16 +454,14 @@ def compact_model_input(data):  # noqa: C901 - integrates evidence, direction, a
             directions = (
                 f"{guidance['finding']}\nCORE requests: {guidance['next_check']}"
             )
-            model_data = ModelInputData(
-                input=model_data.input,
-                instructions=(model_data.instructions or "")
-                + "\nCurrent direction from CORE. It supersedes conflicting earlier checks. "
+            runtime_context.append(
+                "Current direction from CORE. It supersedes conflicting earlier checks. "
                 "Reuse existing evidence and stop work on superseded checks:\n"
-                + directions,
+                + directions
             )
     recommender = state.get("_tool_recommender")
     if recommender is None or run is None:
-        return model_data
+        return _append_runtime_context(model_data, runtime_context)
     try:
         recommendation = recommender.recommend(run, data.agent)
     except Exception:
@@ -471,9 +470,9 @@ def compact_model_input(data):  # noqa: C901 - integrates evidence, direction, a
         logging.getLogger(__name__).exception(
             "[tool_recommender] could not prepare a recommendation"
         )
-        return model_data
+        return _append_runtime_context(model_data, runtime_context)
     if not recommendation:
-        return model_data
+        return _append_runtime_context(model_data, runtime_context)
     state.setdefault("trace", []).append(
         {
             "event": "tool_recommendation",
@@ -502,7 +501,7 @@ def compact_model_input(data):  # noqa: C901 - integrates evidence, direction, a
             logging.getLogger(__name__).exception(
                 "[tool_guidance] could not load recommendation guidance"
             )
-    instructions = (model_data.instructions or "") + (
+    tool_context = (
         "\nNext likely tool (online model recommendation; evaluate before using): "
         f"{recommendation['tool']} via {recommendation['provider']} "
         f"(estimated probability {recommendation['probability']:.2f}; "
@@ -519,7 +518,23 @@ def compact_model_input(data):  # noqa: C901 - integrates evidence, direction, a
             else ""
         )
     )
-    return ModelInputData(input=model_data.input, instructions=instructions)
+    runtime_context.append(tool_context)
+    return _append_runtime_context(model_data, runtime_context)
+
+
+def _append_runtime_context(model_data: ModelInputData, sections: list[str]):
+    """Keep request-specific hints out of the stable, cacheable agent prompt."""
+    sections = [section.strip() for section in sections if section and section.strip()]
+    if not sections:
+        return model_data
+    message = (
+        "Request-specific operating context. Apply it to this turn while following "
+        "the stable agent instructions above:\n\n" + "\n\n".join(sections)
+    )
+    return ModelInputData(
+        input=[*model_data.input, {"role": "system", "content": message}],
+        instructions=model_data.instructions,
+    )
 
 
 def _compact_model_input(data):  # noqa: C901
@@ -673,6 +688,7 @@ def clear_request_evidence_cache(state: dict) -> None:
     """Release request-local source payload caches when their owning run ends."""
     for key in (
         "_evidence_outputs",
+        "_evidence_source_records",
         "_evidence_batches",
         "_evidence_batched_calls",
         "_read_tool_cache",

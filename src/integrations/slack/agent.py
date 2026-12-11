@@ -2,7 +2,6 @@
 
 import asyncio
 import logging
-import uuid
 
 from slack_sdk.errors import SlackApiError
 
@@ -242,22 +241,18 @@ class SlackAgentMixin:
         result: dict,
         user_email: str | None,
     ) -> None:
-        clarification_id = str(uuid.uuid4())
-        self._pending_clarifications[clarification_id] = {
-            "query": query,
-            "channel_id": channel_id,
-            "thread_ts": thread_ts,
-            "user_id": user_id,
-            "user_email": user_email,
-        }
-        text = self._format_response(result)
-        blocks = self._clarification_blocks(result, clarification_id)
+        text = self._format_response(result).strip()
+        bot_id = await self._get_bot_user_id()
+        mention = f"<@{bot_id}>" if bot_id else "the on-call framework"
+        text = (
+            f"{text}\n\nReply in this thread with those details and tag {mention} "
+            "so I can continue."
+        )
         posted_ts = await self._reply_in_thread(
             channel_id=channel_id,
             thread_ts=thread_ts,
             text=text,
             user_id=user_id,
-            blocks=blocks,
         )
         self._remember_thread_note(channel_id, thread_ts, posted_ts, result)
         await self._record_audit_and_tokens(
@@ -266,10 +261,9 @@ class SlackAgentMixin:
             user_email=user_email,
         )
         logger.debug(
-            "[slack] clarification buttons posted channel=%s thread=%s id=%s",
+            "[slack] clarification request posted channel=%s thread=%s",
             channel_id,
             thread_ts,
-            clarification_id,
         )
 
     async def _handle_clarification_action(

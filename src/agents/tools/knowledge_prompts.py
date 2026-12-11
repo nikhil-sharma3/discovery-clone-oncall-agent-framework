@@ -78,6 +78,14 @@ limitation; identify the query/source, target scope and time, and state what it
 does not establish. Keep it explicitly historical/observational rather than a
 current-state claim. When transient results reveal a durable identifier or
 investigation method, retain that clue too.
+For code or repository configuration claims intended for shared, durable knowledge, require
+evidence from the default branch (the repository reader's `HEAD`) or independent
+live/deployed evidence. A PR diff, review comment, feature branch, draft, or arbitrary
+commit/ref can describe work that never ships; do not auto-approve claims based only on
+such evidence. If the source ref is unclear, keep it pending until checked against the
+default branch or corroborated by live/deployed state. Generalize verified behavior so
+the learning remains useful after a PR is merged; do not make a PR, commit, ticket, or
+single investigation the lesson itself.
 Reject blocked-investigation narratives, generic failure claims, and entries missing the
 scope necessary to interpret their facts. A blocked or incomplete investigation
 may still establish individual durable facts or support carefully bounded

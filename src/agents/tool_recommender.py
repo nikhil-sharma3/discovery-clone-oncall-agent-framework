@@ -142,8 +142,9 @@ def _candidate(tool: Any) -> dict[str, Any] | None:
 class OnlineToolRecommender:
     """Online logistic ranker with sparse, atomic PostgreSQL weight updates."""
 
-    def __init__(self, session_factory=None) -> None:
+    def __init__(self, session_factory=None, *, evolution_control=None) -> None:
         self._session_factory = session_factory
+        self._evolution_control = evolution_control
         self._local_weights: dict[tuple[str, str], tuple[float, int]] = {}
         self._pending_weights: dict[tuple[str, str], tuple[float, int]] = {}
         self._weight_lock = threading.Lock()
@@ -331,16 +332,26 @@ class OnlineToolRecommender:
                     )
                     for row in rows
                 }
-                for key, (weight, updates) in self._pending_weights.items():
-                    if key[0] in tools and key[1] in features:
-                        old_weight, old_updates = result.get(key, (0.0, 0))
-                        result[key] = (old_weight + weight, old_updates + updates)
+                pending_enabled = (
+                    self._evolution_control is None
+                    or self._evolution_control.enabled_in_session(session)
+                )
+                if pending_enabled:
+                    for key, (weight, updates) in self._pending_weights.items():
+                        if key[0] in tools and key[1] in features:
+                            old_weight, old_updates = result.get(key, (0.0, 0))
+                            result[key] = (old_weight + weight, old_updates + updates)
                 return result
             finally:
                 session.close()
 
     def _apply_deltas(self, deltas: dict[tuple[str, str], float]) -> None:
         if not deltas:
+            return
+        if (
+            self._evolution_control is not None
+            and not self._evolution_control.is_enabled()
+        ):
             return
         with self._weight_lock:
             weights = (
@@ -376,7 +387,9 @@ class OnlineToolRecommender:
             delay = 0.25
             while True:
                 try:
-                    self._persist_deltas(batch)
+                    persisted = self._persist_deltas(batch)
+                    if not persisted:
+                        self._remove_pending_deltas(batch)
                     break
                 except Exception:
                     logger.exception(
@@ -385,9 +398,9 @@ class OnlineToolRecommender:
                     time.sleep(delay)
                     delay = min(30.0, delay * 2)
 
-    def _persist_deltas(self, deltas: dict[tuple[str, str], tuple[float, int]]) -> None:
+    def _persist_deltas(self, deltas: dict[tuple[str, str], tuple[float, int]]) -> bool:
         if not deltas or self._session_factory is None:
-            return
+            return True
         values = [
             {
                 "tool_name": name,
@@ -414,19 +427,17 @@ class OnlineToolRecommender:
             session = None
             try:
                 session = self._session_factory()
+                if (
+                    self._evolution_control is not None
+                    and not self._evolution_control.enabled_in_session(
+                        session, lock=True
+                    )
+                ):
+                    session.rollback()
+                    return False
                 session.execute(statement)
                 session.commit()
-                for key, (weight, updates) in deltas.items():
-                    pending_weight, pending_updates = self._pending_weights.get(
-                        key, (0.0, 0)
-                    )
-                    if pending_updates <= updates:
-                        self._pending_weights.pop(key, None)
-                    else:
-                        self._pending_weights[key] = (
-                            pending_weight - weight,
-                            pending_updates - updates,
-                        )
+                self._remove_pending_deltas_locked(deltas)
             except Exception:
                 if session is not None:
                     session.rollback()
@@ -434,6 +445,26 @@ class OnlineToolRecommender:
             finally:
                 if session is not None:
                     session.close()
+        return True
+
+    def _remove_pending_deltas(
+        self, deltas: dict[tuple[str, str], tuple[float, int]]
+    ) -> None:
+        with self._weight_lock:
+            self._remove_pending_deltas_locked(deltas)
+
+    def _remove_pending_deltas_locked(
+        self, deltas: dict[tuple[str, str], tuple[float, int]]
+    ) -> None:
+        for key, (weight, updates) in deltas.items():
+            pending_weight, pending_updates = self._pending_weights.get(key, (0.0, 0))
+            if pending_updates <= updates:
+                self._pending_weights.pop(key, None)
+            else:
+                self._pending_weights[key] = (
+                    pending_weight - weight,
+                    pending_updates - updates,
+                )
 
 
 def json_schema_terms(schema: dict[str, Any]) -> str:
