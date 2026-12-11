@@ -1,0 +1,20 @@
+src/api/db_stats_routes.py
+  s_d40a2ace22dd5d::t_6aad3ceac4744b 55-56,61-66,79-84,91-93,122-124,148-150,156-158,160-162,164-166
+  s_d40a2ace22dd5d::t_c951b7c27008a1 5,42-54,94-121,125,127-135,137-147,151-155,159,163,167-179,182-199
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "826e75c1beb4e1c86985b1400a7acbd9d37def05",
+  "prompts": {},
+  "sessions": {
+    "s_d40a2ace22dd5d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2426e-466d-7f72-83ba-c3706f7b1ab5",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
