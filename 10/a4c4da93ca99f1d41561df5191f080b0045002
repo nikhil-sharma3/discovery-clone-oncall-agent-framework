@@ -1,0 +1,214 @@
+src/api/templates/playground.html
+  s_d40a2ace22dd5d::t_32ba9437e77013 848-853
+  s_d40a2ace22dd5d::t_859c6a57e3b3c6 116-119,236-239,241,289-292,331,475-477,483-485,487-493,496-516,534,583,590-593,922
+  s_d40a2ace22dd5d::t_3fdba354838566 240
+  s_d40a2ace22dd5d::t_029fb735351d9d 478-482,494-495
+  s_d40a2ace22dd5d::t_7817633a177df6 486
+  s_d40a2ace22dd5d::t_a9b23676ecaae7 526
+  s_d40a2ace22dd5d::t_16cdc17100d129 120-121,191-194,293-295,517-525,527-533,535,537-554,1056-1060
+  s_d40a2ace22dd5d::t_8bcd88b7a61d57 536
+  s_d40a2ace22dd5d::t_3db4d1dd3826b6 1061
+src/llm/evidence_compaction.py
+  s_d40a2ace22dd5d::t_14388b42f5c1de 460
+  s_d40a2ace22dd5d::t_b54f3f2f4f3eae 475
+  s_d40a2ace22dd5d::t_2c467990ab02f4 433,457-458,464,473,504,521-534,536-537
+  s_d40a2ace22dd5d::t_89b29fd815a817 535
+  s_d40a2ace22dd5d::t_ea3ac2f8276f28 691
+src/api/tool_evolution_routes.py
+  s_d40a2ace22dd5d::t_0475312ebc903e 35-37
+  s_d40a2ace22dd5d::t_0c2627461acc7f 1-34,38-40
+src/llm/gateway_responses_model.py
+  s_d40a2ace22dd5d::t_c80c8b1b417b8c 45-48,52-55
+  s_d40a2ace22dd5d::t_0475312ebc903e 49-51
+src/api/routes.py
+  s_d40a2ace22dd5d::t_0c2627461acc7f 5,14
+src/api/templates/tool_guidance.html
+  s_d40a2ace22dd5d::t_32ba9437e77013 29,45-47
+src/db/models.py
+  s_d40a2ace22dd5d::t_ea1b1f74e95062 185-194,196-199
+  s_d40a2ace22dd5d::t_3abac0ffcf1bba 195
+  s_d40a2ace22dd5d::t_37f5b299a65104 140
+  s_d40a2ace22dd5d::t_75549b5f51063b 140
+src/services/online_learning_control.py
+  s_d40a2ace22dd5d::t_369ca3bcf7ecca 1-7,9-15,19,21-28,30,32,34-36,38-44,46-48,50-53,55-65
+  s_d40a2ace22dd5d::t_3e0c54fe07bbd9 45
+  s_d40a2ace22dd5d::t_8e9e0a5cb826bf 8,16-18,20,29,31,33,37,49,54
+src/agents/agent_team.py
+  s_d40a2ace22dd5d::t_4411ec10b0ce6c 67,142-147,149-150,153-154
+src/api/templates/tool_recommender.html
+  s_d40a2ace22dd5d::t_32ba9437e77013 48,114-116
+src/agents/tool_recommender.py
+  s_d40a2ace22dd5d::t_5ec9a31de476f5 145,147,335-343,390-392,403,430-437,448-453,467
+  s_d40a2ace22dd5d::t_0475312ebc903e 351-354,401,460
+  s_d40a2ace22dd5d::t_83a57707f22ac0 440,454-459,461-466
+  s_d40a2ace22dd5d::t_2de04a2ad4e13c 355
+src/agents/service_agent.py
+  s_d40a2ace22dd5d::t_8e2b74d21e026c 300-301,311,319-321
+  s_d40a2ace22dd5d::t_a574f40bb43500 25-26,27-28
+  s_d40a2ace22dd5d::t_235b7560fef3e3 318
+  s_d40a2ace22dd5d::t_92bd786edde642 302-306
+  s_d40a2ace22dd5d::t_6b905024b0a7dd 452-454
+  s_d40a2ace22dd5d::t_89b29fd815a817 404,459
+  s_d40a2ace22dd5d::t_bd829feddef1f4 41-52,450
+  s_d40a2ace22dd5d::t_9e2adb1648b3c5 451
+src/agents/thread_context.py
+  s_d40a2ace22dd5d::t_5cc3c89a601b29 35,38-39,142,154,223
+  s_d40a2ace22dd5d::t_235b7560fef3e3 168-169,233-234
+  s_d40a2ace22dd5d::t_89b29fd815a817 36-37
+src/agents/tool_guidance.py
+  s_d40a2ace22dd5d::t_83a57707f22ac0 859,861,1025-1030
+  s_d40a2ace22dd5d::t_0475312ebc903e 902-912
+src/agents/investigation.py
+  s_d40a2ace22dd5d::t_9776e335fd0ed4 426
+  s_d40a2ace22dd5d::t_d03b9355bf5956 409-412,417,422-425,427
+  s_d40a2ace22dd5d::t_235b7560fef3e3 408,413,418-421,428-434
+schema.sql
+  s_d40a2ace22dd5d::t_ea1b1f74e95062 132-143
+  s_d40a2ace22dd5d::t_8e9e0a5cb826bf 144-147
+  s_d40a2ace22dd5d::t_75549b5f51063b 73-79
+src/agents/agent_context.py
+  s_d40a2ace22dd5d::t_6b905024b0a7dd 64
+src/agents/task_plan.py
+  s_d40a2ace22dd5d::t_6b905024b0a7dd 420,438-439
+  s_d40a2ace22dd5d::t_9e2adb1648b3c5 419,429-432
+tests/test_schema_initialization.py
+  s_d40a2ace22dd5d::t_bed645b034135b 14-15
+  s_d40a2ace22dd5d::t_76358140123865 16-21,23-26,34-36,50-53
+  s_d40a2ace22dd5d::t_1fab2389d5584b 32,37-42,44-45
+  s_d40a2ace22dd5d::t_7582898d83c245 43
+tests/test_agent_team_learning.py
+  s_d40a2ace22dd5d::t_f89fee681b5752 275-294
+tests/test_task_plan.py
+  s_d40a2ace22dd5d::t_d51297ef56616f 731-737
+tests/test_followup_context.py
+  s_d40a2ace22dd5d::t_d51297ef56616f 7,166-170
+  s_d40a2ace22dd5d::t_d66f0f5ac0feec 182-189,197-198,211-222
+tests/test_online_learning_control.py
+  s_d40a2ace22dd5d::t_89b37a03497c72 71-73,84,87-89
+  s_d40a2ace22dd5d::t_78dcde645967bc 1,4-54,56-70,74-83,85-86,90-114
+  s_d40a2ace22dd5d::t_3abac0ffcf1bba 2-3,55
+src/api/db_stats_routes.py
+  s_d40a2ace22dd5d::t_6aad3ceac4744b 55-56,61-66,79-84,91-93,122-124,148-150,156-158,160-162,164-166
+  s_d40a2ace22dd5d::t_c951b7c27008a1 5,42-54,94-121,125,127-135,137-147,151-155,159,163,167-179,182-199
+src/services/memory/learning_repository.py
+  s_d40a2ace22dd5d::t_583b393eebe9bb 40-43,45-54,814
+  s_d40a2ace22dd5d::t_9de42ff2d8ea1b 793-797,807,811-813,815-834
+  s_d40a2ace22dd5d::t_7c8441a22d420c 798-806,808-810
+  s_d40a2ace22dd5d::t_ca771244d91b12 44
+  s_d40a2ace22dd5d::t_303ec667cae769 763-781,783-792
+  s_d40a2ace22dd5d::t_3e0c54fe07bbd9 782
+tests/test_learning_prefill_reset.py
+  s_d40a2ace22dd5d::t_db52e7ff9a03f8 1-82
+tests/test_learning_review.py
+  s_d40a2ace22dd5d::t_fc56087afd1e20 40,46-73
+  s_d40a2ace22dd5d::t_34fa62c5fc4ea0 3,7,75-102,107-151
+  s_d40a2ace22dd5d::t_6cf9a131b8d213 152
+  s_d40a2ace22dd5d::t_a8dc4b8fd8308f 103-106
+src/api/learning_routes.py
+  s_d40a2ace22dd5d::t_b6025ae55372cb 158-163,708-713,734-735
+  s_d40a2ace22dd5d::t_7c8441a22d420c 736-741
+  s_d40a2ace22dd5d::t_c3e3a08a6ed76c 742
+  s_d40a2ace22dd5d::t_ec1cecc4f37515 582-584,588-638
+  s_d40a2ace22dd5d::t_a8dc4b8fd8308f 585-587
+  s_d40a2ace22dd5d::t_9186bb60ec4f86 31-34,106-109,164-169,172-178,182-183,389-406,429-430,542-543,687,696-707,714,717-719,721-733,751-754
+  s_d40a2ace22dd5d::t_5560a7a1abb30b 776
+  s_d40a2ace22dd5d::t_3e0c54fe07bbd9 179-181,720
+  s_d40a2ace22dd5d::t_3977e0a818cb3f 715-716
+src/api/templates/learnings.html
+  s_d40a2ace22dd5d::t_d152559897b025 148-149,151-152,155,235,344-355,361-374,811
+  s_d40a2ace22dd5d::t_12e1cdc87022dd 150,230,232-234,243-244,251-275,317-319,325-327,333,356-360,810
+src/agents/learning_refinement.py
+  s_d40a2ace22dd5d::t_43339727de5463 50-52,68-71
+src/agents/tools/learning_facts.py
+  s_d40a2ace22dd5d::t_4317adaa50c9bc 582-584,593-598
+  s_d40a2ace22dd5d::t_3d6fdf070ae471 132,185,194-204,206-213,216-244,248-255,259-264,266-271,273-275,288,310,313,320,334,390,410
+  s_d40a2ace22dd5d::t_52dcb8126e6662 287,289-295
+  s_d40a2ace22dd5d::t_29446b1895c0f1 391,394-397
+  s_d40a2ace22dd5d::t_1fb07ee1b636ed 276-286,298-306,585-588
+  s_d40a2ace22dd5d::t_acef1328a2a55e 186-193,205,214-215,245-247,256-258,322
+  s_d40a2ace22dd5d::t_064a65e8c980c3 297
+  s_d40a2ace22dd5d::t_baca3e29e6e22d 517-567,575,577,589-592
+src/llm/tool_call_runtime.py
+  s_d40a2ace22dd5d::t_b7d078f9e11475 347-360
+tests/test_learning_facts.py
+  s_d40a2ace22dd5d::t_a8dc4b8fd8308f 8-11,87-95,102-105
+  s_d40a2ace22dd5d::t_bc7faeafa049e8 139-174,176-177
+  s_d40a2ace22dd5d::t_2899015c669487 5,12,82-86,96-101,106-137
+  s_d40a2ace22dd5d::t_acef1328a2a55e 175
+  s_d40a2ace22dd5d::t_1bebc9b527af48 138
+src/agents/learning_workflow.py
+  s_d40a2ace22dd5d::t_c9e6f6d7ac1fc2 264-279,293
+src/agents/tools/tool_def.py
+  s_d40a2ace22dd5d::t_a8dc4b8fd8308f 77
+  s_d40a2ace22dd5d::t_03c99c38464bcb 10
+  s_d40a2ace22dd5d::t_422115925b1a20 68-76,78-83,85-87,101-112
+  s_d40a2ace22dd5d::t_2f4593daf05911 18,84
+src/agents/tools/knowledge_prompts.py
+  s_d40a2ace22dd5d::t_a75365568a8960 81-88
+src/agents/conversation.py
+  s_d40a2ace22dd5d::t_ad54f891704118 5-14
+src/integrations/slack/formatting.py
+  s_d40a2ace22dd5d::t_d549a5094faab3 6,21
+  s_d40a2ace22dd5d::t_2a80e5e6bcb0b6 44
+tests/test_conversation.py
+  s_d40a2ace22dd5d::t_fdd86f6917132c 13-20
+tests/test_slack_bot.py
+  s_d40a2ace22dd5d::t_34659af0648ace 38-62
+src/integrations/slack/agent.py
+  s_d40a2ace22dd5d::t_6ed9f93db337bf 244-250,264
+src/services/audit/query_audit_log.py
+  s_d40a2ace22dd5d::t_3e0c54fe07bbd9 282-284
+  s_d40a2ace22dd5d::t_303ec667cae769 273-281,285-303
+src/api/query_jobs.py
+  s_d40a2ace22dd5d::t_3e0c54fe07bbd9 117-119
+  s_d40a2ace22dd5d::t_12f480e941243e 101,105-107,133,135-150,182,192
+  s_d40a2ace22dd5d::t_029fb735351d9d 412-415,589-591,615
+  s_d40a2ace22dd5d::t_5fc8953aef4aa1 445-456,458-461,467-469
+  s_d40a2ace22dd5d::t_027db61c52bf84 320,322,463-466
+  s_d40a2ace22dd5d::t_cf07d6313825c8 409,411,416,592
+  s_d40a2ace22dd5d::t_37f5b299a65104 30-33,42,423-424,547,553,593-607,610,619-624,657-671,676,678-680,682-686
+  s_d40a2ace22dd5d::t_6275d4412cdbea 347-348,470-472,672-674
+  s_d40a2ace22dd5d::t_09e974117d284d 196-197,199-201,203,321
+  s_d40a2ace22dd5d::t_9855a99336c7a5 457,523,527,556,608-609,611,613-614,616,629,633,639-640,642,644,652,654,681
+  s_d40a2ace22dd5d::t_824d826c8c6142 554-555,557-588,612,617-618,625-628,630-632,634-638,641,643,645-651,653,655-656,675,677
+  s_d40a2ace22dd5d::t_75549b5f51063b 198,202,348,534
+  s_d40a2ace22dd5d::t_1fab2389d5584b 322,462
+src/api/query_routes.py
+  s_d40a2ace22dd5d::t_325b45e09f3adb 29,32-34,461-476
+  s_d40a2ace22dd5d::t_9d5fe9ac53efa5 249,257
+  s_d40a2ace22dd5d::t_6275d4412cdbea 30,258-259
+  s_d40a2ace22dd5d::t_c82fa7dcac1e18 31
+  s_d40a2ace22dd5d::t_7cea705e27b3f8 477
+src/db/database.py
+  s_d40a2ace22dd5d::t_75549b5f51063b 43-45,53,55-70
+  s_d40a2ace22dd5d::t_1fab2389d5584b 47-49
+  s_d40a2ace22dd5d::t_7582898d83c245 46
+migrations/versions/0001_async_job_control_action.sql
+  s_d40a2ace22dd5d::t_fc70d8bb662b13 1-6,8-10
+  s_d40a2ace22dd5d::t_1fab2389d5584b 7
+Dockerfile
+  s_d40a2ace22dd5d::t_1fab2389d5584b 38
+Dockerfile.local
+  s_d40a2ace22dd5d::t_1fab2389d5584b 44
+compose.playground.yaml
+  s_d40a2ace22dd5d::t_1fab2389d5584b 28
+README.md
+  s_d40a2ace22dd5d::t_1fab2389d5584b 90
+  s_d40a2ace22dd5d::t_7582898d83c245 83-89
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "10a4c4da93ca99f1d41561df5191f080b0045002",
+  "prompts": {},
+  "sessions": {
+    "s_d40a2ace22dd5d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2426e-466d-7f72-83ba-c3706f7b1ab5",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
