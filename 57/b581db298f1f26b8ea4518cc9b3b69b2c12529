@@ -1,0 +1,53 @@
+src/agents/tools/knowledge_prompts.py
+  s_d40a2ace22dd5d::t_a75365568a8960 81-88
+tests/test_learning_review.py
+  s_d40a2ace22dd5d::t_34fa62c5fc4ea0 3,7,75-102,107-151
+  s_d40a2ace22dd5d::t_a8dc4b8fd8308f 103-106
+  s_d40a2ace22dd5d::t_6cf9a131b8d213 152
+src/llm/tool_call_runtime.py
+  s_d40a2ace22dd5d::t_b7d078f9e11475 347-360
+src/agents/learning_workflow.py
+  s_d40a2ace22dd5d::t_6a0bb3e9027d93 276-290,292
+src/agents/tools/tool_def.py
+  s_d40a2ace22dd5d::t_422115925b1a20 68-76,78-83,85-87,101-112
+  s_d40a2ace22dd5d::t_a8dc4b8fd8308f 77
+  s_d40a2ace22dd5d::t_03c99c38464bcb 10
+  s_d40a2ace22dd5d::t_2f4593daf05911 18,84
+src/agents/learning_refinement.py
+  s_d40a2ace22dd5d::t_43339727de5463 50-52,68-71
+tests/test_learning_facts.py
+  s_d40a2ace22dd5d::t_acef1328a2a55e 175
+  s_d40a2ace22dd5d::t_2899015c669487 5,12,82-86,96-101,106-137
+  s_d40a2ace22dd5d::t_bc7faeafa049e8 139-174,176-177
+  s_d40a2ace22dd5d::t_a8dc4b8fd8308f 8-11,87-95,102-105
+  s_d40a2ace22dd5d::t_1bebc9b527af48 138
+src/agents/tools/learning_facts.py
+  s_d40a2ace22dd5d::t_3d6fdf070ae471 132,185,194-204,206-213,216-244,248-255,259-264,266-271,273-275,288,310,313,320,334,390,410
+  s_d40a2ace22dd5d::t_064a65e8c980c3 297
+  s_d40a2ace22dd5d::t_acef1328a2a55e 186-193,205,214-215,245-247,256-258,322
+  s_d40a2ace22dd5d::t_1fb07ee1b636ed 276-286,298-306,539-549
+  s_d40a2ace22dd5d::t_52dcb8126e6662 287,289-295
+  s_d40a2ace22dd5d::t_29446b1895c0f1 391,394-397,552-553
+  s_d40a2ace22dd5d::t_4317adaa50c9bc 536-538,550-551,554-584
+src/llm/evidence_compaction.py
+  s_d40a2ace22dd5d::t_ea3ac2f8276f28 691
+src/api/learning_routes.py
+  s_d40a2ace22dd5d::t_ec1cecc4f37515 534-536,540-590
+  s_d40a2ace22dd5d::t_a8dc4b8fd8308f 537-539
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "57b581db298f1f26b8ea4518cc9b3b69b2c12529",
+  "prompts": {},
+  "sessions": {
+    "s_d40a2ace22dd5d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2426e-466d-7f72-83ba-c3706f7b1ab5",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
