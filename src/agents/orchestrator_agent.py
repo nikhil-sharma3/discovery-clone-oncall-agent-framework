@@ -16,7 +16,10 @@ from src.agents.research_policy import allows_external_documentation
 from src.agents.shared_findings import restore_shared_findings, shared_findings
 from src.agents.thread_context import investigation_note
 from src.agents.tools.secret_scratchpad import clear_scratchpad
-from src.agents.tools.url_tools import prepare_user_curl_context
+from src.agents.tools.url_tools import (
+    initialize_curl_evidence,
+    prepare_user_curl_context,
+)
 from src.config import Config
 from src.integrations.mcp_auth import append_authentication_note, authentication_notes
 from src.integrations.read_only_mcp_client import _store_mcp_content
@@ -247,6 +250,7 @@ class OrchestratorAgent:
         query = ctx.query
         progress_callback = ctx.progress_callback
         restore_shared_findings(ctx.request_state, prior_findings or [])
+        initialize_curl_evidence()
         if not attachment_entries and (reply := social_reply(query)):
             ctx.request_state["_short_circuit"] = "social_reply"
             report_progress(progress_callback, "complete", "Reply ready")
