@@ -22,7 +22,11 @@ class SlackAssistantMixin:
     async def _handle_assistant_thread_started(self, event: dict) -> None:
         assistant_thread = event.get("assistant_thread") or {}
         channel_id = assistant_thread.get("channel_id") or event.get("channel", "")
-        thread_ts = assistant_thread.get("thread_ts") or event.get("thread_ts") or event.get("ts", "")
+        thread_ts = (
+            assistant_thread.get("thread_ts")
+            or event.get("thread_ts")
+            or event.get("ts", "")
+        )
         if not channel_id or not thread_ts:
             logger.warning("[slack] assistant thread missing channel or timestamp")
             return
@@ -53,7 +57,9 @@ class SlackAssistantMixin:
             files=files,
         )
 
-    async def _set_assistant_status(self, channel_id: str, thread_ts: str, status: str) -> None:
+    async def _set_assistant_status(
+        self, channel_id: str, thread_ts: str, status: str
+    ) -> None:
         try:
             await asyncio.to_thread(
                 self._webclient.assistant_threads_setStatus,
@@ -64,7 +70,9 @@ class SlackAssistantMixin:
         except SlackApiError as exc:
             logger.warning("[slack] failed to set assistant status: %s", exc)
 
-    async def _post_assistant_thread_notice(self, channel_id: str, thread_ts: str) -> None:
+    async def _post_assistant_thread_notice(
+        self, channel_id: str, thread_ts: str
+    ) -> None:
         text = (
             "Tip: keep this conversation focused on one investigation. "
             "For a different query, start a new conversation so the context stays short. "

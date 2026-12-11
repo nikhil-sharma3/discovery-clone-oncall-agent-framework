@@ -14,7 +14,11 @@ def main() -> int:
         if not 1 <= port <= 65535:
             return 1
         with urlopen(f"http://127.0.0.1:{port}/healthz", timeout=5) as response:
-            return 0 if response.status == 200 and json.load(response).get("status") == "ok" else 1
+            return (
+                0
+                if response.status == 200 and json.load(response).get("status") == "ok"
+                else 1
+            )
     except (URLError, OSError, ValueError, TypeError, AttributeError):
         return 1
 

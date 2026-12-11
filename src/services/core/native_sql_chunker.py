@@ -26,8 +26,14 @@ def extract_chunk_summary(chunk: str) -> str:
     summary_lines = []
     for line in chunk.splitlines():
         stripped = line.strip()
-        is_description = "description:" in stripped.lower() and not stripped.startswith("- name:")
-        if stripped.startswith(_SUMMARY_PREFIXES) or is_description or "common_filters:" in stripped:
+        is_description = "description:" in stripped.lower() and not stripped.startswith(
+            "- name:"
+        )
+        if (
+            stripped.startswith(_SUMMARY_PREFIXES)
+            or is_description
+            or "common_filters:" in stripped
+        ):
             summary_lines.append(stripped)
     return "\n".join(summary_lines)
 
@@ -43,7 +49,9 @@ def split_schema_chunks(text: str) -> List[str]:
     if not text.strip():
         return []
 
-    chunks = [c.strip() for c in re.split(r"(?=\n## Chunk[ :])", "\n" + text) if c.strip()]
+    chunks = [
+        c.strip() for c in re.split(r"(?=\n## Chunk[ :])", "\n" + text) if c.strip()
+    ]
     return chunks
 
 

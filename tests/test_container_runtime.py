@@ -24,14 +24,28 @@ class HealthcheckTests(unittest.TestCase):
         request.assert_called_once_with("http://127.0.0.1:18080/healthz", timeout=5)
 
     def test_http_network_and_response_failures_are_unhealthy(self):
-        errors = [HTTPError("http://localhost", 503, "unavailable", {}, None), URLError("refused")]
+        errors = [
+            HTTPError("http://localhost", 503, "unavailable", {}, None),
+            URLError("refused"),
+        ]
         for error in errors:
-            with self.subTest(error=error), patch("src.healthcheck.urlopen", side_effect=error):
+            with (
+                self.subTest(error=error),
+                patch("src.healthcheck.urlopen", side_effect=error),
+            ):
                 self.assertEqual(main(), 1)
-        for status, body in [(503, b'{"status":"ok"}'), (200, b'{"status":"error"}'), (200, b"invalid"), (200, b"[]")]:
+        for status, body in [
+            (503, b'{"status":"ok"}'),
+            (200, b'{"status":"error"}'),
+            (200, b"invalid"),
+            (200, b"[]"),
+        ]:
             response = io.BytesIO(body)
             response.status = status
-            with self.subTest(status=status, body=body), patch("src.healthcheck.urlopen", return_value=response):
+            with (
+                self.subTest(status=status, body=body),
+                patch("src.healthcheck.urlopen", return_value=response),
+            ):
                 self.assertEqual(main(), 1)
 
     def test_invalid_port_never_sends_request(self):

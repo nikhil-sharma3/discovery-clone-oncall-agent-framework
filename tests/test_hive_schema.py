@@ -38,13 +38,19 @@ class HiveSchemaTests(unittest.TestCase):
         return HiveSchemaClient({"dev": HiveCdnTarget(URL, TOKEN)}, **kwargs)
 
     def test_configured_trusted_ca_is_used_without_disabling_verification(self):
-        with patch("src.integrations.hive_schema_client.requests.get", return_value=response()) as get:
+        with patch(
+            "src.integrations.hive_schema_client.requests.get", return_value=response()
+        ) as get:
             self.client(ca_bundle=".local-certs/hive-ca-bundle.pem").get("dev")
-        self.assertEqual(get.call_args.kwargs["verify"], ".local-certs/hive-ca-bundle.pem")
+        self.assertEqual(
+            get.call_args.kwargs["verify"], ".local-certs/hive-ca-bundle.pem"
+        )
 
     def test_get_is_authenticated_read_only_cached_and_no_redirects(self):
         client = self.client()
-        with patch("src.integrations.hive_schema_client.requests.get", return_value=response()) as get:
+        with patch(
+            "src.integrations.hive_schema_client.requests.get", return_value=response()
+        ) as get:
             first = client.get("dev")
             self.assertIs(first, client.get("dev"))
         get.assert_called_once_with(
@@ -60,8 +66,12 @@ class HiveSchemaTests(unittest.TestCase):
         self.assertNotIn(TOKEN, repr(HiveCdnTarget(URL, TOKEN)))
 
     def test_environment_credentials_do_not_cross_targets(self):
-        client = HiveSchemaClient({"dev": HiveCdnTarget(URL, "dev-key"), "qa": HiveCdnTarget(URL, "qa-key")})
-        with patch("src.integrations.hive_schema_client.requests.get", return_value=response()) as get:
+        client = HiveSchemaClient(
+            {"dev": HiveCdnTarget(URL, "dev-key"), "qa": HiveCdnTarget(URL, "qa-key")}
+        )
+        with patch(
+            "src.integrations.hive_schema_client.requests.get", return_value=response()
+        ) as get:
             client.get("dev")
             client.get("qa")
         self.assertEqual(
@@ -137,9 +147,13 @@ class HiveSchemaTests(unittest.TestCase):
 
     def test_schema_tool_returns_targeted_evidence_not_full_schema(self):
         tool = create_hive_schema_tools(self.client())[0]
-        with patch("src.integrations.hive_schema_client.requests.get", return_value=response()):
+        with patch(
+            "src.integrations.hive_schema_client.requests.get", return_value=response()
+        ):
             overview = tool.invoke({"environment": "dev"})
-            match = tool.invoke({"environment": "dev", "query": "content(id", "max_lines": 4})
+            match = tool.invoke(
+                {"environment": "dev", "query": "content(id", "max_lines": 4}
+            )
             exact = tool.invoke({"environment": "dev", "start_line": 7, "max_lines": 1})
         self.assertIn("cdds", overview)
         self.assertIn("SHA256:", match)

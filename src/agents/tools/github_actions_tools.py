@@ -30,7 +30,9 @@ class GitHubActionsInput(BaseModel):
     limit: int = Field(default=120, ge=1, le=160)
     pattern: str = Field(default="", max_length=200)
     log_start_byte: int | None = Field(
-        default=None, ge=0, description="Optional absolute byte offset; defaults to a bounded log tail."
+        default=None,
+        ge=0,
+        description="Optional absolute byte offset; defaults to a bounded log tail.",
     )
 
 
@@ -39,7 +41,10 @@ def create_github_actions_tools(client):
         try:
             return json.dumps(client.read(**args))
         except Exception as error:
-            logger.debug("GitHub Actions reader failure: %s", repository_diagnostic(str(error), getattr(client, "_token", "")))
+            logger.debug(
+                "GitHub Actions reader failure: %s",
+                repository_diagnostic(str(error), getattr(client, "_token", "")),
+            )
             if isinstance(error, requests.exceptions.SSLError):
                 return (
                     "Error: GitHub Actions/log download TLS verification failed. "

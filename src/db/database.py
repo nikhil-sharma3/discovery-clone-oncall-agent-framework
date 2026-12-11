@@ -18,7 +18,14 @@ def create_postgres_engine(
     ssl_mode: str = "prefer",
     **kwargs,
 ):
-    url = URL.create("postgresql+psycopg", username=user, password=password, host=host, port=port, database=database)
+    url = URL.create(
+        "postgresql+psycopg",
+        username=user,
+        password=password,
+        host=host,
+        port=port,
+        database=database,
+    )
 
     engine = create_engine(
         url,
@@ -45,7 +52,9 @@ def initialize_postgres_schema(engine) -> None:
     schema = (root / "schema.sql").read_text()
     migration_dir = root / "migrations" / "versions"
     if not migration_dir.is_dir():
-        raise FileNotFoundError(f"Database migrations directory missing: {migration_dir}")
+        raise FileNotFoundError(
+            f"Database migrations directory missing: {migration_dir}"
+        )
     migration_files = sorted(migration_dir.glob("*.sql"))
     with engine.begin() as connection:
         connection.exec_driver_sql("SELECT pg_advisory_xact_lock(33954001)")

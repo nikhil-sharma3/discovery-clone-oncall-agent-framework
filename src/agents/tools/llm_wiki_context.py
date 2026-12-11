@@ -32,9 +32,18 @@ class WikiContextInput(BaseModel):
 
 
 def resolve_page(router: str, target: str) -> str:
-    if not isinstance(target, str) or not target or target.startswith("/") or "://" in target:
+    if (
+        not isinstance(target, str)
+        or not target
+        or target.startswith("/")
+        or "://" in target
+    ):
         raise ValueError("Invalid wiki reference")
-    path = posixpath.normpath(target if target.startswith("wiki/") else posixpath.join(posixpath.dirname(router), target))
+    path = posixpath.normpath(
+        target
+        if target.startswith("wiki/")
+        else posixpath.join(posixpath.dirname(router), target)
+    )
     if path.startswith("../") or not (path.startswith("wiki/") or "/wiki/" in path):
         raise ValueError("Reference escapes repository wiki documentation")
     return path
@@ -51,10 +60,16 @@ def _routing_text(text: str) -> str:
         "enricher": "enrichment",
         "enrichers": "enrichment",
     }
-    return re.sub(r"[a-z]+", lambda match: aliases.get(match.group(), match.group()), text.casefold())
+    return re.sub(
+        r"[a-z]+",
+        lambda match: aliases.get(match.group(), match.group()),
+        text.casefold(),
+    )
 
 
-def matching_routes(router: dict, task: str, paths: list[str], symbols: list[str]) -> list[dict]:
+def matching_routes(
+    router: dict, task: str, paths: list[str], symbols: list[str]
+) -> list[dict]:
     scored = []
     text = _routing_text(task)
     for route in router.get("routes", []):
@@ -69,23 +84,33 @@ def matching_routes(router: dict, task: str, paths: list[str], symbols: list[str
         score = sum(
             2
             for word in keywords
-            if isinstance(word, str) and word and re.search(r"(?<!\w)" + re.escape(_routing_text(word)) + r"(?!\w)", text)
+            if isinstance(word, str)
+            and word
+            and re.search(r"(?<!\w)" + re.escape(_routing_text(word)) + r"(?!\w)", text)
         )
         score += sum(
-            3 for pattern in patterns if isinstance(pattern, str) and any(fnmatch.fnmatchcase(path, pattern) for path in paths)
+            3
+            for pattern in patterns
+            if isinstance(pattern, str)
+            and any(fnmatch.fnmatchcase(path, pattern) for path in paths)
         )
         score += sum(
             4
             for name in names
             if isinstance(name, str)
-            and (name in symbols or re.search(r"(?<!\w)" + re.escape(name.casefold()) + r"(?!\w)", text))
+            and (
+                name in symbols
+                or re.search(r"(?<!\w)" + re.escape(name.casefold()) + r"(?!\w)", text)
+            )
         )
         if score and route.get("coverage") not in ("none", "missing"):
             scored.append((score, route))
     return [route for _, route in sorted(scored, key=lambda value: -value[0])[:3]]
 
 
-def create_wiki_context_tool(fetch_file: Callable[[str, str, str], tuple[str, str]]) -> ToolDef:  # noqa: C901
+def create_wiki_context_tool(
+    fetch_file: Callable[[str, str, str], tuple[str, str]],
+) -> ToolDef:  # noqa: C901
     def wiki_context(
         repo: str,
         task: str,
@@ -94,7 +119,12 @@ def create_wiki_context_tool(fetch_file: Callable[[str, str, str], tuple[str, st
         symbols: list[str] | None = None,
         localized: bool = False,
     ) -> str:
-        repo = repo.removeprefix("https://").removeprefix("github.com/").removeprefix("hotstar/").strip("/")
+        repo = (
+            repo.removeprefix("https://")
+            .removeprefix("github.com/")
+            .removeprefix("hotstar/")
+            .strip("/")
+        )
         paths, symbols = paths or [], symbols or []
 
         def skipped(reason: str) -> str:
@@ -111,7 +141,9 @@ def create_wiki_context_tool(fetch_file: Callable[[str, str, str], tuple[str, st
             )
 
         if localized and (paths or symbols):
-            return skipped("Localized task with a known code path/symbol; wiki retrieval would add unnecessary work.")
+            return skipped(
+                "Localized task with a known code path/symbol; wiki retrieval would add unnecessary work."
+            )
         visited, selected, warnings, routing = set(), [], [], []
         unit_scopes: set[str] = set()
 
@@ -126,15 +158,24 @@ def create_wiki_context_tool(fetch_file: Callable[[str, str, str], tuple[str, st
                     raise ValueError("Unsupported router schema")
                 routes = matching_routes(router, task, paths, symbols)
             except (ValueError, TypeError) as error:
-                warnings.append(f"{router_path}: unavailable or invalid ({str(error)[:180]})")
+                warnings.append(
+                    f"{router_path}: unavailable or invalid ({str(error)[:180]})"
+                )
                 return
-            routing.append({"path": router_path, "matched_routes": [r.get("name", "") for r in routes]})
+            routing.append(
+                {
+                    "path": router_path,
+                    "matched_routes": [r.get("name", "") for r in routes],
+                }
+            )
             registry = {}
             if router.get("layout") == "monorepo":
                 for unit in router.get("units", []):
                     if isinstance(unit, dict) and unit.get("router"):
                         try:
-                            registry[resolve_page(router_path, unit["router"])] = str(unit.get("id", ""))
+                            registry[resolve_page(router_path, unit["router"])] = str(
+                                unit.get("id", "")
+                            )
                         except ValueError:
                             continue
             for route in routes:
@@ -144,7 +185,9 @@ def create_wiki_context_tool(fetch_file: Callable[[str, str, str], tuple[str, st
                     try:
                         page = resolve_page(router_path, target)
                         if router.get("layout") == "monorepo" and page not in registry:
-                            warnings.append(f"Ignored non-unit target in monorepo router: {page}")
+                            warnings.append(
+                                f"Ignored non-unit target in monorepo router: {page}"
+                            )
                             continue
                         if page.endswith("/context-router.json"):
                             before = len(selected)
@@ -175,7 +218,11 @@ def create_wiki_context_tool(fetch_file: Callable[[str, str, str], tuple[str, st
 
         walk("wiki/context-router.json")
         if not selected:
-            result = json.loads(skipped("No applicable readable LLM Wiki pages; source inspection is the useful next step."))
+            result = json.loads(
+                skipped(
+                    "No applicable readable LLM Wiki pages; source inspection is the useful next step."
+                )
+            )
             result.update(routing=routing, warnings=warnings)
             return json.dumps(result)
         freshness = {"status": "unknown", "requested_ref": ref, "scope_cursors": {}}
@@ -186,7 +233,9 @@ def create_wiki_context_tool(fetch_file: Callable[[str, str, str], tuple[str, st
                 raise ValueError("Invalid state")
             if unit_scopes:
                 cursors = {
-                    unit: (state.get("units", {}).get(unit, {}) or {}).get("last_codebase_scan_commit")
+                    unit: (state.get("units", {}).get(unit, {}) or {}).get(
+                        "last_codebase_scan_commit"
+                    )
                     for unit in sorted(unit_scopes)
                 }
             else:
@@ -195,12 +244,20 @@ def create_wiki_context_tool(fetch_file: Callable[[str, str, str], tuple[str, st
                     or (state.get("root") or {}).get("last_codebase_scan_commit")
                 }
             freshness["scope_cursors"] = cursors
-            if re.fullmatch(r"[0-9a-fA-F]{40}", ref) and cursors and all(cursors.values()):
+            if (
+                re.fullmatch(r"[0-9a-fA-F]{40}", ref)
+                and cursors
+                and all(cursors.values())
+            ):
                 freshness["status"] = (
-                    "same_revision" if all(c.lower() == ref.lower() for c in cursors.values()) else "different_revision"
+                    "same_revision"
+                    if all(c.lower() == ref.lower() for c in cursors.values())
+                    else "different_revision"
                 )
         except (ValueError, TypeError, AttributeError):
-            warnings.append("Freshness metadata unavailable; do not claim the wiki is current.")
+            warnings.append(
+                "Freshness metadata unavailable; do not claim the wiki is current."
+            )
         return json.dumps(
             {
                 "status": "selected",

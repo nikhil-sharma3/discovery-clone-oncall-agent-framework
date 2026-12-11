@@ -24,7 +24,9 @@ def wait_for_commit(
                 payload = json.loads(response.read())
             deployed_commit = str(payload.get("commit", "")).strip().lower()
             if response.status == 200 and deployed_commit == expected_commit.lower():
-                print(f"Expected commit {expected_commit} is serving (check {attempt}/{attempts}).")
+                print(
+                    f"Expected commit {expected_commit} is serving (check {attempt}/{attempts})."
+                )
                 return True
             detail = f"serving {deployed_commit or 'no commit value'}"
         except (HTTPError, URLError, TimeoutError, json.JSONDecodeError) as error:
@@ -51,7 +53,9 @@ def main() -> int:
         interval=args.interval,
     ):
         return 0
-    print(f"Expected commit {args.expected_commit} did not reach preprod after {args.attempts} checks.")
+    print(
+        f"Expected commit {args.expected_commit} did not reach preprod after {args.attempts} checks."
+    )
     return 1
 
 

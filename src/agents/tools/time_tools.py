@@ -27,7 +27,9 @@ def _resolve_tz(name: str | None) -> tzinfo | None:
 
 
 class EpochToTimeInput(BaseModel):
-    epoch: int = Field(description="Single epoch value to convert (seconds or milliseconds).")
+    epoch: int = Field(
+        description="Single epoch value to convert (seconds or milliseconds)."
+    )
     unit: str = Field(
         default="auto",
         description=(
@@ -85,7 +87,9 @@ def _epoch_to_time(epoch: int, unit: str = "auto", tz: str = _DEFAULT_TZ) -> dic
     zone = _resolve_tz(tz)
     if zone is None:
         return {"input": epoch, "tz": tz, "error": f"unknown timezone: {tz}"}
-    resolved_unit = unit if unit in ("ms", "s") else "ms" if abs(epoch) >= _MS_THRESHOLD else "s"
+    resolved_unit = (
+        unit if unit in ("ms", "s") else "ms" if abs(epoch) >= _MS_THRESHOLD else "s"
+    )
     seconds = epoch / 1000.0 if resolved_unit == "ms" else float(epoch)
     try:
         dt = datetime.fromtimestamp(seconds, tz=zone)
@@ -100,7 +104,9 @@ def _epoch_to_time(epoch: int, unit: str = "auto", tz: str = _DEFAULT_TZ) -> dic
     }
 
 
-def _time_to_epoch(timestamp: str, output_unit: str = "ms", tz: str = _DEFAULT_TZ) -> dict:
+def _time_to_epoch(
+    timestamp: str, output_unit: str = "ms", tz: str = _DEFAULT_TZ
+) -> dict:
     unit = output_unit if output_unit in ("ms", "s") else "ms"
     normalized = timestamp.strip().replace(" ", "T", 1)
     if normalized.endswith("Z"):

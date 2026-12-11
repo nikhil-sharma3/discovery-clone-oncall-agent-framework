@@ -53,7 +53,9 @@ class SlackFeedbackMixin:
                 blocks=_feedback_blocks(query_id),
             )
         except SlackApiError as exc:
-            logger.warning("[slack] feedback prompt failed query_id=%s: %s", query_id, exc)
+            logger.warning(
+                "[slack] feedback prompt failed query_id=%s: %s", query_id, exc
+            )
 
     async def _handle_interactive(self, req: SocketModeRequest) -> None:  # noqa: C901
         payload = req.payload or {}
@@ -108,7 +110,11 @@ class SlackFeedbackMixin:
             )
             return
 
-        confirmed_text = "✅ Thanks for your feedback!" if rating else "Thanks for the feedback — we'll work on improving!"
+        confirmed_text = (
+            "✅ Thanks for your feedback!"
+            if rating
+            else "Thanks for the feedback — we'll work on improving!"
+        )
         try:
             await asyncio.to_thread(
                 self._webclient.chat_update,
@@ -123,4 +129,6 @@ class SlackFeedbackMixin:
                 ],
             )
         except SlackApiError as exc:
-            logger.warning("[slack] feedback update failed query_id=%s: %s", query_id, exc)
+            logger.warning(
+                "[slack] feedback update failed query_id=%s: %s", query_id, exc
+            )

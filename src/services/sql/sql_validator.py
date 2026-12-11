@@ -61,7 +61,9 @@ class SQLValidator:
         for statement in parsed:
             stmt_type = statement.get_type()
             if stmt_type and stmt_type.upper() not in ("SELECT", "UNKNOWN"):
-                raise UnsafeQueryError(f"Only SELECT queries are allowed. Detected: {stmt_type}")
+                raise UnsafeQueryError(
+                    f"Only SELECT queries are allowed. Detected: {stmt_type}"
+                )
 
         normalized = sql.upper().strip()
         for keyword in SQLValidator.BLOCKED_KEYWORDS:

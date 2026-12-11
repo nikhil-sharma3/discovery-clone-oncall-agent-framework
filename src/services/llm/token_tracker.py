@@ -15,7 +15,9 @@ from typing import Any, Optional
 
 from src.settings import setting
 
-_token_tracker_ctx: ContextVar[Optional["TokenTracker"]] = ContextVar("token_tracker", default=None)
+_token_tracker_ctx: ContextVar[Optional["TokenTracker"]] = ContextVar(
+    "token_tracker", default=None
+)
 _MAX_AUDIT_CAPTURE_CHARS = 8_192
 
 
@@ -25,11 +27,17 @@ def _jsonable(value: Any) -> Any:
     if isinstance(value, dict):
         normalized = {}
         for key, item in value.items():
-            if key in {"image_url", "file_data"} and isinstance(item, str) and item.startswith("data:"):
+            if (
+                key in {"image_url", "file_data"}
+                and isinstance(item, str)
+                and item.startswith("data:")
+            ):
                 header, separator, data = item.partition(",")
                 normalized[str(key)] = (
                     f"[binary data omitted from audit: {header.removeprefix('data:')}, "
-                    f"{len(data)} base64 characters]" if separator else "[image data omitted from audit]"
+                    f"{len(data)} base64 characters]"
+                    if separator
+                    else "[image data omitted from audit]"
                 )
             else:
                 normalized[str(key)] = _jsonable(item)
@@ -93,7 +101,9 @@ class TokenTracker:
         mode = setting("AUDIT_CAPTURE_MODE", "compact").lower()
         self.capture_mode = mode if mode in {"compact", "full", "off"} else "compact"
         try:
-            self.capture_limit = max(4096, min(1_048_576, int(setting("AUDIT_MAX_CAPTURE_CHARS", "65536"))))
+            self.capture_limit = max(
+                4096, min(1_048_576, int(setting("AUDIT_MAX_CAPTURE_CHARS", "65536")))
+            )
         except ValueError:
             self.capture_limit = 65_536
         self.capture_used = 0
@@ -108,15 +118,25 @@ class TokenTracker:
         if remaining < 128:
             self.capture_shortened = True
             return None
-        captured = capture_debug_value(value, min(remaining, 32768 if self.capture_mode == "full" else 8192))
+        captured = capture_debug_value(
+            value, min(remaining, 32768 if self.capture_mode == "full" else 8192)
+        )
         self.capture_used += len(json.dumps(captured, ensure_ascii=False, default=str))
-        self.capture_shortened |= isinstance(captured, dict) and captured.get("truncated") is True
+        self.capture_shortened |= (
+            isinstance(captured, dict) and captured.get("truncated") is True
+        )
         return captured
 
-    def _once(self, value: Any, catalog: dict[str, str], prefix: str) -> tuple[str | None, Any]:
+    def _once(
+        self, value: Any, catalog: dict[str, str], prefix: str
+    ) -> tuple[str | None, Any]:
         if value is None or self.capture_mode == "off":
             return None, None
-        serialized = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
+        serialized = (
+            value
+            if isinstance(value, str)
+            else json.dumps(value, ensure_ascii=False, default=str)
+        )
         key = hashlib.sha256(serialized.encode()).hexdigest()
         if key in catalog:
             return catalog[key], None
@@ -165,9 +185,15 @@ class TokenTracker:
         requests = list(self.llm_requests)
         return {
             "total_input_tokens": sum(_input_tokens(r["raw_usage"]) for r in requests),
-            "total_output_tokens": sum(_output_tokens(r["raw_usage"]) for r in requests),
-            "total_cache_creation_input_tokens": sum(_cache_write_tokens(r["raw_usage"]) for r in requests),
-            "total_cache_read_input_tokens": sum(_cache_read_tokens(r["raw_usage"]) for r in requests),
+            "total_output_tokens": sum(
+                _output_tokens(r["raw_usage"]) for r in requests
+            ),
+            "total_cache_creation_input_tokens": sum(
+                _cache_write_tokens(r["raw_usage"]) for r in requests
+            ),
+            "total_cache_read_input_tokens": sum(
+                _cache_read_tokens(r["raw_usage"]) for r in requests
+            ),
             "llm_requests": requests,
         }
 

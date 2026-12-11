@@ -40,8 +40,15 @@ def setup_middleware(app: AgentFlask) -> None:  # noqa: C901
             _tracker, tracker_token = bind_token_tracker()
             g.token_tracker_token = tracker_token
 
-        if request.method == "POST" and request.path in {"/query", "/query/stream", "/query/jobs"}:
-            if request.path == "/query/jobs" and request.mimetype == "multipart/form-data":
+        if request.method == "POST" and request.path in {
+            "/query",
+            "/query/stream",
+            "/query/jobs",
+        }:
+            if (
+                request.path == "/query/jobs"
+                and request.mimetype == "multipart/form-data"
+            ):
                 estimated_chars = len(request.form.get("question", "")) + len(
                     request.form.get("thread_history", "")
                 )
@@ -56,10 +63,17 @@ def setup_middleware(app: AgentFlask) -> None:  # noqa: C901
                     usage["hourly_limit"],
                 )
                 if request.path == "/query/jobs":
-                    return jsonify({"error": "Token budget reached. Try again later.", "rate_limited": True}), 429
+                    return jsonify(
+                        {
+                            "error": "Token budget reached. Try again later.",
+                            "rate_limited": True,
+                        }
+                    ), 429
                 return jsonify(
                     {
-                        "response": ("I'm receiving too many requests right now. Please try again in a few minutes."),
+                        "response": (
+                            "I'm receiving too many requests right now. Please try again in a few minutes."
+                        ),
                         "rate_limited": True,
                         "token_usage": usage,
                     }
@@ -75,7 +89,11 @@ def setup_middleware(app: AgentFlask) -> None:  # noqa: C901
     @app.after_request
     def log_non_health_requests(response):
         if not getattr(g, "health_check", False):
-            log = logger.debug if request.endpoint == "get_query_job" and response.status_code < 400 else logger.info
+            log = (
+                logger.debug
+                if request.endpoint == "get_query_job" and response.status_code < 400
+                else logger.info
+            )
             log(
                 "[%s] %s %s → %s",
                 request.method,

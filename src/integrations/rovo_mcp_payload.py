@@ -3,7 +3,9 @@ import re
 from typing import Any
 
 _RESOURCE_LIST_KEYS = ("resources", "data", "result", "results")
-_UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
+_UUID_RE = re.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I
+)
 
 
 def extract_cloud_uuid(text: str, *, site: str) -> str | None:

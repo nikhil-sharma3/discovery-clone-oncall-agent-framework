@@ -20,4 +20,6 @@ class AgentRunContext:
     collaboration_task: str = ""
 
 
-current_request_context: contextvars.ContextVar[AgentRunContext] = contextvars.ContextVar("current_request_context")
+current_request_context: contextvars.ContextVar[AgentRunContext] = (
+    contextvars.ContextVar("current_request_context")
+)

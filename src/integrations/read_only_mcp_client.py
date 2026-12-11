@@ -36,6 +36,7 @@ from mcp.client.streamable_http import streamablehttp_client
 from pydantic import AnyUrl, TypeAdapter
 
 from src.agents.team_context import DEPLOYMENT
+from src.agents.tools.secret_scratchpad import redact_known_secrets
 from src.config import RemoteReadOnlyMcpConfig
 from src.llm.run_context import current_request_context
 from src.services.metrics import call_mcp, mcp_connection
@@ -306,13 +307,18 @@ class ReadOnlyMcpClient:
         except TimeoutError:
             return f"Error: {self.config.server} MCP call timed out (60s)"
         except Exception as exc:  # noqa: BLE001 - surface remote read errors
+            request_context = current_request_context.get(None)
+            request_state = (
+                request_context.request_state if request_context is not None else {}
+            )
+            safe_error = redact_known_secrets(str(exc), request_state)
             logger.warning(
                 "[%s_mcp] tool call failed tool=%s: %s",
                 self.config.server,
                 remote_name,
-                exc,
+                safe_error,
             )
-            return f"Error: {self.config.server} MCP call failed: {exc}"
+            return f"Error: {self.config.server} MCP call failed: {safe_error}"
 
     def close(self) -> None:
         if not self._loop.is_running():

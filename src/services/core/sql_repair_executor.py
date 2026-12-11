@@ -104,7 +104,9 @@ def execute_with_repair(  # noqa: C901
         if is_schema_refusal_sql(sql):
             trace.error = sql
             return None
-        if normalize_sql_for_comparison(sql) == normalize_sql_for_comparison(previous_sql):
+        if normalize_sql_for_comparison(sql) == normalize_sql_for_comparison(
+            previous_sql
+        ):
             trace.error = last_error
             logger.warning("[native_sql] aborting repair after identical SQL")
             return None

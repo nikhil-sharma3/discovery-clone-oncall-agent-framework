@@ -21,9 +21,13 @@ def _start_with_slack(config: Config):
             slack_client.start()
             logger.info("Slack Socket Mode connection starting")
         else:
-            logger.error("Slack not started: ENABLE_SLACK=true requires SLACK_APP_TOKEN and SLACK_BOT_TOKEN")
+            logger.error(
+                "Slack not started: ENABLE_SLACK=true requires SLACK_APP_TOKEN and SLACK_BOT_TOKEN"
+            )
     else:
-        logger.info("Slack disabled (set ENABLE_SLACK=true to start the Socket Mode client)")
+        logger.info(
+            "Slack disabled (set ENABLE_SLACK=true to start the Socket Mode client)"
+        )
 
     api.run(host="0.0.0.0", port=config.api_port)
 

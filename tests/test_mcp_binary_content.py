@@ -7,7 +7,12 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 from PIL import Image
-from agents import RunContextWrapper, ToolOutputFileContent, ToolOutputImage, ToolOutputText
+from agents import (
+    RunContextWrapper,
+    ToolOutputFileContent,
+    ToolOutputImage,
+    ToolOutputText,
+)
 from pydantic import BaseModel
 
 from src.agents.tools.tool_def import ToolDef
@@ -24,31 +29,56 @@ from src.services.llm.token_tracker import capture_debug_value
 
 class McpBinaryContentTests(unittest.TestCase):
     def test_charles_proto_type_resolution_uses_explicit_metadata_first(self):
-        names = ("v2.request.FetchWidgetRequest", "v2.response.WidgetResponse", "v3.request.FetchPageRequest")
+        names = (
+            "v2.request.FetchWidgetRequest",
+            "v2.response.WidgetResponse",
+            "v3.request.FetchPageRequest",
+        )
         message_name, candidates = _resolve_charles_proto_type(
-            "/v2/pages/12345678", "GET", "request", "x-proto-message: v3.request.FetchPageRequest", names
+            "/v2/pages/12345678",
+            "GET",
+            "request",
+            "x-proto-message: v3.request.FetchPageRequest",
+            names,
         )
         self.assertEqual(message_name, "v3.request.FetchPageRequest")
         self.assertEqual(candidates, (message_name,))
 
     def test_charles_proto_type_resolution_prefers_matching_api_schema_version(self):
-        names = ("v2.response.AccountProfileResponse", "v3.response.AccountProfileResponse")
+        names = (
+            "v2.response.AccountProfileResponse",
+            "v3.response.AccountProfileResponse",
+        )
         message_name, candidates = _resolve_charles_proto_type(
-            "/v3/account-profiles/12345678", "GET", "response", "application/x-protobuf", names
+            "/v3/account-profiles/12345678",
+            "GET",
+            "response",
+            "application/x-protobuf",
+            names,
         )
         self.assertEqual(message_name, "v3.response.AccountProfileResponse")
         self.assertEqual(candidates, (message_name,))
 
     def test_charles_proto_type_resolution_matches_new_schema_types_from_route(self):
-        names = ("v2.request.FetchWidgetRequest", "v3.request.FetchAccountProfileRequest")
+        names = (
+            "v2.request.FetchWidgetRequest",
+            "v3.request.FetchAccountProfileRequest",
+        )
         message_name, candidates = _resolve_charles_proto_type(
-            "/v3/account-profiles/12345678", "GET", "request", "application/x-protobuf", names
+            "/v3/account-profiles/12345678",
+            "GET",
+            "request",
+            "application/x-protobuf",
+            names,
         )
         self.assertEqual(message_name, "v3.request.FetchAccountProfileRequest")
         self.assertEqual(candidates, (message_name,))
 
     def test_charles_proto_type_resolution_supports_feature_package_schemas(self):
-        names = ("feature.login.VerifyPhoneRequest", "feature.login.InitiatePhoneLoginRequest")
+        names = (
+            "feature.login.VerifyPhoneRequest",
+            "feature.login.InitiatePhoneLoginRequest",
+        )
         message_name, candidates = _resolve_charles_proto_type(
             "/v1/login/verify-phone", "POST", "request", "application/x-protobuf", names
         )
@@ -56,9 +86,16 @@ class McpBinaryContentTests(unittest.TestCase):
         self.assertEqual(candidates, (message_name,))
 
     def test_charles_proto_type_resolution_reports_ambiguous_types(self):
-        names = ("v2.response.AccountProfileResponse", "v3.response.AccountProfileResponse")
+        names = (
+            "v2.response.AccountProfileResponse",
+            "v3.response.AccountProfileResponse",
+        )
         message_name, candidates = _resolve_charles_proto_type(
-            "/account-profiles/12345678", "GET", "response", "application/x-protobuf", names
+            "/account-profiles/12345678",
+            "GET",
+            "response",
+            "application/x-protobuf",
+            names,
         )
         self.assertIsNone(message_name)
         self.assertEqual(set(candidates), set(names))
@@ -73,19 +110,30 @@ class McpBinaryContentTests(unittest.TestCase):
             structuredContent={"attachment_count": 2},
             content=[
                 SimpleNamespace(type="image", data=image_data, mimeType="image/png"),
-                SimpleNamespace(type="resource", resource=SimpleNamespace(
-                    text=None, blob=pdf_data, mimeType="application/pdf", uri="file:///runbook.pdf",
-                )),
+                SimpleNamespace(
+                    type="resource",
+                    resource=SimpleNamespace(
+                        text=None,
+                        blob=pdf_data,
+                        mimeType="application/pdf",
+                        uri="file:///runbook.pdf",
+                    ),
+                ),
             ],
             isError=False,
         )
 
         rendered = _render_result(response, content_store=store)
-        self.assertEqual(len(re.findall(r"\[mcp-content-for-model:[a-f0-9]{24}\]", rendered)), 2)
+        self.assertEqual(
+            len(re.findall(r"\[mcp-content-for-model:[a-f0-9]{24}\]", rendered)), 2
+        )
         self.assertNotIn(image_data, rendered)
         self.assertNotIn(pdf_data, rendered)
         self.assertEqual({item["kind"] for item in store.values()}, {"image", "file"})
-        self.assertEqual({item["mime_type"] for item in store.values()}, {"image/png", "application/pdf"})
+        self.assertEqual(
+            {item["mime_type"] for item in store.values()},
+            {"image/png", "application/pdf"},
+        )
 
     def test_invalid_image_bytes_are_rejected_instead_of_sent_as_broken_image(self):
         store = {}
@@ -116,11 +164,21 @@ class McpBinaryContentTests(unittest.TestCase):
         self.assertEqual(content["filename"], "attachment.jpg")
 
     def test_resource_link_is_read_from_the_same_mcp_session(self):
-        document = SimpleNamespace(uri="mcp://files/1", mimeType="application/pdf", blob=base64.b64encode(b"%PDF").decode())
-        session = SimpleNamespace(read_resource=AsyncMock(return_value=SimpleNamespace(contents=[document])))
+        document = SimpleNamespace(
+            uri="mcp://files/1",
+            mimeType="application/pdf",
+            blob=base64.b64encode(b"%PDF").decode(),
+        )
+        session = SimpleNamespace(
+            read_resource=AsyncMock(return_value=SimpleNamespace(contents=[document]))
+        )
         result = SimpleNamespace(
             structuredContent=None,
-            content=[SimpleNamespace(type="resource_link", uri="mcp://files/1", name="runbook.pdf")],
+            content=[
+                SimpleNamespace(
+                    type="resource_link", uri="mcp://files/1", name="runbook.pdf"
+                )
+            ],
             isError=False,
         )
 
@@ -132,29 +190,45 @@ class McpBinaryContentTests(unittest.TestCase):
         self.assertIn("[mcp-content-for-model:", rendered)
         self.assertEqual(next(iter(store.values()))["mime_type"], "application/pdf")
 
-    def test_any_agent_tool_can_return_binary_content_to_model_without_logging_bytes(self):
+    def test_any_agent_tool_can_return_binary_content_to_model_without_logging_bytes(
+        self,
+    ):
         class Args(BaseModel):
             query: str
 
         image_data = base64.b64encode(b"private image bytes").decode()
         pdf_data = base64.b64encode(b"private pdf bytes").decode()
         store = {
-            "a" * 24: {"kind": "image", "mime_type": "image/png", "data": image_data, "filename": "screen.png"},
-            "b" * 24: {"kind": "file", "mime_type": "application/pdf", "data": pdf_data, "filename": "runbook.pdf"},
+            "a" * 24: {
+                "kind": "image",
+                "mime_type": "image/png",
+                "data": image_data,
+                "filename": "screen.png",
+            },
+            "b" * 24: {
+                "kind": "file",
+                "mime_type": "application/pdf",
+                "data": pdf_data,
+                "filename": "runbook.pdf",
+            },
         }
         rendered = (
             "Issue summary\n[mcp-content-for-model:" + "a" * 24 + "]"
             "\n[mcp-content-for-model:" + "b" * 24 + "]"
         )
         context = AgentRunContext(request_state={"_mcp_content_outputs": store})
-        tool = to_function_tool(ToolDef(
-            name="rovo_jira_get_issue",
-            description="read-only issue lookup",
-            args_schema=Args,
-            func=Mock(return_value=rendered),
-        ))
+        tool = to_function_tool(
+            ToolDef(
+                name="rovo_jira_get_issue",
+                description="read-only issue lookup",
+                args_schema=Args,
+                func=Mock(return_value=rendered),
+            )
+        )
 
-        output = asyncio.run(tool.on_invoke_tool(RunContextWrapper(context), '{"query":"CORE-34128"}'))
+        output = asyncio.run(
+            tool.on_invoke_tool(RunContextWrapper(context), '{"query":"CORE-34128"}')
+        )
         self.assertIsInstance(output, list)
         self.assertIsInstance(output[0], ToolOutputText)
         self.assertIsInstance(output[1], ToolOutputImage)
@@ -165,19 +239,27 @@ class McpBinaryContentTests(unittest.TestCase):
 
     def test_audit_capture_redacts_image_and_file_data_urls(self):
         encoded = base64.b64encode(b"sensitive attachment").decode()
-        captured = capture_debug_value({
-            "image_url": f"data:image/png;base64,{encoded}",
-            "file_data": f"data:application/pdf;base64,{encoded}",
-        })
+        captured = capture_debug_value(
+            {
+                "image_url": f"data:image/png;base64,{encoded}",
+                "file_data": f"data:application/pdf;base64,{encoded}",
+            }
+        )
         self.assertNotIn(encoded, str(captured))
         self.assertIn("binary data omitted", str(captured))
 
     def test_metadata_only_attachment_is_not_falsely_marked_as_read(self):
         response = SimpleNamespace(
-            structuredContent={"attachments": [{
-                "filename": "screen.png", "mimeType": "image/png", "size": 372223,
-                "content": "https://example.invalid/file",
-            }]},
+            structuredContent={
+                "attachments": [
+                    {
+                        "filename": "screen.png",
+                        "mimeType": "image/png",
+                        "size": 372223,
+                        "content": "https://example.invalid/file",
+                    }
+                ]
+            },
             content=[SimpleNamespace(type="text", text="attachment metadata only")],
             isError=False,
         )
@@ -199,7 +281,10 @@ class McpBinaryContentTests(unittest.TestCase):
         )
         self.assertIn("[mcp-content-for-model:", rendered)
         content = next(iter(store.values()))
-        self.assertEqual(content["mime_type"], "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+        self.assertEqual(
+            content["mime_type"],
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        )
         self.assertEqual(content["filename"], "incident.docx")
 
     def test_har_attachment_is_sent_as_json_file(self):
@@ -237,13 +322,22 @@ class McpBinaryContentTests(unittest.TestCase):
 
     def test_linked_resource_preserves_attachment_filename(self):
         document = SimpleNamespace(
-            uri="mcp://files/incident.docx", mimeType="application/octet-stream",
+            uri="mcp://files/incident.docx",
+            mimeType="application/octet-stream",
             blob=base64.b64encode(b"document").decode(),
         )
-        session = SimpleNamespace(read_resource=AsyncMock(return_value=SimpleNamespace(contents=[document])))
+        session = SimpleNamespace(
+            read_resource=AsyncMock(return_value=SimpleNamespace(contents=[document]))
+        )
         result = SimpleNamespace(
             structuredContent=None,
-            content=[SimpleNamespace(type="resource_link", uri="mcp://files/incident.docx", name="incident.docx")],
+            content=[
+                SimpleNamespace(
+                    type="resource_link",
+                    uri="mcp://files/incident.docx",
+                    name="incident.docx",
+                )
+            ],
             isError=False,
         )
         resolved = asyncio.run(_resolve_linked_resources(session, result))
@@ -251,7 +345,10 @@ class McpBinaryContentTests(unittest.TestCase):
         _render_result(resolved, content_store=store)
         content = next(iter(store.values()))
         self.assertEqual(content["filename"], "incident.docx")
-        self.assertEqual(content["mime_type"], "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+        self.assertEqual(
+            content["mime_type"],
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        )
 
 
 if __name__ == "__main__":

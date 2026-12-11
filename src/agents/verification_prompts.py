@@ -1,6 +1,9 @@
+from src.agents.agent_routing_config import LOCAL_SECRET_REFERENCE_RULES
 from src.agents.prompts import SHARED_VERIFICATION_RULES
 
-VERIFICATION_INSTRUCTIONS = SHARED_VERIFICATION_RULES
+VERIFICATION_INSTRUCTIONS = (
+    f"{SHARED_VERIFICATION_RULES}\n{LOCAL_SECRET_REFERENCE_RULES}"
+)
 
 
 def build_verification_message(

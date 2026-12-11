@@ -39,7 +39,7 @@ def main() -> None:
     run("go", "mod", "download")
     packages = run("go", "list", *[f"{module}/..." for module in MODULES]).splitlines()
     imports = "\n".join(f'\t_ "{package}"' for package in packages)
-    source = f'''package main
+    source = f"""package main
 
 import (
     "os"
@@ -63,12 +63,16 @@ func main() {{
     if err != nil {{ panic(err) }}
     if _, err := os.Stdout.Write(encoded); err != nil {{ panic(err) }}
 }}
-'''
-    with tempfile.TemporaryDirectory(prefix="proto-descriptor-export-", dir=MODULE_DIR) as temp:
+"""
+    with tempfile.TemporaryDirectory(
+        prefix="proto-descriptor-export-", dir=MODULE_DIR
+    ) as temp:
         source_file = Path(temp) / "main.go"
         source_file.write_text(source)
         descriptor_set = subprocess.check_output(
-            ["go", "run", source_file.as_posix()], cwd=MODULE_DIR, stderr=subprocess.PIPE
+            ["go", "run", source_file.as_posix()],
+            cwd=MODULE_DIR,
+            stderr=subprocess.PIPE,
         )
     OUTPUT.write_bytes(descriptor_set)
     OUTPUT.with_suffix(".json").write_text(json.dumps(versions, indent=2) + "\n")

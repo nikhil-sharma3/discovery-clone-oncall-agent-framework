@@ -35,7 +35,11 @@ class SlackUsersMixin:
         user = await self._user_info(user_id)
         profile = user.get("profile", {}) or {}
         display = (
-            profile.get("display_name") or profile.get("real_name") or user.get("real_name") or user.get("name") or user_id
+            profile.get("display_name")
+            or profile.get("real_name")
+            or user.get("real_name")
+            or user.get("name")
+            or user_id
         )
         self._user_display_cache[user_id] = display
         return display

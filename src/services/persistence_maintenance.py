@@ -25,13 +25,21 @@ CLEANUP_INTERVAL_SECONDS = 300
 
 def retention_statements(now):
     audit_days = max(1, min(int(setting("DB_AUDIT_RETENTION_DAYS", "14")), 3650))
-    review_days = max(1, min(int(setting("LEARNING_REVIEW_RETENTION_DAYS", "30")), 3650))
-    tool_memory_days = max(1, min(int(setting("TOOL_MEMORY_RETENTION_DAYS", "180")), 3650))
+    review_days = max(
+        1, min(int(setting("LEARNING_REVIEW_RETENTION_DAYS", "30")), 3650)
+    )
+    tool_memory_days = max(
+        1, min(int(setting("TOOL_MEMORY_RETENTION_DAYS", "180")), 3650)
+    )
     tool_memory_limit = max(1, int(setting("TOOL_MEMORY_MAX_PER_TOOL", "500")))
     job_ttl = max(1, int(setting("PLAYGROUND_JOB_TTL_SECONDS", "1800")))
     plans = []
     for model, key, filters in (
-        (QueryFeedback, QueryFeedback.id, [QueryFeedback.created_at < now - timedelta(days=audit_days)]),
+        (
+            QueryFeedback,
+            QueryFeedback.id,
+            [QueryFeedback.created_at < now - timedelta(days=audit_days)],
+        ),
         (
             QueryAuditLogRecord,
             QueryAuditLogRecord.query_id,
@@ -73,8 +81,18 @@ def retention_statements(now):
             [TokenRateLimitRecord.created_at <= now - timedelta(hours=1)],
         ),
     ):
-        candidates = select(key).where(*filters).order_by(model.created_at).limit(BATCH_SIZE).with_for_update(skip_locked=True)
-        plans.append(delete(model).where(key.in_(candidates)).execution_options(synchronize_session=False))
+        candidates = (
+            select(key)
+            .where(*filters)
+            .order_by(model.created_at)
+            .limit(BATCH_SIZE)
+            .with_for_update(skip_locked=True)
+        )
+        plans.append(
+            delete(model)
+            .where(key.in_(candidates))
+            .execution_options(synchronize_session=False)
+        )
 
     ranked_tool_memories = (
         select(

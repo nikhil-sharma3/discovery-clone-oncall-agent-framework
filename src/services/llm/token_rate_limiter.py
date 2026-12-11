@@ -21,7 +21,9 @@ class TokenRateLimiter:
         self.enabled = enabled
         self.session_factory = session_factory
         self.launchdarkly = launchdarkly_service
-        logger.info("TokenRateLimiter enforcement=%s", "enabled" if enabled else "disabled")
+        logger.info(
+            "TokenRateLimiter enforcement=%s", "enabled" if enabled else "disabled"
+        )
 
     def _get_hourly_limit(self) -> int:
         if self.enabled and self.launchdarkly:
@@ -31,7 +33,11 @@ class TokenRateLimiter:
     @staticmethod
     def _cleanup_old_records(session: Session, cutoff_time: datetime) -> None:
         """Delete expired rows as part of an existing write transaction."""
-        session.execute(delete(TokenRateLimitRecord).where(TokenRateLimitRecord.created_at <= cutoff_time))
+        session.execute(
+            delete(TokenRateLimitRecord).where(
+                TokenRateLimitRecord.created_at <= cutoff_time
+            )
+        )
 
     def _get_current_usage(self, session: Session, now: datetime) -> Dict:
         cutoff_time = now - timedelta(hours=1)
@@ -98,7 +104,9 @@ class TokenRateLimiter:
                 session.commit()
             except Exception:
                 session.rollback()
-                logger.exception("[token_rate_limit] failed to record tokens=%d", input_tokens)
+                logger.exception(
+                    "[token_rate_limit] failed to record tokens=%d", input_tokens
+                )
                 raise
 
         logger.info(

@@ -19,7 +19,9 @@ def response(status=200, data=None, headers=None, chunks=None):
         status_code=status,
         headers=headers or {},
         close=Mock(),
-        iter_content=lambda _size: iter(chunks if chunks is not None else [json.dumps(data).encode()]),
+        iter_content=lambda _size: iter(
+            chunks if chunks is not None else [json.dumps(data).encode()]
+        ),
     )
 
 
@@ -34,10 +36,15 @@ class ActionsReaderTests(unittest.TestCase):
                 "head_sha": "a" * 40,
                 "conclusion": "failure",
                 "unneeded_payload": "large",
-                "steps": [{"name": "Build", "conclusion": "failure", "unneeded": "extra"}],
+                "steps": [
+                    {"name": "Build", "conclusion": "failure", "unneeded": "extra"}
+                ],
             }
         )
-        with patch("src.integrations.github_actions_read_client.requests.get", return_value=reply) as get:
+        with patch(
+            "src.integrations.github_actions_read_client.requests.get",
+            return_value=reply,
+        ) as get:
             result = self.client.read("hs-core-widget-binder-query", "job", job_id=3)
         self.assertEqual(result["steps"], [{"name": "Build", "conclusion": "failure"}])
         self.assertNotIn("unneeded_payload", result)
@@ -45,13 +52,28 @@ class ActionsReaderTests(unittest.TestCase):
         self.assertFalse(get.call_args.kwargs["allow_redirects"])
         reply.close.assert_called_once()
 
-    def test_redirect_never_forwards_pat_and_range_ignored_still_returns_bounded_tail(self):
-        redirect = response(302, headers={"Location": "https://logs.blob.core.windows.net/container/log?sig=fixture"})
-        logs = response(
-            chunks=[b"OLD-BEGINNING\n" + b"x" * 600000, b"\n##[error] compiler: undefined symbol\nprocess exited 1"]
+    def test_redirect_never_forwards_pat_and_range_ignored_still_returns_bounded_tail(
+        self,
+    ):
+        redirect = response(
+            302,
+            headers={
+                "Location": "https://logs.blob.core.windows.net/container/log?sig=fixture"
+            },
         )
-        with patch("src.integrations.github_actions_read_client.requests.get", side_effect=[redirect, logs]) as get:
-            result = self.client.read("hs-core-widget-binder-query", "logs", job_id=3, run_id=2)
+        logs = response(
+            chunks=[
+                b"OLD-BEGINNING\n" + b"x" * 600000,
+                b"\n##[error] compiler: undefined symbol\nprocess exited 1",
+            ]
+        )
+        with patch(
+            "src.integrations.github_actions_read_client.requests.get",
+            side_effect=[redirect, logs],
+        ) as get:
+            result = self.client.read(
+                "hs-core-widget-binder-query", "logs", job_id=3, run_id=2
+            )
         self.assertIn("undefined symbol", result["content"])
         self.assertNotIn("OLD-BEGINNING", result["content"])
         self.assertLessEqual(len(result["content"]), 16000)
@@ -62,7 +84,9 @@ class ActionsReaderTests(unittest.TestCase):
     def test_untrusted_redirect_and_write_operations_fail_before_request(self):
         with patch(
             "src.integrations.github_actions_read_client.requests.get",
-            return_value=response(302, headers={"Location": "https://untrusted.example/log"}),
+            return_value=response(
+                302, headers={"Location": "https://untrusted.example/log"}
+            ),
         ) as get:
             with self.assertRaisesRegex(ValueError, "unsupported log-download host"):
                 self.client.read("hs-core-widget-binder-query", "logs", job_id=3)
@@ -81,9 +105,12 @@ class ActionsReaderTests(unittest.TestCase):
 
     def test_explicit_zero_offset_reads_beginning_of_captured_window(self):
         with patch(
-            "src.integrations.github_actions_read_client.requests.get", return_value=response(chunks=[b"first\nsecond\nthird"])
+            "src.integrations.github_actions_read_client.requests.get",
+            return_value=response(chunks=[b"first\nsecond\nthird"]),
         ):
-            result = self.client.read("hs-core-widget-binder-query", "logs", job_id=3, offset=0, limit=1)
+            result = self.client.read(
+                "hs-core-widget-binder-query", "logs", job_id=3, offset=0, limit=1
+            )
         self.assertEqual(result["content"], "1: first")
         self.assertEqual(result["next_offset"], 1)
 
@@ -92,10 +119,14 @@ class ActionsReaderTests(unittest.TestCase):
         tools = [SimpleNamespace(name="github_actions_read")]
         team._direct_tool_defs = {role: tools for role in AGENT_ROLES}
         team._mcp_tool_defs = tools
-        self.assertEqual(team.prepare_tool_selection("PAT has permission now")["deployment"], set())
+        self.assertEqual(
+            team.prepare_tool_selection("PAT has permission now")["deployment"], set()
+        )
 
     def test_missing_capability_is_verified_without_fake_source_calls(self):
-        context = AgentRunContext(request_state={"_available_tool_names": [], "agent_role": "deployment"})
+        context = AgentRunContext(
+            request_state={"_available_tool_names": [], "agent_role": "deployment"}
+        )
         token = current_request_context.set(context)
         self.addCleanup(current_request_context.reset, token)
         tool = create_investigation_tools()[0]

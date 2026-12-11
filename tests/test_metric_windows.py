@@ -22,7 +22,9 @@ class MetricWindowTests(unittest.TestCase):
         client = CoralogixMcpClient.__new__(CoralogixMcpClient)
         client._promql_range_tool_name = "query_promql_range"
         client._query_metric_tool = Mock(return_value="backend response")
-        result = client.query_promql_range(query="sum(requests_total)", start=self.start, end=self.end, step="1h")
+        result = client.query_promql_range(
+            query="sum(requests_total)", start=self.start, end=self.end, step="1h"
+        )
         self.assertEqual(result, "backend response")
         args = client._query_metric_tool.call_args.args[1]
         self.assertEqual(args["start"], self.start.replace("+00:00", "Z"))
@@ -34,7 +36,9 @@ class MetricWindowTests(unittest.TestCase):
         client = CoralogixMcpClient.__new__(CoralogixMcpClient)
         client._promql_range_tool_name = "range"
         client._query_metric_tool = Mock()
-        error = client.query_promql_range(query="up", start=self.start, end=self.end, step="1ms")
+        error = client.query_promql_range(
+            query="up", start=self.start, end=self.end, step="1ms"
+        )
         self.assertIn("Local PromQL evaluation budget", error)
         client._query_metric_tool.assert_not_called()
         self.assertIn("positive", _metric_window(self.start, self.end, "0s")[1])
@@ -48,7 +52,11 @@ class MetricWindowTests(unittest.TestCase):
             {
                 "data": {
                     "result": [
-                        {"metric": {"service": "pcomp"}, "values": [[i, str(i)] for i in range(90)], "secret": "never-return"}
+                        {
+                            "metric": {"service": "pcomp"},
+                            "values": [[i, str(i)] for i in range(90)],
+                            "secret": "never-return",
+                        }
                     ]
                 }
             }
@@ -59,4 +67,6 @@ class MetricWindowTests(unittest.TestCase):
         full = context.request_state["_evidence_outputs"][key]
         self.assertNotIn("never-return", full)
         self.assertEqual(len(json.loads(full)["data"]["result"][0]["values"]), 90)
-        self.assertIn('"89"', json.loads(evidence_slice(context.request_state, key))["content"])
+        self.assertIn(
+            '"89"', json.loads(evidence_slice(context.request_state, key))["content"]
+        )

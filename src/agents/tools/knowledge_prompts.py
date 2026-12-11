@@ -78,6 +78,17 @@ limitation; identify the query/source, target scope and time, and state what it
 does not establish. Keep it explicitly historical/observational rather than a
 current-state claim. When transient results reveal a durable identifier or
 investigation method, retain that clue too.
+Treat successful HTTP/browser endpoint reads as reusable investigation evidence
+when the response contains reusable information that can help diagnose,
+investigate, or verify system behavior. This includes any useful debugging
+information, such as errors, logs, traces, runtime configuration or state,
+dependency health, and build/version metadata. Preserve the stable host and
+path, explain when to fetch it, which returned fields matter, and how to
+interpret them or their limits. Keep useful nonsecret selectors, but generalize
+one-off IDs and remove credentials, signed parameters, and secrets.
+Do not infer that an endpoint exists or returns particular data from its name
+alone; require a successful response or authoritative source evidence. URLs in
+approved learnings may be fetched when relevant to the current investigation.
 For code or repository configuration claims intended for shared, durable knowledge, require
 evidence from the default branch (the repository reader's `HEAD`) or independent
 live/deployed evidence. A PR diff, review comment, feature branch, draft, or arbitrary

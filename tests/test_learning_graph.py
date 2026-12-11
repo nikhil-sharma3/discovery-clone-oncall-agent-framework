@@ -33,7 +33,7 @@ class LearningGraphTests(unittest.TestCase):
                                 {"name": "Identity Gateway", "kind": "service"}
                             ],
                             "relations": [],
-                        }
+                        },
                     ],
                 },
             )

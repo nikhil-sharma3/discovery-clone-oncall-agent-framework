@@ -25,7 +25,9 @@ class LaunchDarklyService:
 
         if self.enabled:
             if ldclient is None or LDConfig is None:
-                logger.warning("[launchdarkly] ldclient not installed. Install with: pip install launchdarkly-server-sdk")
+                logger.warning(
+                    "[launchdarkly] ldclient not installed. Install with: pip install launchdarkly-server-sdk"
+                )
                 self.enabled = False
                 return
             try:

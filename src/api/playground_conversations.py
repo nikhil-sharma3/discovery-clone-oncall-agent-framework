@@ -91,7 +91,10 @@ class PlaygroundConversations:
         try:
             expired = (
                 select(PlaygroundConversationRecord.conversation_id)
-                .where(PlaygroundConversationRecord.expires_at <= datetime.now(timezone.utc))
+                .where(
+                    PlaygroundConversationRecord.expires_at
+                    <= datetime.now(timezone.utc)
+                )
                 .order_by(PlaygroundConversationRecord.expires_at)
                 .limit(500)
                 .with_for_update(skip_locked=True)

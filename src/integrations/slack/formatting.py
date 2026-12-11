@@ -41,7 +41,9 @@ class SlackFormattingMixin:
         if envelope and envelope["draft"].strip():
             response = envelope["draft"].strip()
         if SlackFormattingMixin._needs_clarification(result):
-            response = result.get("question") or response or "What details can you share?"
+            response = (
+                result.get("question") or response or "What details can you share?"
+            )
         return self._markdown_to_mrkdwn(response)
 
     @staticmethod

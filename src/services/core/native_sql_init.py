@@ -21,12 +21,16 @@ def seed_schema_memory(
     extract_chunk_summary_func,
 ) -> None:
     if not memory_db:
-        logger.warning("[native_sql] Memory DB not initialized, cannot seed schema memory")
+        logger.warning(
+            "[native_sql] Memory DB not initialized, cannot seed schema memory"
+        )
         return
 
     consolidated_memory = schema_context.get_consolidated_memory()
     consolidated_path = os.path.join(schema_context._db_dir, "consolidated_memory.md")
-    checksum_content = f"embedding_provider={config.llm.embedding_model_id}\n\n{consolidated_memory}"
+    checksum_content = (
+        f"embedding_provider={config.llm.embedding_model_id}\n\n{consolidated_memory}"
+    )
 
     if not consolidated_memory.strip():
         logger.info("[native_sql] consolidated memory empty, skipping seeding")
@@ -45,7 +49,9 @@ def seed_schema_memory(
             db_config.key,
         )
 
-        entries = [(chunk, extract_chunk_summary_func(chunk)) for chunk in consolidated_chunks]
+        entries = [
+            (chunk, extract_chunk_summary_func(chunk)) for chunk in consolidated_chunks
+        ]
         memory_db.replace_text_memories_with_type(
             entries=entries,
             context_type="consolidated",

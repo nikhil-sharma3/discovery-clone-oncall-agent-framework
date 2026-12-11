@@ -27,7 +27,9 @@ class HiveSchemaArgs(BaseModel):
 
 
 def create_hive_schema_tools(client: HiveSchemaClient) -> list[ToolDef]:
-    def read_hive_schema(environment: str, query: str = "", start_line: int = 0, max_lines: int = 60) -> str:
+    def read_hive_schema(
+        environment: str, query: str = "", start_line: int = 0, max_lines: int = 60
+    ) -> str:
         try:
             schema = client.get(environment)
         except ValueError as error:
@@ -40,15 +42,27 @@ def create_hive_schema_tools(client: HiveSchemaClient) -> list[ToolDef]:
             "Process cache TTL: 300 seconds. No GraphQL operation was executed.\n"
         )
         if start_line:
-            selected = list(range(start_line - 1, min(len(lines), start_line - 1 + max_lines)))
+            selected = list(
+                range(start_line - 1, min(len(lines), start_line - 1 + max_lines))
+            )
         elif query:
-            matches = [i for i, line in enumerate(lines) if query.casefold() in line.casefold()]
-            selected = sorted({j for i in matches[:12] for j in range(max(0, i - 2), min(len(lines), i + 4))})[:max_lines]
+            matches = [
+                i for i, line in enumerate(lines) if query.casefold() in line.casefold()
+            ]
+            selected = sorted(
+                {
+                    j
+                    for i in matches[:12]
+                    for j in range(max(0, i - 2), min(len(lines), i + 4))
+                }
+            )[:max_lines]
             header += f"Literal matches: {len(matches)}; showing bounded excerpts around up to 12 matches.\n"
         else:
             matches = [i for i, line in enumerate(lines) if "@join__graph(" in line]
             # Include multiline join__graph arguments as well as single-line enums.
-            selected = sorted({j for i in matches for j in range(i, min(len(lines), i + 4))})[:max_lines]
+            selected = sorted(
+                {j for i in matches for j in range(i, min(len(lines), i + 4))}
+            )[:max_lines]
             header += "Subgraph definitions (join__Graph); use a literal query or start_line for targeted reads.\n"
         if not selected:
             return header + (
@@ -67,7 +81,8 @@ def create_hive_schema_tools(client: HiveSchemaClient) -> list[ToolDef]:
         return (
             result
             if len(result) <= 14000
-            else result[:13800] + "\n[Excerpt truncated; narrow the search or request a smaller line range.]"
+            else result[:13800]
+            + "\n[Excerpt truncated; narrow the search or request a smaller line range.]"
         )
 
     return [

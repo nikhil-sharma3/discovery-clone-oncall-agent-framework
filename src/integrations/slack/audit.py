@@ -25,7 +25,10 @@ class SlackAuditMixin:
         if getattr(audit_log, "enabled", True) is False:
             return query_id
         try:
-            total_latency_ms = sum((step.get("latency_ms") or 0) for step in result.get("trace", [])) or None
+            total_latency_ms = (
+                sum((step.get("latency_ms") or 0) for step in result.get("trace", []))
+                or None
+            )
             await asyncio.to_thread(
                 audit_log.record,
                 query_id=query_id,
@@ -55,8 +58,12 @@ class SlackAuditMixin:
         )
 
         try:
-            actual_input_tokens = int(_token_usage(result).get("total_input_tokens", 0) or 0)
-            await asyncio.to_thread(self.services.rate_limiter.record_tokens, actual_input_tokens)
+            actual_input_tokens = int(
+                _token_usage(result).get("total_input_tokens", 0) or 0
+            )
+            await asyncio.to_thread(
+                self.services.rate_limiter.record_tokens, actual_input_tokens
+            )
         except Exception:
             logger.exception("[slack] rate_limiter record failed query_id=%s", query_id)
 

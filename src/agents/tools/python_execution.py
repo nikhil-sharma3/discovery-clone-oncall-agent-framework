@@ -39,7 +39,9 @@ def _current_files(state: dict[str, Any]) -> dict[str, dict[str, Any]]:
         match = _FILE_REF.search(str(attachment.get("reference", "")))
         if match and match.group(1) in store:
             content = store[match.group(1)]
-            name = str(attachment.get("filename", content.get("filename", "attachment.bin")))
+            name = str(
+                attachment.get("filename", content.get("filename", "attachment.bin"))
+            )
             files[name] = content
     for content in store.values():
         name = str(content.get("filename", ""))
@@ -92,8 +94,7 @@ def _invoke_worker(endpoint: str, code: str, inputs: dict[str, str]) -> str:
         payload = response.json()
     except requests.RequestException as exc:
         return (
-            "Error: Isolated Python worker is unavailable: "
-            f"{exc.__class__.__name__}."
+            f"Error: Isolated Python worker is unavailable: {exc.__class__.__name__}."
         )
     except ValueError:
         return "Error: Isolated Python worker returned an unreadable response."
@@ -131,8 +132,15 @@ def create_python_execution_tools() -> list[ToolDef]:
             func=run_python,
             args_schema=RunPythonInput,
             agent_roles=[
-                "core", "pcomp", "gql_router", "layout_service", "auth_services",
-                "deployment", "launchdarkly", "atlassian", "coralogix",
+                "core",
+                "pcomp",
+                "gql_router",
+                "layout_service",
+                "auth_services",
+                "deployment",
+                "launchdarkly",
+                "atlassian",
+                "coralogix",
             ],
         )
     ]

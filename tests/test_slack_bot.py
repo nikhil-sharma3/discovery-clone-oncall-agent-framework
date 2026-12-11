@@ -14,7 +14,9 @@ def client(denied_channels=None):
     bot = SlackClient.__new__(SlackClient)
     bot.slack_cfg = SlackConfig("test-app", "test-bot", denied_channels or [])
     bot.services = SimpleNamespace(
-        rate_limiter=SimpleNamespace(get_current_usage=Mock(return_value={"is_at_limit": False})),
+        rate_limiter=SimpleNamespace(
+            get_current_usage=Mock(return_value={"is_at_limit": False})
+        ),
     )
     bot._seen_messages = OrderedDict()
     bot._get_bot_user_id = AsyncMock(return_value="UBOT")
@@ -62,7 +64,11 @@ class SlackBotTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_bot_mention_routes_once_and_preserves_other_people(self):
         bot = client()
-        await bot._handle_event(SimpleNamespace(payload={"event": mention("<@UBOT> ask <@UBOB> about PComp")}))
+        await bot._handle_event(
+            SimpleNamespace(
+                payload={"event": mention("<@UBOT> ask <@UBOB> about PComp")}
+            )
+        )
         bot._process_user_query.assert_awaited_once()
         args = bot._process_user_query.call_args.kwargs
         self.assertEqual(args["query"], "ask <@UBOB> about PComp")
@@ -73,7 +79,9 @@ class SlackBotTests(unittest.IsolatedAsyncioTestCase):
         bot = client()
         await bot._handle_app_mention(mention(user="UBOT_OTHER", bot_id="BOTHER"))
         bot._process_user_query.assert_awaited_once()
-        self.assertEqual(bot._process_user_query.call_args.kwargs["user_id"], "UBOT_OTHER")
+        self.assertEqual(
+            bot._process_user_query.call_args.kwargs["user_id"], "UBOT_OTHER"
+        )
 
     async def test_repeated_bot_request_in_one_thread_is_processed_only_once(self):
         bot = client()
@@ -173,7 +181,9 @@ class SlackBotTests(unittest.IsolatedAsyncioTestCase):
         bot._process_user_query.assert_awaited_once()
         self.assertTrue(bot._process_user_query.call_args.kwargs["show_context_status"])
         bot._handle_interactive = AsyncMock()
-        await bot._handle(SimpleNamespace(type="interactive", payload={}, envelope_id="envelope"))
+        await bot._handle(
+            SimpleNamespace(type="interactive", payload={}, envelope_id="envelope")
+        )
         bot._handle_interactive.assert_awaited_once()
 
     async def test_full_mention_to_thread_reply_pipeline_uses_shared_agent(self):
@@ -191,7 +201,11 @@ class SlackBotTests(unittest.IsolatedAsyncioTestCase):
         )
         bot._webclient = SimpleNamespace(
             conversations_replies=Mock(
-                return_value={"messages": [{"ts": "99", "user": "UALICE", "text": "Original auth issue"}]}
+                return_value={
+                    "messages": [
+                        {"ts": "99", "user": "UALICE", "text": "Original auth issue"}
+                    ]
+                }
             ),
             chat_postMessage=Mock(return_value={"ok": True}),
         )
@@ -199,7 +213,9 @@ class SlackBotTests(unittest.IsolatedAsyncioTestCase):
         bot._resolve_user_display = AsyncMock(return_value="Alice")
         bot._record_audit_and_tokens = AsyncMock(return_value="query-id")
         bot._post_feedback_prompt = AsyncMock()
-        await bot._handle_app_mention(mention("<@UBOT> Please investigate", thread_ts="99"))
+        await bot._handle_app_mention(
+            mention("<@UBOT> Please investigate", thread_ts="99")
+        )
         bot.agent.process_query.assert_called_once()
         query = bot.agent.process_query.call_args.args[0]
         self.assertIn("Original auth issue", query)
@@ -244,7 +260,9 @@ class SlackBotTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_dedup_window_expires_without_an_unbounded_cache(self):
         bot = client()
-        with patch("src.integrations.slack.events.time.monotonic", side_effect=[0, 10, 601]):
+        with patch(
+            "src.integrations.slack.events.time.monotonic", side_effect=[0, 10, 601]
+        ):
             self.assertTrue(bot._claim_message("C", "1"))
             self.assertFalse(bot._claim_message("C", "1"))
             self.assertTrue(bot._claim_message("C", "1"))

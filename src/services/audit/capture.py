@@ -49,7 +49,15 @@ def compact_tool_calls(
     for index, call in selected:
         entry = {
             key: call[key]
-            for key in ("tool", "task_id", "delegate_role", "duration_ms", "internal", "dedup", "original_output_chars")
+            for key in (
+                "tool",
+                "task_id",
+                "delegate_role",
+                "duration_ms",
+                "internal",
+                "dedup",
+                "original_output_chars",
+            )
             if key in call
         }
         is_failure = index in failed_indices

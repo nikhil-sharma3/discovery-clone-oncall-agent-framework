@@ -12,7 +12,8 @@ class RepositoryEvidence(unittest.TestCase):
         self.ctx = AgentRunContext()
         self.token = current_request_context.set(self.ctx)
         self.github = Mock(
-            return_value="successfully downloaded text file (SHA: abc123)\n" + "\n".join(f"line {i}" for i in range(1, 301))
+            return_value="successfully downloaded text file (SHA: abc123)\n"
+            + "\n".join(f"line {i}" for i in range(1, 301))
         )
         self.grep = Mock(return_value="Results truncated. Found 20 matches")
         self.search = Mock(return_value='[{"path":"app/config.go"}]')
@@ -20,7 +21,9 @@ class RepositoryEvidence(unittest.TestCase):
             t.name: t
             for t in create_repository_tools(
                 [
-                    SimpleNamespace(name="github_get_file_contents", invoke=self.github),
+                    SimpleNamespace(
+                        name="github_get_file_contents", invoke=self.github
+                    ),
                     SimpleNamespace(name="sourcebot_grep", invoke=self.grep),
                     SimpleNamespace(name="github_search_code", invoke=self.search),
                 ]
@@ -32,17 +35,30 @@ class RepositoryEvidence(unittest.TestCase):
 
     def read(self, **kwargs):
         return self.tools["repository_read_files"].invoke(
-            {"files": [{"repo": "um-token-validator", "path": "app/config.go", **kwargs}]}
+            {
+                "files": [
+                    {"repo": "um-token-validator", "path": "app/config.go", **kwargs}
+                ]
+            }
         )
 
     def test_default_schema_selection_uses_cache_aware_tools(self):
-        names = list(self.tools) + ["github_get_file_contents", "github_search_code", "sourcebot_read_file", "sourcebot_grep"]
-        selected = select_mcp_tool_names("Enable proxy state enrichment for new platform", names)
+        names = list(self.tools) + [
+            "github_get_file_contents",
+            "github_search_code",
+            "sourcebot_read_file",
+            "sourcebot_grep",
+        ]
+        selected = select_mcp_tool_names(
+            "Enable proxy state enrichment for new platform", names
+        )
         self.assertIn("repository_search", selected)
         self.assertIn("repository_read_files", selected)
         self.assertNotIn("sourcebot_read_file", selected)
         self.assertNotIn("github_get_file_contents", selected)
-        self.assertEqual(selected, select_mcp_tool_names("Use sourcebot_read_file", names))
+        self.assertEqual(
+            selected, select_mcp_tool_names("Use sourcebot_read_file", names)
+        )
 
     def test_overlapping_ranges_and_pattern_share_one_github_download(self):
         self.assertIn("10: line 10", self.read(start_line=10, end_line=30))
@@ -82,22 +98,32 @@ class RepositoryEvidence(unittest.TestCase):
         self.grep.assert_not_called()
 
     def test_incomplete_github_search_with_paths_does_not_fall_back(self):
-        self.search.return_value = '{"incomplete_results":true,"items":[{"path":"app/config.go"}]}'
-        output = self.tools["repository_search"].invoke({"repo": "um-token-validator", "query": "enabled_platforms"})
+        self.search.return_value = (
+            '{"incomplete_results":true,"items":[{"path":"app/config.go"}]}'
+        )
+        output = self.tools["repository_search"].invoke(
+            {"repo": "um-token-validator", "query": "enabled_platforms"}
+        )
         self.assertIn("identified files", output)
         self.grep.assert_not_called()
 
     def test_search_uses_cached_current_code_before_remote_search(self):
         self.read()
-        output = self.tools["repository_search"].invoke({"repo": "um-token-validator", "query": "line 90"})
+        output = self.tools["repository_search"].invoke(
+            {"repo": "um-token-validator", "query": "line 90"}
+        )
         self.assertIn("zero new provider calls", output)
         self.grep.assert_not_called()
         self.search.assert_not_called()
 
     def test_empty_github_search_uses_sourcebot_afterwards(self):
         order = []
-        self.search.side_effect = lambda args: order.append("github") or '{"items":[],"total_count":0}'
-        self.grep.side_effect = lambda args: order.append("sourcebot") or "Found 1 match in wiki/configuration.md"
+        self.search.side_effect = lambda args: (
+            order.append("github") or '{"items":[],"total_count":0}'
+        )
+        self.grep.side_effect = lambda args: (
+            order.append("sourcebot") or "Found 1 match in wiki/configuration.md"
+        )
         output = self.tools["repository_search"].invoke(
             {"repo": "um-token-validator", "query": "enabled_platforms", "path": "wiki"}
         )
@@ -109,7 +135,9 @@ class RepositoryEvidence(unittest.TestCase):
         self.search.return_value = "MCP tool reported an error: unavailable"
         args = {"repo": "um-token-validator", "query": "enabled_platforms", "path": "."}
         first = self.tools["repository_search"].invoke(args)
-        token = current_request_context.set(AgentRunContext(request_state=self.ctx.request_state))
+        token = current_request_context.set(
+            AgentRunContext(request_state=self.ctx.request_state)
+        )
         try:
             second = self.tools["repository_search"].invoke({**args, "path": "./"})
         finally:
@@ -122,7 +150,9 @@ class RepositoryEvidence(unittest.TestCase):
 
     def test_root_path_does_not_hide_cached_files(self):
         self.read()
-        output = self.tools["repository_search"].invoke({"repo": "um-token-validator", "query": "line 90", "path": "."})
+        output = self.tools["repository_search"].invoke(
+            {"repo": "um-token-validator", "query": "line 90", "path": "."}
+        )
         self.assertIn("zero new provider calls", output)
         self.search.assert_not_called()
         self.grep.assert_not_called()
@@ -133,19 +163,27 @@ class RepositoryEvidence(unittest.TestCase):
             t.name: t
             for t in create_repository_tools(
                 [
-                    SimpleNamespace(name="github_get_file_contents", invoke=self.github),
+                    SimpleNamespace(
+                        name="github_get_file_contents", invoke=self.github
+                    ),
                     SimpleNamespace(name="github_search_code", invoke=self.search),
                 ]
             )
         }
-        output = tools["repository_search"].invoke({"repo": "um-token-validator", "query": "missing"})
+        output = tools["repository_search"].invoke(
+            {"repo": "um-token-validator", "query": "missing"}
+        )
         self.assertIn("No Sourcebot fallback is configured", output)
         self.search.assert_called_once()
 
     def test_new_cached_evidence_takes_precedence_over_old_index_result(self):
-        self.tools["repository_search"].invoke({"repo": "um-token-validator", "query": "line 90"})
+        self.tools["repository_search"].invoke(
+            {"repo": "um-token-validator", "query": "line 90"}
+        )
         self.read()
-        output = self.tools["repository_search"].invoke({"repo": "um-token-validator", "query": "line 90"})
+        output = self.tools["repository_search"].invoke(
+            {"repo": "um-token-validator", "query": "line 90"}
+        )
         self.assertIn("zero new provider calls", output)
         self.search.assert_called_once()
 
@@ -159,7 +197,10 @@ class RepositoryEvidence(unittest.TestCase):
         self.github.return_value = "MCP tool reported an error. File not found"
         for _ in range(2):
             result = self.tools["repository_wiki_context"].invoke(
-                {"repo": "um-token-validator", "task": "Explain enrichment architecture"}
+                {
+                    "repo": "um-token-validator",
+                    "task": "Explain enrichment architecture",
+                }
             )
             self.assertIn("skipped", result)
         self.github.assert_called_once()
@@ -170,8 +211,17 @@ class RepositoryEvidence(unittest.TestCase):
         output = self.tools["repository_read_files"].invoke(
             {
                 "files": [
-                    {"repo": "um-token-validator", "path": "app/config.go", "pattern": "line 90"},
-                    {"repo": "seceng-gateway-enrich-service", "path": "wiki/README.md", "start_line": 1, "end_line": 20},
+                    {
+                        "repo": "um-token-validator",
+                        "path": "app/config.go",
+                        "pattern": "line 90",
+                    },
+                    {
+                        "repo": "seceng-gateway-enrich-service",
+                        "path": "wiki/README.md",
+                        "start_line": 1,
+                        "end_line": 20,
+                    },
                 ]
             }
         )

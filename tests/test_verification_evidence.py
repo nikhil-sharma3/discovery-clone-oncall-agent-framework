@@ -11,7 +11,9 @@ def excerpt(path, start, end, marker="", sha="abc"):
         f"Repo: hotstar/service\nPath: {path}\nRef: HEAD; file SHA: {sha}; cached: True\n"
         f"URL: https://github.com/hotstar/service/blob/HEAD/{path}\n"
         "File has 1000 lines, fully cached for this investigation.\n"
-        + "\n".join(f"{n}: {marker if n == end else 'source'}" for n in range(start, end + 1))
+        + "\n".join(
+            f"{n}: {marker if n == end else 'source'}" for n in range(start, end + 1)
+        )
     )
 
 
@@ -23,7 +25,9 @@ class VerificationEvidenceTests(unittest.TestCase):
             {"tool": "repository_read_files", "output": first + "\n\n---\n\n" + last},
             {
                 "tool": "repository_read_files",
-                "output": excerpt("last.go", 90, 110, "later fact").replace("100: source", "100: last fact"),
+                "output": excerpt("last.go", 90, 110, "later fact").replace(
+                    "100: source", "100: last fact"
+                ),
             },
         ]
         result = format_evidence(calls)
@@ -34,10 +38,23 @@ class VerificationEvidenceTests(unittest.TestCase):
 
     def test_old_source_is_retained_and_different_revisions_are_not_combined(self):
         calls = [
-            {"tool": "repository_read_files", "output": excerpt("old.go", 1, 3, "old source", "old")},
-            {"tool": "repository_read_files", "output": excerpt("old.go", 1, 3, "new source", "new")},
+            {
+                "tool": "repository_read_files",
+                "output": excerpt("old.go", 1, 3, "old source", "old"),
+            },
+            {
+                "tool": "repository_read_files",
+                "output": excerpt("old.go", 1, 3, "new source", "new"),
+            },
         ]
-        calls += [{"tool": "repository_search", "input": {"query": str(i)}, "output": "metadata"} for i in range(30)]
+        calls += [
+            {
+                "tool": "repository_search",
+                "input": {"query": str(i)},
+                "output": "metadata",
+            }
+            for i in range(30)
+        ]
         result = format_evidence(calls)
         self.assertIn("old source", result)
         self.assertIn("new source", result)
@@ -47,9 +64,21 @@ class VerificationEvidenceTests(unittest.TestCase):
         verifier = VerificationAgent.__new__(VerificationAgent)
         verifier._maximum = 3
         ctx = AgentContext(query="How does this work?", agent_role="auth_services")
-        rejected = {"is_correct": False, "issues": ["Clarify existing fact"], "next_investigations": [], "summary": "Clarify"}
-        accepted = {"is_correct": True, "issues": [], "next_investigations": [], "summary": "Corrected"}
-        with patch.object(verifier, "_run_critic", side_effect=[rejected, accepted]) as critic:
+        rejected = {
+            "is_correct": False,
+            "issues": ["Clarify existing fact"],
+            "next_investigations": [],
+            "summary": "Clarify",
+        }
+        accepted = {
+            "is_correct": True,
+            "issues": [],
+            "next_investigations": [],
+            "summary": "Corrected",
+        }
+        with patch.object(
+            verifier, "_run_critic", side_effect=[rejected, accepted]
+        ) as critic:
             self.assertIsNone(verifier.verify(ctx, "initial"))
             self.assertTrue(ctx.verifications[-1]["correction_only"])
             self.assertEqual(verifier.verify(ctx, "corrected"), "corrected")

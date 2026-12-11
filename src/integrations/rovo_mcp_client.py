@@ -11,7 +11,11 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 
 from src.config import RovoMcpConfig
-from src.integrations.read_only_mcp_client import _render_result, _resolve_linked_resources, is_read_only_tool_name
+from src.integrations.read_only_mcp_client import (
+    _render_result,
+    _resolve_linked_resources,
+    is_read_only_tool_name,
+)
 from src.integrations.rovo_mcp_payload import extract_cloud_uuid, extract_text
 from src.llm.async_runner import run_async
 from src.llm.run_context import current_request_context
@@ -78,11 +82,15 @@ class RovoMcpClient:
             for remote_name, tool in server_tools.items():
                 if remote_name in reserved:
                     continue
-                if is_read_only_tool_name(remote_name, server, getattr(tool, "annotations", None)):
+                if is_read_only_tool_name(
+                    remote_name, server, getattr(tool, "annotations", None)
+                ):
                     discovered[(server, remote_name)] = tool
         return discovered
 
-    def call_discovered_tool(self, server: str, remote_name: str, arguments: dict[str, Any]) -> str:
+    def call_discovered_tool(
+        self, server: str, remote_name: str, arguments: dict[str, Any]
+    ) -> str:
         if (server, remote_name) not in self.discovered_read_tools:
             return f"Error: Rovo MCP tool {remote_name!r} is not an approved read-only tool"
         result_server, text, error = run_async(
@@ -100,8 +108,7 @@ class RovoMcpClient:
             return (
                 text[:_MAX_DISCOVERED_RESULT_CHARS]
                 + "\n[Atlassian MCP result shortened at 30000 characters; use focused issue/page reads "
-                "or tool pagination for more.]"
-                + "".join(refs)
+                "or tool pagination for more.]" + "".join(refs)
             )
         return text + "".join(refs)
 
@@ -125,7 +132,9 @@ class RovoMcpClient:
                 if not event.is_set():
                     logger.error("[rovo_mcp] %s connection timed out", server)
 
-    async def _manage_server(self, server: str, base_url: str, api_key: str, ready: asyncio.Event) -> None:
+    async def _manage_server(
+        self, server: str, base_url: str, api_key: str, ready: asyncio.Event
+    ) -> None:
         try:
             async with streamablehttp_client(
                 url=base_url,
@@ -145,7 +154,9 @@ class RovoMcpClient:
                     mcp_connection("rovo_" + server, True, len(available_tools))
                     self._servers[server] = session
                     self._tools[server] = capabilities
-                    self._available_tools[server] = {tool.name: tool for tool in available_tools}
+                    self._available_tools[server] = {
+                        tool.name: tool for tool in available_tools
+                    }
 
                     logger.info(
                         "[rovo_mcp] %s connected capabilities=%s",
@@ -168,7 +179,9 @@ class RovoMcpClient:
     async def _resolve_cloud_uuid(self, server: str) -> None:
         try:
             session = self._servers[server]
-            result = await call_mcp(session, self._tools[server]["resources"], {}, provider="rovo_" + server)
+            result = await call_mcp(
+                session, self._tools[server]["resources"], {}, provider="rovo_" + server
+            )
             cloud_uuid = extract_cloud_uuid(extract_text(result), site=_DEFAULT_SITE)
             if cloud_uuid:
                 self._cloud_uuid = cloud_uuid
@@ -177,7 +190,11 @@ class RovoMcpClient:
             logger.warning("[rovo_mcp] could not resolve cloud UUID: %s", exc)
 
     def search_atlassian(self, query: str) -> RovoResult:
-        servers = [server for server in (SERVER_JIRA, SERVER_CONFLUENCE) if "search" in self._tools.get(server, {})]
+        servers = [
+            server
+            for server in (SERVER_JIRA, SERVER_CONFLUENCE)
+            if "search" in self._tools.get(server, {})
+        ]
         primary = self._run_capability(
             "search",
             {"query": query},
@@ -210,7 +227,9 @@ class RovoMcpClient:
         )
 
     def search_confluence(self, cql: str) -> RovoResult:
-        return self._run_capability("confluence", {"cql": cql, "limit": 20}, server=SERVER_CONFLUENCE)
+        return self._run_capability(
+            "confluence", {"cql": cql, "limit": 20}, server=SERVER_CONFLUENCE
+        )
 
     def fetch_confluence(self, page_id: str) -> RovoResult:
         page_id = str(page_id).strip()
@@ -232,7 +251,9 @@ class RovoMcpClient:
     ) -> RovoResult:
         if self._closed:
             return RovoResult(errors={"rovo": "client is closed"})
-        return run_async(self._call_capability(capability, args, server=server, label=label))
+        return run_async(
+            self._call_capability(capability, args, server=server, label=label)
+        )
 
     async def _call_capability(
         self,
@@ -244,40 +265,62 @@ class RovoMcpClient:
     ) -> RovoResult:
         servers = {server: self._tools.get(server, {})} if server else self._tools
         args = {"cloudId": self.cloud_id, **args}
-        requests = {name: (tools[capability], args) for name, tools in servers.items() if capability in tools}
+        requests = {
+            name: (tools[capability], args)
+            for name, tools in servers.items()
+            if capability in tools
+        }
         if not requests:
-            return RovoResult(errors={server or "rovo": f"{label or capability} is unavailable"})
+            return RovoResult(
+                errors={server or "rovo": f"{label or capability} is unavailable"}
+            )
         return await self._call_many(requests)
 
-    async def _call_many(self, requests: dict[str, tuple[str, dict[str, Any]]]) -> RovoResult:
+    async def _call_many(
+        self, requests: dict[str, tuple[str, dict[str, Any]]]
+    ) -> RovoResult:
         results = await asyncio.gather(
-            *(self._call_tool(server, tool_name, args) for server, (tool_name, args) in requests.items())
+            *(
+                self._call_tool(server, tool_name, args)
+                for server, (tool_name, args) in requests.items()
+            )
         )
         return RovoResult(
             sources={server: text for server, text, _ in results if text},
             errors={server: error for server, _, error in results if error},
         )
 
-    async def _call_tool(self, server: str, tool_name: str, args: dict[str, Any]) -> tuple[str, str, str]:
+    async def _call_tool(
+        self, server: str, tool_name: str, args: dict[str, Any]
+    ) -> tuple[str, str, str]:
         session = self._servers.get(server)
         if session is None:
             return server, "", "session is unavailable"
 
         try:
             result = await asyncio.wait_for(
-                call_mcp(session, tool_name, args, provider="rovo_" + server, timeout=_CALL_TIMEOUT_SECONDS - 1),
+                call_mcp(
+                    session,
+                    tool_name,
+                    args,
+                    provider="rovo_" + server,
+                    timeout=_CALL_TIMEOUT_SECONDS - 1,
+                ),
                 timeout=_CALL_TIMEOUT_SECONDS,
             )
             context = current_request_context.get(None)
             content_store = (
                 context.request_state.setdefault("_mcp_content_outputs", {})
-                if context is not None else None
+                if context is not None
+                else None
             )
             result = await _resolve_linked_resources(session, result)
             text = _render_result(result, content_store=content_store).strip()
             return (server, text, "" if text else "empty response")
         except Exception as exc:
-            logger.warning("[rovo_mcp] %s call failed tool=%s: %s", server, tool_name, exc)
+            logger.warning(
+                "[rovo_mcp] %s call failed tool=%s: %s", server, tool_name, exc
+            )
             return server, "", f"{type(exc).__name__}: request failed"
 
     def close(self) -> None:

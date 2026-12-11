@@ -45,7 +45,11 @@ def configure_logging() -> None:
     )
     logging.getLogger().setLevel(getattr(logging, log_level))
     for handler in logging.getLogger().handlers:
-        handler.setFormatter(BoundedFormatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s"))
+        handler.setFormatter(
+            BoundedFormatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+        )
 
     for name in _QUIET_LOGGERS:
-        logging.getLogger(name).setLevel(logging.ERROR if name == "werkzeug" else logging.WARNING)
+        logging.getLogger(name).setLevel(
+            logging.ERROR if name == "werkzeug" else logging.WARNING
+        )

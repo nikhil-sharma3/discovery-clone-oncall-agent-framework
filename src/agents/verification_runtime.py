@@ -12,7 +12,9 @@ class VerificationVerdict(BaseModel):
 
     is_correct: bool = False
     confidence: float | None = Field(default=None, ge=0, le=1)
-    status: Literal["continue", "complete", "blocked", "needs_clarification"] | None = None
+    status: Literal["continue", "complete", "blocked", "needs_clarification"] | None = (
+        None
+    )
     blocker: str = ""
     issues: list[str] = Field(default_factory=list)
     next_investigations: list[str] = Field(default_factory=list)
@@ -26,8 +28,12 @@ class VerificationVerdict(BaseModel):
         return cleaned[:2] if info.field_name == "next_investigations" else cleaned
 
 
-def accepted_verdict(summary: str, *, confidence: float | None = None) -> dict[str, Any]:
-    verdict = VerificationVerdict(is_correct=True, status="complete", confidence=confidence, summary=summary)
+def accepted_verdict(
+    summary: str, *, confidence: float | None = None
+) -> dict[str, Any]:
+    verdict = VerificationVerdict(
+        is_correct=True, status="complete", confidence=confidence, summary=summary
+    )
     return verdict.model_dump(exclude_none=True)
 
 
@@ -38,7 +44,9 @@ def parse_verdict(text: str) -> dict[str, Any]:
             continue
         try:
             value, _ = decoder.raw_decode(text[index:])
-            return VerificationVerdict.model_validate(value).model_dump(exclude_none=True)
+            return VerificationVerdict.model_validate(value).model_dump(
+                exclude_none=True
+            )
         except (json.JSONDecodeError, ValueError):
             continue
     return {
@@ -56,10 +64,17 @@ def _repository_evidence(tool_calls: list[dict], budget: int = 64_000) -> str:
     files: dict[tuple[str, str, str], dict] = {}
     other = []
     for call in tool_calls:
-        if call.get("tool") != "repository_read_files" or call.get("dedup") or call.get("internal"):
+        if (
+            call.get("tool") != "repository_read_files"
+            or call.get("dedup")
+            or call.get("internal")
+        ):
             continue
         for block in str(call.get("output", "")).split("\n\n---\n\n"):
-            match = re.match(r"Repo: ([^\n]+)\nPath: ([^\n]+)\nRef: ([^\n;]+); file SHA: ([^;\n]*)", block)
+            match = re.match(
+                r"Repo: ([^\n]+)\nPath: ([^\n]+)\nRef: ([^\n;]+); file SHA: ([^;\n]*)",
+                block,
+            )
             lines = re.findall(r"^(\d+): ?(.*)$", block, re.MULTILINE)
             if not match or not lines:
                 other.append(block[:1200])
@@ -79,7 +94,9 @@ def _repository_evidence(tool_calls: list[dict], budget: int = 64_000) -> str:
         previous = None
         for number, text in sorted(item["lines"].items()):
             if previous is not None and number != previous + 1:
-                numbered.append("… [non-contiguous excerpts; intervening lines not read] …")
+                numbered.append(
+                    "… [non-contiguous excerpts; intervening lines not read] …"
+                )
             numbered.append(f"{number}: {text}")
             previous = number
         section = header + "\n".join(numbered)
@@ -113,8 +130,14 @@ def format_evidence(tool_calls: list[dict]) -> str:  # noqa: C901
         if identity in seen:
             continue
         seen.add(identity)
-        group = str(args.get("repo") or args.get("repository") or call.get("tool", "unknown"))
-        group = group.removeprefix("https://").removeprefix("github.com/").removeprefix("hotstar/")
+        group = str(
+            args.get("repo") or args.get("repository") or call.get("tool", "unknown")
+        )
+        group = (
+            group.removeprefix("https://")
+            .removeprefix("github.com/")
+            .removeprefix("hotstar/")
+        )
         groups.setdefault(group, []).append(call)
     selected = []
     for index in range(12):
@@ -128,14 +151,19 @@ def format_evidence(tool_calls: list[dict]) -> str:  # noqa: C901
         for call in calls:
             if (
                 call not in selected
-                and compact_harness_evidence(str(call.get("tool", "")), call.get("output", "")) is not None
+                and compact_harness_evidence(
+                    str(call.get("tool", "")), call.get("output", "")
+                )
+                is not None
             ):
                 selected.append(call)
     repository_evidence = _repository_evidence(tool_calls)
     summaries = [repository_evidence] if repository_evidence else []
     for call in selected:
         output = str(call.get("output", ""))
-        harness_facts = compact_harness_evidence(str(call.get("tool", "")), call.get("output", ""))
+        harness_facts = compact_harness_evidence(
+            str(call.get("tool", "")), call.get("output", "")
+        )
         if harness_facts is not None:
             output = harness_facts
         elif str(call.get("tool", "")).startswith("ld_"):
@@ -144,7 +172,11 @@ def format_evidence(tool_calls: list[dict]) -> str:  # noqa: C901
             try:
                 snapshot = json.loads(output)
                 output = json.dumps(
-                    {key: value for key, value in snapshot.items() if key not in {"scope", "source", "cache_ttl_seconds"}},
+                    {
+                        key: value
+                        for key, value in snapshot.items()
+                        if key not in {"scope", "source", "cache_ttl_seconds"}
+                    },
                     ensure_ascii=False,
                 )
             except (ValueError, AttributeError):
@@ -152,5 +184,7 @@ def format_evidence(tool_calls: list[dict]) -> str:  # noqa: C901
         elif len(output) > 1_200:
             output = output[:650] + "\n… [middle omitted] …\n" + output[-500:]
         tool_input = json.dumps(call.get("input", {}), ensure_ascii=False, default=str)
-        summaries.append(f"Tool: {call.get('tool', '?')}\nInput: {tool_input[:300]}\nOutput:\n{output}")
+        summaries.append(
+            f"Tool: {call.get('tool', '?')}\nInput: {tool_input[:300]}\nOutput:\n{output}"
+        )
     return "\n\n---\n\n".join(summaries) or "No tools were called."

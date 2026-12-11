@@ -14,7 +14,9 @@ CPU_SECONDS = 120
 
 def _apply_limits() -> None:
     resource.setrlimit(resource.RLIMIT_CPU, (CPU_SECONDS, CPU_SECONDS + 1))
-    resource.setrlimit(resource.RLIMIT_AS, (2 * 1024 * 1024 * 1024, 2 * 1024 * 1024 * 1024))
+    resource.setrlimit(
+        resource.RLIMIT_AS, (2 * 1024 * 1024 * 1024, 2 * 1024 * 1024 * 1024)
+    )
     resource.setrlimit(resource.RLIMIT_FSIZE, (2 * 1024 * 1024, 2 * 1024 * 1024))
     resource.setrlimit(resource.RLIMIT_NOFILE, (64, 64))
     resource.setrlimit(resource.RLIMIT_NPROC, (32, 32))
@@ -43,8 +45,12 @@ def _apply_limits() -> None:
         raise RuntimeError("Unsupported architecture for network syscall isolation")
 
     class SockFilter(ctypes.Structure):
-        _fields_ = [("code", ctypes.c_ushort), ("jt", ctypes.c_ubyte),
-                    ("jf", ctypes.c_ubyte), ("k", ctypes.c_uint32)]
+        _fields_ = [
+            ("code", ctypes.c_ushort),
+            ("jt", ctypes.c_ubyte),
+            ("jf", ctypes.c_ubyte),
+            ("k", ctypes.c_uint32),
+        ]
 
     class SockFprog(ctypes.Structure):
         _fields_ = [("len", ctypes.c_ushort), ("filter", ctypes.POINTER(SockFilter))]
@@ -58,10 +64,12 @@ def _apply_limits() -> None:
         SockFilter(0x20, 0, 0, 0),  # seccomp_data.nr
     ]
     if platform.machine().lower() == "x86_64":
-        instructions.extend([
-            SockFilter(0x45, 0, 1, 0x40000000),  # BPF_JSET x32 syscall bit
-            SockFilter(0x06, 0, 0, 0x00050000 | 1),  # SECCOMP_RET_ERRNO | EPERM
-        ])
+        instructions.extend(
+            [
+                SockFilter(0x45, 0, 1, 0x40000000),  # BPF_JSET x32 syscall bit
+                SockFilter(0x06, 0, 0, 0x00050000 | 1),  # SECCOMP_RET_ERRNO | EPERM
+            ]
+        )
     for number in syscall_numbers:
         instructions.append(SockFilter(0x15, 0, 1, number))
         instructions.append(SockFilter(0x06, 0, 0, 0x00050000 | 1))

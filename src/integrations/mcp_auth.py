@@ -11,7 +11,8 @@ _AUTH = re.compile(
     re.I,
 )
 _CHALLENGE = re.compile(
-    r"^(?:auth(?:entication)?[_ -](?:required|failed)|unauthori[sz]ed|unauthenticated|error:|mcp tool reported an error)", re.I
+    r"^(?:auth(?:entication)?[_ -](?:required|failed)|unauthori[sz]ed|unauthenticated|error:|mcp tool reported an error)",
+    re.I,
 )
 _URL = re.compile(r"https?://[^\s<>\"'`]+", re.I)
 _LOGIN_URL = re.compile(r"auth|login|sign.?in|oauth|connect|sso|session|flow=", re.I)
@@ -45,7 +46,11 @@ def _login_urls(messages):
         for match in _URL.finditer(message):
             url = match.group()
             # Remove only the Markdown wrapper, never the URL's # fragment.
-            if match.start() and message[match.start() - 1] == "(" and url.endswith(")"):
+            if (
+                match.start()
+                and message[match.start() - 1] == "("
+                and url.endswith(")")
+            ):
                 url = url[:-1]
             if match.start() and message[match.start() - 1] == "<":
                 url = url.split("|", 1)[0]
@@ -55,7 +60,9 @@ def _login_urls(messages):
                     parts.hostname
                     and parts.username is None
                     and parts.password is None
-                    and _LOGIN_URL.search(parts.hostname + parts.path + "?" + parts.query)
+                    and _LOGIN_URL.search(
+                        parts.hostname + parts.path + "?" + parts.query
+                    )
                     and url not in urls
                 ):
                     urls.append(url)
@@ -75,7 +82,8 @@ def _declared_challenge(value):
     if not isinstance(value, dict):
         return False
     return any(
-        isinstance(value.get(key), str) and bool(_AUTH.search(value[key])) for key in ("error", "error_code", "code", "status")
+        isinstance(value.get(key), str) and bool(_AUTH.search(value[key]))
+        for key in ("error", "error_code", "code", "status")
     ) or _declared_challenge(value.get("error"))
 
 
@@ -87,7 +95,9 @@ def capture_authentication_failure(provider, result, *, state=None):
     else:
         payload = [getattr(item, "text", "") for item in getattr(result, "content", [])]
         payload.append(getattr(result, "structuredContent", None))
-        failed = bool(getattr(result, "isError", False)) or any(_declared_challenge(item) for item in payload)
+        failed = bool(getattr(result, "isError", False)) or any(
+            _declared_challenge(item) for item in payload
+        )
     messages = list(_strings(payload))
     text = "\n".join(messages)
     if not failed or not _AUTH.search(text):
@@ -109,7 +119,10 @@ def capture_authentication_failure(provider, result, *, state=None):
 
 
 def authentication_notes(state):
-    return [{"provider": provider, "urls": list(urls)} for provider, urls in state.get(_KEY, {}).items()]
+    return [
+        {"provider": provider, "urls": list(urls)}
+        for provider, urls in state.get(_KEY, {}).items()
+    ]
 
 
 def append_authentication_note(response, notes):
@@ -119,7 +132,12 @@ def append_authentication_note(response, notes):
     for note in notes:
         provider = note["provider"].replace("_", " ").title()
         if note["urls"]:
-            lines.extend(f"- **{provider}**: [Authenticate {provider}](<{url}>)" for url in note["urls"])
+            lines.extend(
+                f"- **{provider}**: [Authenticate {provider}](<{url}>)"
+                for url in note["urls"]
+            )
         else:
-            lines.append(f"- **{provider}**: the MCP did not return a login URL. Reconnect this integration and retry.")
+            lines.append(
+                f"- **{provider}**: the MCP did not return a login URL. Reconnect this integration and retry."
+            )
     return "\n".join(lines)

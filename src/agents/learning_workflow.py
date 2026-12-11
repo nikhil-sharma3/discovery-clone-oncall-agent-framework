@@ -170,7 +170,7 @@ def _redact_learning_value(value: Any) -> Any:
         cleaned = {}
         for key, item in value.items():
             if re.search(
-                r"(?i)(password|secret|credential|authorization|api[_-]?key|access[_-]?token)",
+                r"(?i)(password|passwd|secret|credential|authorization|cookie|api[_-]?key|[a-z0-9_-]*token|signature|\bsig\b|jwt|session|auth|state|code)",
                 str(key),
             ):
                 continue
@@ -185,12 +185,12 @@ def _redact_learning_value(value: Any) -> Any:
             value,
         )
         value = re.sub(
-            r"(?i)(api[_-]?key|access[_-]?token|refresh[_-]?token|token|signature|sig|password|secret)(\s*[:=]\s*)[^\s,;&]+",
+            r"(?i)([a-z0-9_-]*token|authorization|cookie|api[_-]?key|signature|sig|password|passwd|secret|credential|jwt|session|auth|state|code)(\s*[:=]\s*)[^\s,;&]+",
             r"\1\2[REDACTED]",
             value,
         )
         return re.sub(
-            r"(?i)([?&](?:api[_-]?key|access[_-]?token|refresh[_-]?token|token|signature|sig)=)[^&#\s]+",
+            r"(?i)([?&](?:[a-z0-9_-]*token|authorization|cookie|api[_-]?key|signature|sig|password|passwd|secret|credential|jwt|session|auth|state|code)=)[^&#\s]+",
             r"\1[REDACTED]",
             value,
         )
@@ -246,6 +246,14 @@ def _successful_evidence(  # noqa: C901
                 continue
             if not any(result.get("ok") for result in fetched):
                 continue
+        if call.get("tool") == "replay_user_curl":
+            try:
+                curl_result = json.loads(output)
+            except json.JSONDecodeError:
+                continue
+            status = curl_result.get("status")
+            if not isinstance(status, int) or not 200 <= status < 300:
+                continue
         evidence.append(
             {
                 "call_index": call_index,
@@ -261,11 +269,46 @@ def _successful_evidence(  # noqa: C901
     return _diverse_evidence(evidence)
 
 
-def _learning_request_state(evidence: list[dict], user_statements: list[str] | None):
+def _validation_source_calls(
+    evidence: list[dict], tool_calls: list[dict]
+) -> list[dict]:
+    """Retain full selected outputs privately for exact quote validation."""
+    selected = {
+        item.get("call_index")
+        for item in evidence
+        if isinstance(item.get("call_index"), int)
+    }
+    calls = []
+    for call_index, call in enumerate(tool_calls):
+        if call_index not in selected:
+            continue
+        calls.append(
+            {
+                key: call[key]
+                for key in ("tool", "status", "provider", "reported_provider")
+                if key in call
+            }
+            | {
+                "call_index": call_index,
+                "input": _redact_learning_value(call.get("input") or {}),
+                "output": str(_redact_learning_value(call.get("output") or "")),
+            }
+        )
+    return calls
+
+
+def _learning_request_state(
+    evidence: list[dict],
+    user_statements: list[str] | None,
+    source_calls: list[dict] | None = None,
+):
     request_state = {
         "_learning_evidence": evidence,
         "_learning_user_statements": user_statements or [],
         "_learning_review": True,
+        # Full successful outputs are validation-only. Keep them out of the LLM
+        # prompt and database, but use them to ground quotes from compacted output.
+        "_learning_source_calls": source_calls or [],
     }
     source_context = current_request_context.get(None)
     if source_context is not None:
@@ -286,11 +329,12 @@ async def _review_learning(
     user_statements: list[str] | None = None,
     code_was_read: bool = False,
     shared_findings: list[dict] | None = None,
+    source_calls: list[dict] | None = None,
 ) -> dict[str, Any]:
     query, solution = query[:2_000], solution[:4_000]
     learning_findings = _learning_shared_findings(shared_findings)
     context = AgentRunContext(
-        request_state=_learning_request_state(evidence, user_statements),
+        request_state=_learning_request_state(evidence, user_statements, source_calls),
         tool_calls_log=[],
     )
     context_token = current_request_context.set(context)
@@ -322,6 +366,12 @@ async def _review_learning(
                 "A fact must be supported by successful source evidence or explicitly attributed as a "
                 "user-reported inference. Do not save transcripts, one-off values, live status as durable "
                 "fact, or unsupported speculation. Cite exact source quotes and keep "
+                "stable, successful HTTP/browser endpoints that expose reusable diagnostic data, "
+                "including fields useful for comparing builds, fleets or environments. Record "
+                "the stable host/path, when to fetch it, and which returned fields to compare; "
+                "generalize one-off IDs and never retain signed URLs or credentials. Do not "
+                "assume an endpoint works from its name alone: cite a successful read or "
+                "authoritative source evidence. Approved learning URLs may be fetched when relevant. "
                 "scope and uncertainty precise. Runtime schemas do not establish runtime behavior. "
                 "Shared findings below are navigation summaries, not evidence; do not cite them as proof. "
                 "If no reusable domain fact is supported, do not save anything.\n\n"
@@ -423,6 +473,7 @@ def review_historical_investigation(
             str(_redact_learning_value(query)),
             str(_redact_learning_value(solution)),
             evidence,
+            source_calls=_validation_source_calls(evidence, tool_calls),
         )
     )
 
@@ -452,6 +503,7 @@ def schedule_learning_review(
         user_statements=user_statements or [],
         code_was_read=_has_pinned_code_read(evidence),
         shared_findings=learning_findings,
+        source_calls=_validation_source_calls(evidence, tool_calls),
     )
     try:
         submit_async(review)

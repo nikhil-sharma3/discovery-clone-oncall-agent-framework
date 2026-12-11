@@ -25,7 +25,9 @@ class OpenAIClients:
         try:
             response = self.sync.responses.create(model=model, **request)
         except Exception as error:
-            _record_failed_request(model=model, service=service, request=request, error=error)
+            _record_failed_request(
+                model=model, service=service, request=request, error=error
+            )
             raise
         _record_response_usage(response, model=model, service=service, request=request)
         return response
@@ -91,7 +93,9 @@ def extract_response_text(response: object) -> str:
     return "".join(parts)
 
 
-def _record_response_usage(response: object, *, model: str, service: str, request: dict[str, Any]) -> None:
+def _record_response_usage(
+    response: object, *, model: str, service: str, request: dict[str, Any]
+) -> None:
     tracker = get_token_tracker()
     if tracker is None:
         return
@@ -114,7 +118,9 @@ def _record_response_usage(response: object, *, model: str, service: str, reques
     )
 
 
-def _record_failed_request(*, model: str, service: str, request: dict[str, Any], error: Exception) -> None:
+def _record_failed_request(
+    *, model: str, service: str, request: dict[str, Any], error: Exception
+) -> None:
     tracker = get_token_tracker()
     if tracker is None:
         return

@@ -29,9 +29,16 @@ class RepositoryDiagnosticTests(unittest.TestCase):
                 "src.integrations.repository_cache.subprocess.run",
                 return_value=subprocess.CompletedProcess([], 128, stderr=stderr),
             ):
-                with self.assertLogs("src.integrations.repository_cache", level="DEBUG") as captured:
+                with self.assertLogs(
+                    "src.integrations.repository_cache", level="DEBUG"
+                ) as captured:
                     with self.assertRaises(RepositoryCacheError):
-                        cache._run("kube-grafana", "ls-remote", "https://github.com/hotstar/kube-grafana.git", network=True)
+                        cache._run(
+                            "kube-grafana",
+                            "ls-remote",
+                            "https://github.com/hotstar/kube-grafana.git",
+                            network=True,
+                        )
         logs = "\n".join(captured.output)
         self.assertIn("SSL certificate problem", logs)
         self.assertIn("repo=hotstar/kube-grafana operation=ls-remote exit=128", logs)
@@ -56,12 +63,23 @@ class RepositoryDiagnosticTests(unittest.TestCase):
                     cache._stop.set()
 
             with (
-                patch("src.integrations.repository_cache.APPROVED_REPOSITORIES", ("kube-grafana",)),
+                patch(
+                    "src.integrations.repository_cache.APPROVED_REPOSITORIES",
+                    ("kube-grafana",),
+                ),
                 patch("src.integrations.repository_cache.threading.Thread") as thread,
-                patch.object(cache, "refresh", side_effect=[PermissionError("cache directory denied"), "a" * 40]) as refresh,
-                patch.object(cache, "_commit", side_effect=RepositoryCacheError("not cached")),
+                patch.object(
+                    cache,
+                    "refresh",
+                    side_effect=[PermissionError("cache directory denied"), "a" * 40],
+                ) as refresh,
+                patch.object(
+                    cache, "_commit", side_effect=RepositoryCacheError("not cached")
+                ),
                 patch.object(cache._stop, "wait", side_effect=finish_cycle),
-                self.assertLogs("src.integrations.repository_cache", level="DEBUG") as captured,
+                self.assertLogs(
+                    "src.integrations.repository_cache", level="DEBUG"
+                ) as captured,
             ):
                 cache.start()
                 thread.call_args.kwargs["target"]()
@@ -80,60 +98,101 @@ class RepositoryPipelineDiagnosticTests(unittest.TestCase):
         return {
             tool.name: tool
             for tool in create_repository_tools(
-                [SimpleNamespace(name=name, invoke=provider) for name, provider in providers.items()], cache
+                [
+                    SimpleNamespace(name=name, invoke=provider)
+                    for name, provider in providers.items()
+                ],
+                cache,
             )
         }
 
     def read(self, tools):
-        return tools["repository_read_files"].invoke({"files": [{"repo": "um-token-validator", "path": "app/config.go"}]})
-
-    def test_cache_failure_and_successful_github_fallback_keep_the_pinned_revision(self):
-        cache = SimpleNamespace(
-            resolve=Mock(return_value=self.commit), read_file=Mock(side_effect=RepositoryCacheError("object missing"))
+        return tools["repository_read_files"].invoke(
+            {"files": [{"repo": "um-token-validator", "path": "app/config.go"}]}
         )
-        github = Mock(return_value="successfully downloaded text file (SHA: abc123)\nprivate-source-content")
+
+    def test_cache_failure_and_successful_github_fallback_keep_the_pinned_revision(
+        self,
+    ):
+        cache = SimpleNamespace(
+            resolve=Mock(return_value=self.commit),
+            read_file=Mock(side_effect=RepositoryCacheError("object missing")),
+        )
+        github = Mock(
+            return_value="successfully downloaded text file (SHA: abc123)\nprivate-source-content"
+        )
         tools = self.tools(cache, github_get_file_contents=github)
-        with self.assertLogs("src.agents.tools.repository_tools", level="DEBUG") as captured:
+        with self.assertLogs(
+            "src.agents.tools.repository_tools", level="DEBUG"
+        ) as captured:
             result = self.read(tools)
         events = self.context.request_state["trace"]
-        self.assertEqual([event["stage"] for event in events], ["cache_read_failed", "github_file_fallback"])
+        self.assertEqual(
+            [event["stage"] for event in events],
+            ["cache_read_failed", "github_file_fallback"],
+        )
         self.assertEqual(events[0]["reason"], "object missing")
         self.assertEqual(github.call_args.args[0]["sha"], self.commit)
         self.assertIn("private-source-content", result)
         self.assertNotIn("private-source-content", "\n".join(captured.output))
 
-    def test_provider_exception_reaches_sourcebot_instead_of_aborting_and_secrets_are_redacted(self):
-        github = Mock(side_effect=RuntimeError("TLS failure fixture-private-virtual-key"))
+    def test_provider_exception_reaches_sourcebot_instead_of_aborting_and_secrets_are_redacted(
+        self,
+    ):
+        github = Mock(
+            side_effect=RuntimeError("TLS failure fixture-private-virtual-key")
+        )
         sourcebot = Mock(return_value="partial source evidence")
-        tools = self.tools(github_get_file_contents=github, sourcebot_read_file=sourcebot)
-        with patch.dict("os.environ", {"BIFROST_GITHUB_MCP_API_KEY": "fixture-private-virtual-key"}):
-            with self.assertLogs("src.agents.tools.repository_tools", level="DEBUG") as captured:
+        tools = self.tools(
+            github_get_file_contents=github, sourcebot_read_file=sourcebot
+        )
+        with patch.dict(
+            "os.environ", {"BIFROST_GITHUB_MCP_API_KEY": "fixture-private-virtual-key"}
+        ):
+            with self.assertLogs(
+                "src.agents.tools.repository_tools", level="DEBUG"
+            ) as captured:
                 result = self.read(tools)
         self.assertIn("partial source evidence", result)
         self.assertIn("TLS failure", result)
         self.assertNotIn(
-            "fixture-private-virtual-key", result + "\n".join(captured.output) + str(self.context.request_state["trace"])
+            "fixture-private-virtual-key",
+            result
+            + "\n".join(captured.output)
+            + str(self.context.request_state["trace"]),
         )
         sourcebot.assert_called_once()
-        self.assertIn("sourcebot_file_fallback", [event["stage"] for event in self.context.request_state["trace"]])
+        self.assertIn(
+            "sourcebot_file_fallback",
+            [event["stage"] for event in self.context.request_state["trace"]],
+        )
 
     def test_pinned_search_failure_is_visible_without_searching_another_revision(self):
         cache = SimpleNamespace(
-            resolve=Mock(return_value=self.commit), search=Mock(side_effect=RepositoryCacheError("corrupt object"))
+            resolve=Mock(return_value=self.commit),
+            search=Mock(side_effect=RepositoryCacheError("corrupt object")),
         )
         github = Mock()
         tools = self.tools(cache, github_search_code=github)
         with self.assertLogs("src.agents.tools.repository_tools", level="DEBUG"):
-            result = tools["repository_search"].invoke({"repo": "um-token-validator", "query": "enricher"})
+            result = tools["repository_search"].invoke(
+                {"repo": "um-token-validator", "query": "enricher"}
+            )
         self.assertIn("pinned", result)
-        self.assertEqual(self.context.request_state["trace"][0]["reason"], "corrupt object")
+        self.assertEqual(
+            self.context.request_state["trace"][0]["reason"], "corrupt object"
+        )
         github.assert_not_called()
 
     def test_info_level_does_not_collect_debug_trace_events(self):
         github = Mock(return_value="Authentication required: sign in")
         sourcebot = Mock(return_value="Error: sourcebot unavailable")
-        tools = self.tools(github_get_file_contents=github, sourcebot_read_file=sourcebot)
-        with patch("src.agents.tools.repository_tools.logger.isEnabledFor", return_value=False):
+        tools = self.tools(
+            github_get_file_contents=github, sourcebot_read_file=sourcebot
+        )
+        with patch(
+            "src.agents.tools.repository_tools.logger.isEnabledFor", return_value=False
+        ):
             result = self.read(tools)
         self.assertIn("Authentication required", result)
         self.assertNotIn("trace", self.context.request_state)

@@ -72,7 +72,9 @@ class LLMUsageAuditHooks(RunHooks):
             for entry in run_context.tool_calls_log[
                 run_context.audit_tool_log_offset : current_offset
             ]
-            if isinstance(entry, dict) and not entry.get("internal") and entry.get("task_id") == planned_task_id.get()
+            if isinstance(entry, dict)
+            and not entry.get("internal")
+            and entry.get("task_id") == planned_task_id.get()
         ]
         if run_context.audit_prev_request is not None:
             run_context.audit_prev_request["tools_called"] = [
@@ -175,7 +177,9 @@ class LLMUsageAuditHooks(RunHooks):
             }
             tracker.llm_requests.append(pending_entry)
         if run_context.audit_started is not None:
-            pending_entry["duration_ms"] = round((time.monotonic() - run_context.audit_started) * 1000)
+            pending_entry["duration_ms"] = round(
+                (time.monotonic() - run_context.audit_started) * 1000
+            )
         pending_entry.update(
             {
                 "response_id": getattr(response, "response_id", None),

@@ -111,6 +111,7 @@ def grounded_facts(facts):  # noqa: C901
         raise ValueError("No investigation evidence is available")
     calls = [
         *context.request_state.get("_learning_evidence", []),
+        *context.request_state.get("_learning_source_calls", []),
         *context.tool_calls_log,
     ]
 
@@ -515,7 +516,9 @@ def has_independent_source_evidence(facts) -> bool:
 
 
 def _is_user_query_citation(citation) -> bool:
-    return citation.get("location") == "user_query" or citation.get("tool") == "user_query"
+    return (
+        citation.get("location") == "user_query" or citation.get("tool") == "user_query"
+    )
 
 
 def _repository_evidence_ref_classification(source) -> tuple[bool, bool]:
@@ -542,15 +545,20 @@ def _repository_evidence_ref_classification(source) -> tuple[bool, bool]:
         refs.append(file_ref)
     explicit_refs = [str(ref).strip() for ref in refs if ref]
     is_default_branch = bool(explicit_refs) and all(
-        ref.casefold() in {"head", "default", "default-branch"}
-        for ref in explicit_refs
+        ref.casefold() in {"head", "default", "default-branch"} for ref in explicit_refs
     )
     return not is_default_branch, is_default_branch
 
 
 def _citation_has_runtime_scope(source) -> bool:
     provider = str(source.get("provider") or "").casefold()
-    return provider in {"coralogix", "eks", "harness", "launchdarkly", "statsig"} and any(
+    return provider in {
+        "coralogix",
+        "eks",
+        "harness",
+        "launchdarkly",
+        "statsig",
+    } and any(
         source.get(key)
         for key in (
             "environment",
@@ -570,11 +578,11 @@ def framework_auto_approval_blocker(facts) -> str | None:
     for fact in facts or []:
         citations = fact.get("evidence", [])
         source_citations = [
-            citation
-            for citation in citations
-            if not _is_user_query_citation(citation)
+            citation for citation in citations if not _is_user_query_citation(citation)
         ]
-        has_user_claim = any(_is_user_query_citation(citation) for citation in citations)
+        has_user_claim = any(
+            _is_user_query_citation(citation) for citation in citations
+        )
         if fact.get("kind", "observation") == "inference" and not source_citations:
             return "the hypothesis has no independent source evidence"
         if has_user_claim and not source_citations:
@@ -586,7 +594,9 @@ def framework_auto_approval_blocker(facts) -> str | None:
             source = citation.get("source") or {}
             tool = citation.get("tool", "")
             if tool in {"repository_read_files", "repository_search"}:
-                has_custom_ref, is_default_branch = _repository_evidence_ref_classification(source)
+                has_custom_ref, is_default_branch = (
+                    _repository_evidence_ref_classification(source)
+                )
                 custom_ref_code = custom_ref_code or has_custom_ref
                 default_branch_code = default_branch_code or is_default_branch
             if _citation_has_runtime_scope(source):

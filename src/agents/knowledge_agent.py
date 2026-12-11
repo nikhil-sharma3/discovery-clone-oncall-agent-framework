@@ -7,6 +7,7 @@ from functools import partial
 from typing import Any
 
 from agents import Agent
+from src.agents.agent_routing_config import LOCAL_SECRET_REFERENCE_RULES
 from src.agents.collaboration import partial_agent_failure
 from src.agents.prompts import SOURCE_FRESHNESS_RULES
 from src.agents.tools.knowledge_tools import create_knowledge_tools
@@ -20,6 +21,8 @@ logger = logging.getLogger(__name__)
 _KNOWLEDGE_ROLE_PROMPT = (
     SOURCE_FRESHNESS_RULES
     + "\n\n"
+    + LOCAL_SECRET_REFERENCE_RULES
+    + "\n"
     + "When approved-memory search/save tools are absent, skip that disabled source "
     "and use the available repository/documentation tools. "
     "Approved knowledge search may include one-hop graph neighbors connected by named services, symbols, flags, "

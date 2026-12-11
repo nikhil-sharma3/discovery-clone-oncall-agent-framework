@@ -15,12 +15,14 @@ from src.agents.query_result import QueryResult
 from src.agents.research_policy import allows_external_documentation
 from src.agents.shared_findings import restore_shared_findings, shared_findings
 from src.agents.thread_context import investigation_note
+from src.agents.tools.secret_scratchpad import clear_scratchpad
+from src.agents.tools.url_tools import prepare_user_curl_context
 from src.config import Config
 from src.integrations.mcp_auth import append_authentication_note, authentication_notes
 from src.integrations.read_only_mcp_client import _store_mcp_content
 from src.integrations.repository_sessions import close_repository_session
-from src.llm.progress import ProgressCallback, report_progress
 from src.llm.evidence_compaction import clear_request_evidence_cache
+from src.llm.progress import ProgressCallback, report_progress
 from src.services.audit.capture import compact_tool_calls
 from src.services.llm.token_tracker import get_token_tracker, token_tracker_scope
 from src.services.metrics import QUERY_IN_PROGRESS, record_query
@@ -134,6 +136,12 @@ class OrchestratorAgent:
         user_attachment_paths: list[dict[str, Any]] | None = None,
         prior_findings: list[dict[str, Any]] | None = None,
     ) -> QueryResult:
+        (
+            query,
+            user_statements,
+            user_curl_commands,
+            local_secret_scratchpad,
+        ) = prepare_user_curl_context(query or "", user_statements)
         content_outputs: dict[str, dict[str, str]] = {}
         attachment_entries = []
         for item in user_attachments or []:
@@ -189,6 +197,8 @@ class OrchestratorAgent:
             agent_role="core",
             request_state={
                 "query": query or "",
+                "_user_curl_commands": user_curl_commands,
+                "_local_secret_scratchpad": local_secret_scratchpad,
                 "_learning_user_statements": user_statements
                 or ([query] if query else []),
                 "_external_documentation_allowed": allows_external_documentation(
@@ -219,6 +229,14 @@ class OrchestratorAgent:
             # Source payload caches can be much larger than audit excerpts.
             # Release them before returning the query job result.
             clear_request_evidence_cache(ctx.request_state)
+            # Curl credentials and response bodies are request-local only.
+            curl_commands = ctx.request_state.pop("_user_curl_commands", None)
+            if hasattr(curl_commands, "clear"):
+                curl_commands.clear()
+            curl_results = ctx.request_state.pop("_user_curl_results", None)
+            if hasattr(curl_results, "clear"):
+                curl_results.clear()
+            clear_scratchpad(ctx.request_state)
             # The result contains bounded copies; raw tool outputs are no longer
             # needed after the learning review has synchronously extracted evidence.
             ctx.tool_calls_log.clear()

@@ -15,7 +15,9 @@ from tests.config_support import settings_env
 
 class RuntimeAuditTests(unittest.TestCase):
     def test_payload_budget_deduplicates_prompts_without_losing_usage(self):
-        with settings_env({"AUDIT_CAPTURE_MODE": "compact", "AUDIT_MAX_CAPTURE_CHARS": "8192"}):
+        with settings_env(
+            {"AUDIT_CAPTURE_MODE": "compact", "AUDIT_MAX_CAPTURE_CHARS": "8192"}
+        ):
             tracker = TokenTracker()
         for _ in range(40):
             tracker.track_request(
@@ -32,8 +34,12 @@ class RuntimeAuditTests(unittest.TestCase):
         self.assertEqual(tracker.get_totals()["total_input_tokens"], 280)
         self.assertEqual(tracker.get_totals()["total_output_tokens"], 120)
         self.assertEqual(len({r["system_prompt_ref"] for r in tracker.llm_requests}), 1)
-        self.assertTrue(all(r["system_prompt"] is None for r in tracker.llm_requests[1:]))
-        self.assertEqual(len({r["tools_available_ref"] for r in tracker.llm_requests}), 1)
+        self.assertTrue(
+            all(r["system_prompt"] is None for r in tracker.llm_requests[1:])
+        )
+        self.assertEqual(
+            len({r["tools_available_ref"] for r in tracker.llm_requests}), 1
+        )
 
     def test_off_disables_debug_payloads_but_keeps_usage_status_and_error(self):
         with settings_env({"AUDIT_CAPTURE_MODE": "off"}):
@@ -56,14 +62,33 @@ class RuntimeAuditTests(unittest.TestCase):
         self.assertEqual(entry["error"], "max_output_tokens")
 
     def test_escape_heavy_payload_stays_within_serialized_budget(self):
-        with settings_env({"AUDIT_CAPTURE_MODE": "compact", "AUDIT_MAX_CAPTURE_CHARS": "4096"}):
+        with settings_env(
+            {"AUDIT_CAPTURE_MODE": "compact", "AUDIT_MAX_CAPTURE_CHARS": "4096"}
+        ):
             tracker = TokenTracker()
-        tracker.track_request(model="test", service="test", raw_usage={"input_tokens": 1}, system_prompt='"\\\n' * 100000)
+        tracker.track_request(
+            model="test",
+            service="test",
+            raw_usage={"input_tokens": 1},
+            system_prompt='"\\\n' * 100000,
+        )
         self.assertLessEqual(tracker.capture_used, 4096)
-        self.assertLessEqual(len(json.dumps(tracker.llm_requests[0]["system_prompt"], ensure_ascii=False)), 4096)
+        self.assertLessEqual(
+            len(
+                json.dumps(tracker.llm_requests[0]["system_prompt"], ensure_ascii=False)
+            ),
+            4096,
+        )
 
     def test_exported_tool_previews_are_bounded_without_mutating_evidence(self):
-        calls = [{"tool": f"repository_{i}", "input": {"query": "Q" * 10000}, "output": "E" * 100000} for i in range(120)]
+        calls = [
+            {
+                "tool": f"repository_{i}",
+                "input": {"query": "Q" * 10000},
+                "output": "E" * 100000,
+            }
+            for i in range(120)
+        ]
         before = deepcopy(calls)
         with settings_env({"AUDIT_CAPTURE_MODE": "compact"}):
             preview, metadata = compact_tool_calls(calls)
@@ -84,7 +109,11 @@ class RuntimeAuditTests(unittest.TestCase):
             110: "Error: failed near the end " + "B" * 350,
         }
         for index, message in failures.items():
-            calls[index] = {"tool": f"failed_{index}", "input": "request", "output": message}
+            calls[index] = {
+                "tool": f"failed_{index}",
+                "input": "request",
+                "output": message,
+            }
 
         preview, metadata = compact_tool_calls(calls, mode="compact")
         by_tool = {call["tool"]: call for call in preview}
@@ -95,7 +124,9 @@ class RuntimeAuditTests(unittest.TestCase):
             self.assertEqual(call["output"], message)
         self.assertEqual(metadata["tool_failure_calls_total"], len(failures))
         self.assertEqual(metadata["tool_failure_calls_shown"], len(failures))
-        self.assertLessEqual(metadata["tool_payload_chars"], metadata["tool_payload_limit"])
+        self.assertLessEqual(
+            metadata["tool_payload_chars"], metadata["tool_payload_limit"]
+        )
 
     def test_off_mode_still_persists_failure_messages_for_audit(self):
         failure = "Tool error (harness_list_executions): connector timeout"
@@ -110,11 +141,21 @@ class RuntimeAuditTests(unittest.TestCase):
         self.assertEqual(preview[1]["output"], failure)
 
     def test_logging_caps_entries_and_quiets_http_chatter(self):
-        record = logging.LogRecord("test", logging.ERROR, "test.py", 1, "%s", ("X" * 100000,), None)
+        record = logging.LogRecord(
+            "test", logging.ERROR, "test.py", 1, "%s", ("X" * 100000,), None
+        )
         message = BoundedFormatter("%(message)s").format(record)
         self.assertLessEqual(len(message), 8192)
         self.assertIn("shortened", message)
-        names = ["httpx", "httpcore", "openai", "mcp", "slack_sdk", "urllib3", "werkzeug"]
+        names = [
+            "httpx",
+            "httpcore",
+            "openai",
+            "mcp",
+            "slack_sdk",
+            "urllib3",
+            "werkzeug",
+        ]
         old = {name: logging.getLogger(name).level for name in names}
         root = logging.getLogger()
         old_level, old_handlers = root.level, list(root.handlers)
@@ -138,8 +179,15 @@ class RuntimeAuditTests(unittest.TestCase):
     def test_audit_does_not_copy_raw_reasoning_trace(self):
         response = SimpleNamespace(
             output=[
-                SimpleNamespace(type="reasoning", summary=[], content=[SimpleNamespace(text="RAW_TRACE" * 10000)]),
-                SimpleNamespace(type="message", content=[SimpleNamespace(type="output_text", text="Final answer")]),
+                SimpleNamespace(
+                    type="reasoning",
+                    summary=[],
+                    content=[SimpleNamespace(text="RAW_TRACE" * 10000)],
+                ),
+                SimpleNamespace(
+                    type="message",
+                    content=[SimpleNamespace(type="output_text", text="Final answer")],
+                ),
             ]
         )
         self.assertEqual(LLMUsageAuditHooks._assistant_text(response), "Final answer")
@@ -166,7 +214,10 @@ class RuntimeAuditTests(unittest.TestCase):
             }
             for _ in range(120)
         ]
-        with patch("src.services.audit.query_audit_log.QueryAuditLogRecord", return_value=stored) as record:
+        with patch(
+            "src.services.audit.query_audit_log.QueryAuditLogRecord",
+            return_value=stored,
+        ) as record:
             QueryAuditLog(lambda: session).record(
                 query_id="id",
                 question="question",

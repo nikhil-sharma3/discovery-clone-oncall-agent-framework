@@ -37,11 +37,27 @@ FACTS = [
 
 class LearningStorageLimitsTests(unittest.TestCase):
     def test_full_evidence_is_preserved_but_oversized_proposals_are_rejected(self):
-        content, metadata = prepare_learning("Observed configuration", FACTS, "Configuration checks", "agent", "debugging")
-        self.assertEqual(metadata["facts"][0]["evidence"][0]["quote"], FACTS[0]["evidence"][0]["quote"])
+        content, metadata = prepare_learning(
+            "Observed configuration",
+            FACTS,
+            "Configuration checks",
+            "agent",
+            "debugging",
+        )
+        self.assertEqual(
+            metadata["facts"][0]["evidence"][0]["quote"],
+            FACTS[0]["evidence"][0]["quote"],
+        )
         self.assertIn(FACTS[0]["statement"], content)
-        for title, facts, hint in [("t" * 161, FACTS, ""), ("title", FACTS * 4, ""), ("title", FACTS, "x" * 301)]:
-            with self.subTest(title_size=len(title), facts=len(facts)), self.assertRaises(ValueError):
+        for title, facts, hint in [
+            ("t" * 161, FACTS, ""),
+            ("title", FACTS * 4, ""),
+            ("title", FACTS, "x" * 301),
+        ]:
+            with (
+                self.subTest(title_size=len(title), facts=len(facts)),
+                self.assertRaises(ValueError),
+            ):
                 prepare_learning(title, facts, hint, "agent", "debugging")
         huge = json.loads(json.dumps(FACTS))
         huge[0]["evidence"][0]["source"]["path"] = "unicode-😀" * 2000
@@ -51,8 +67,12 @@ class LearningStorageLimitsTests(unittest.TestCase):
     def test_fingerprint_is_scoped_and_does_not_depend_on_fact_order(self):
         other = json.loads(json.dumps(FACTS))
         other[0]["statement"] = "A different explicitly observed configuration fact."
-        self.assertEqual(fingerprint(FACTS + other, "agent"), fingerprint(other + FACTS, "agent"))
-        self.assertNotEqual(fingerprint(FACTS, "agent"), fingerprint(FACTS, "another-scope"))
+        self.assertEqual(
+            fingerprint(FACTS + other, "agent"), fingerprint(other + FACTS, "agent")
+        )
+        self.assertNotEqual(
+            fingerprint(FACTS, "agent"), fingerprint(FACTS, "another-scope")
+        )
         changed = json.loads(json.dumps(FACTS))
         changed[0]["evidence"][0]["source"]["ref"] = "b" * 40
         self.assertNotEqual(fingerprint(FACTS, "agent"), fingerprint(changed, "agent"))
@@ -69,7 +89,9 @@ class LearningStorageLimitsTests(unittest.TestCase):
     def test_atomic_duplicate_check_does_not_embed_write_or_reset_approval(self):
         repo, session = self.repository({"memory_id": "original", "status": "approved"})
         with self.assertRaises(ExistingLearning) as found:
-            repo.save_learning("title", "ignored transcript", "debugging", "agent", facts=FACTS)
+            repo.save_learning(
+                "title", "ignored transcript", "debugging", "agent", facts=FACTS
+            )
         self.assertEqual(found.exception.status, "approved")
         repo._embed_one.assert_not_called()
         session.add.assert_not_called()
@@ -80,16 +102,28 @@ class LearningStorageLimitsTests(unittest.TestCase):
         repo, session = self.repository(pending=500)
         with settings_env({"LEARNING_MAX_PENDING": "500"}, clear=True):
             with self.assertRaisesRegex(ValueError, "queue is full"):
-                repo.save_learning("title", "ignored transcript", "debugging", "agent", facts=FACTS)
+                repo.save_learning(
+                    "title", "ignored transcript", "debugging", "agent", facts=FACTS
+                )
         repo._embed_one.assert_not_called()
         session.add.assert_not_called()
 
 
 class PersistenceRetentionTests(unittest.TestCase):
     def test_cleanup_is_batched_time_bounded_and_never_selects_approved_knowledge(self):
-        with settings_env({"DB_AUDIT_RETENTION_DAYS": "14", "LEARNING_REVIEW_RETENTION_DAYS": "90"}, clear=True):
+        with settings_env(
+            {"DB_AUDIT_RETENTION_DAYS": "14", "LEARNING_REVIEW_RETENTION_DAYS": "90"},
+            clear=True,
+        ):
             plans = retention_statements(datetime(2026, 11, 13, tzinfo=timezone.utc))
-        sql = [str(plan.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})) for plan in plans]
+        sql = [
+            str(
+                plan.compile(
+                    dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+                )
+            )
+            for plan in plans
+        ]
         self.assertEqual(len(sql), 8)
         for statement in sql[:7]:
             self.assertIn("LIMIT 500", statement)
@@ -106,14 +140,18 @@ class PersistenceRetentionTests(unittest.TestCase):
     def test_cleanup_runs_at_interval_and_failures_are_reported(self):
         maintenance, session = PersistenceMaintenance(), Mock()
         session.begin_nested.return_value = nullcontext(session)
-        with patch("src.services.persistence_maintenance.time.monotonic", return_value=100):
+        with patch(
+            "src.services.persistence_maintenance.time.monotonic", return_value=100
+        ):
             maintenance.run_if_due(session)
             maintenance.run_if_due(session)
         self.assertEqual(session.execute.call_count, 8)
         self.assertEqual(maintenance._next_run, 100 + CLEANUP_INTERVAL_SECONDS)
         maintenance._next_run = 0
         session.begin_nested.side_effect = RuntimeError("fixture")
-        with self.assertLogs("src.services.persistence_maintenance", level="WARNING") as logs:
+        with self.assertLogs(
+            "src.services.persistence_maintenance", level="WARNING"
+        ) as logs:
             maintenance.run_if_due(session)
         self.assertIn("batch failed", logs.output[0])
 
@@ -128,7 +166,13 @@ class PersistenceRetentionTests(unittest.TestCase):
             metadata_json={},
             total_latency_ms=1,
         )
-        calls = [{"tool": "repository_read_files", "input": "RAW_INPUT" * 10000, "output": "RAW_OUTPUT" * 10000}] * 150
+        calls = [
+            {
+                "tool": "repository_read_files",
+                "input": "RAW_INPUT" * 10000,
+                "output": "RAW_OUTPUT" * 10000,
+            }
+        ] * 150
         requests = [
             {
                 "service": "s" * 1000,
@@ -138,9 +182,17 @@ class PersistenceRetentionTests(unittest.TestCase):
                 "system_prompt": "PROMPT" * 10000,
             }
         ] * 150
-        with patch("src.services.audit.query_audit_log.QueryAuditLogRecord", return_value=stored) as record:
+        with patch(
+            "src.services.audit.query_audit_log.QueryAuditLogRecord",
+            return_value=stored,
+        ) as record:
             QueryAuditLog(lambda: session).record(
-                "id", "😀" * 10000, "😀" * 50000, calls, {"llm_requests": requests, "total_input_tokens": 600}, 1
+                "id",
+                "😀" * 10000,
+                "😀" * 50000,
+                calls,
+                {"llm_requests": requests, "total_input_tokens": 600},
+                1,
             )
         fields = record.call_args.kwargs
         self.assertLessEqual(len(fields["question"].encode()), 2000)

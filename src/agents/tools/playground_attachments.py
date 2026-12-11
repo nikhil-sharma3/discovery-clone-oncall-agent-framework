@@ -19,7 +19,10 @@ def create_playground_attachment_tools() -> list[ToolDef]:
         if not attachments:
             return "No files were attached to this Playground request."
         lines = ["Files attached by the user to this request:"]
-        lines.extend(f"{item['filename']} ({item['mime_type']})\n{item['reference']}" for item in attachments)
+        lines.extend(
+            f"{item['filename']} ({item['mime_type']})\n{item['reference']}"
+            for item in attachments
+        )
         return "\n\n".join(lines)
 
     return [
@@ -35,8 +38,15 @@ def create_playground_attachment_tools() -> list[ToolDef]:
             args_schema=ReadPlaygroundAttachmentsInput,
             strict_json_schema=False,
             agent_roles=[
-                "core", "pcomp", "gql_router", "layout_service", "auth_services",
-                "deployment", "launchdarkly", "atlassian", "coralogix",
+                "core",
+                "pcomp",
+                "gql_router",
+                "layout_service",
+                "auth_services",
+                "deployment",
+                "launchdarkly",
+                "atlassian",
+                "coralogix",
             ],
         )
     ]

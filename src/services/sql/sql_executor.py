@@ -45,12 +45,16 @@ class SQLExecutor:
                         "canceling statement",
                     )
                 ):
-                    raise QueryTimeoutError(f"Query timed out after {self._timeout}s") from e
+                    raise QueryTimeoutError(
+                        f"Query timed out after {self._timeout}s"
+                    ) from e
                 raise
             elapsed_seconds = time.monotonic() - t0
             elapsed_ms = elapsed_seconds * 1000
 
-            columns = [desc[0] for desc in cursor.description] if cursor.description else []
+            columns = (
+                [desc[0] for desc in cursor.description] if cursor.description else []
+            )
             rows = cursor.fetchmany(self._max_rows + 1)
             rows = [tuple(r) for r in rows]
 

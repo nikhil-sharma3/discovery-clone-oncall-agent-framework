@@ -54,7 +54,9 @@ class SlackMessagesMixin:
                     )
 
                 response = await loop.run_in_executor(None, _call_blocks)
-                return response.get("ts") if isinstance(response.get("ts"), str) else None
+                return (
+                    response.get("ts") if isinstance(response.get("ts"), str) else None
+                )
             except SlackApiError as e:
                 logger.error("[slack] failed to post message: %s", e)
             return
@@ -71,7 +73,9 @@ class SlackMessagesMixin:
                     )
 
                 response = await loop.run_in_executor(None, _call)
-                last_ts = response.get("ts") if isinstance(response.get("ts"), str) else None
+                last_ts = (
+                    response.get("ts") if isinstance(response.get("ts"), str) else None
+                )
             except SlackApiError as e:
                 logger.error("[slack] failed to post message: %s", e)
                 return

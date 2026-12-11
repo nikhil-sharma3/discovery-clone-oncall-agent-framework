@@ -27,7 +27,17 @@ _RUN_FIELDS = (
     "updated_at",
     "workflow_id",
 )
-_JOB_FIELDS = ("id", "run_id", "name", "html_url", "head_sha", "status", "conclusion", "started_at", "completed_at")
+_JOB_FIELDS = (
+    "id",
+    "run_id",
+    "name",
+    "html_url",
+    "head_sha",
+    "status",
+    "conclusion",
+    "started_at",
+    "completed_at",
+)
 
 
 def _projection(data, fields):
@@ -38,30 +48,46 @@ def _endpoint(base, operation, run_id, job_id, page, branch, status):
     params = {"per_page": 10, "page": page}
     if operation == "runs":
         path = base + "/runs"
-        params.update({key: value for key, value in {"branch": branch, "status": status}.items() if value})
+        params.update(
+            {
+                key: value
+                for key, value in {"branch": branch, "status": status}.items()
+                if value
+            }
+        )
     elif operation in {"run", "jobs"} and run_id and run_id > 0:
         path = base + f"/runs/{run_id}" + ("/jobs" if operation == "jobs" else "")
     elif operation in {"job", "logs"} and job_id and job_id > 0:
         path = base + f"/jobs/{job_id}" + ("/logs" if operation == "logs" else "")
     else:
-        raise ValueError("Use runs, run/jobs with run_id, or job/logs with job_id; writes are not supported")
+        raise ValueError(
+            "Use runs, run/jobs with run_id, or job/logs with job_id; writes are not supported"
+        )
     return path, params if operation in {"runs", "jobs"} else None
 
 
 def _log_excerpt(text, pattern, offset, limit):
     lines = text.splitlines()
     if pattern:
-        hits = [i for i, line in enumerate(lines) if pattern.casefold() in line.casefold()]
+        hits = [
+            i for i, line in enumerate(lines) if pattern.casefold() in line.casefold()
+        ]
     elif offset is not None:
         hits = []
     else:
         hits = [
             i
             for i, line in enumerate(lines)
-            if re.search(r"##\[error\]|\berror:|\bfatal:|permission denied|no space left|FAILED", line, re.I)
+            if re.search(
+                r"##\[error\]|\berror:|\bfatal:|permission denied|no space left|FAILED",
+                line,
+                re.I,
+            )
         ]
     if hits:
-        indices = sorted({j for i in hits[:6] for j in range(max(0, i - 5), min(len(lines), i + 12))})
+        indices = sorted(
+            {j for i in hits[:6] for j in range(max(0, i - 5), min(len(lines), i + 12))}
+        )
     elif pattern:
         indices = []
     elif offset is not None:
@@ -72,7 +98,9 @@ def _log_excerpt(text, pattern, offset, limit):
     return {
         "window_lines": len(lines),
         "matched": bool(hits),
-        "next_offset": selected[-1] + 1 if selected and selected[-1] + 1 < len(lines) else None,
+        "next_offset": selected[-1] + 1
+        if selected and selected[-1] + 1 < len(lines)
+        else None,
         "content": "\n".join(f"{i + 1}: {lines[i][:1500]}" for i in selected)[:16000],
     }
 
@@ -83,9 +111,14 @@ def _metadata(data, operation, page, headers):
     if operation == "job":
         return {
             **_projection(data, _JOB_FIELDS),
-            "steps": [_projection(step, ("number", "name", "status", "conclusion")) for step in data.get("steps", [])],
+            "steps": [
+                _projection(step, ("number", "name", "status", "conclusion"))
+                for step in data.get("steps", [])
+            ],
         }
-    key, fields = ("workflow_runs", _RUN_FIELDS) if operation == "runs" else ("jobs", _JOB_FIELDS)
+    key, fields = (
+        ("workflow_runs", _RUN_FIELDS) if operation == "runs" else ("jobs", _JOB_FIELDS)
+    )
     return {
         "total_count": data.get("total_count"),
         "page": page,
@@ -98,7 +131,14 @@ class GitHubActionsReadClient:
     def __init__(self, token):
         self._token = token
 
-    def _get(self, path, *, params=None, byte_range=None, accept="application/vnd.github+json"):
+    def _get(
+        self,
+        path,
+        *,
+        params=None,
+        byte_range=None,
+        accept="application/vnd.github+json",
+    ):
         headers = {
             "Accept": accept,
             "Authorization": f"Bearer {self._token}",
@@ -137,7 +177,11 @@ class GitHubActionsReadClient:
                 incomplete = True
                 break
         raw = b"".join(chunks)
-        return (raw[-_MAX_BYTES:] if tail else raw[:_MAX_BYTES]), total > _MAX_BYTES, incomplete
+        return (
+            (raw[-_MAX_BYTES:] if tail else raw[:_MAX_BYTES]),
+            total > _MAX_BYTES,
+            incomplete,
+        )
 
     def read(
         self,
@@ -168,7 +212,11 @@ class GitHubActionsReadClient:
             if operation == "logs"
             else None
         )
-        response = self._get(path, params=params if operation in {"runs", "jobs"} else None, byte_range=byte_range)
+        response = self._get(
+            path,
+            params=params if operation in {"runs", "jobs"} else None,
+            byte_range=byte_range,
+        )
         try:
             if operation == "logs" and response.status_code == 302:
                 location = response.headers.get("Location", "")
@@ -179,9 +227,13 @@ class GitHubActionsReadClient:
                     or parsed.password
                     or parsed.port not in (None, 443)
                     or not parsed.hostname
-                    or not parsed.hostname.endswith((".blob.core.windows.net", ".actions.githubusercontent.com"))
+                    or not parsed.hostname.endswith(
+                        (".blob.core.windows.net", ".actions.githubusercontent.com")
+                    )
                 ):
-                    raise ValueError("GitHub returned an unsupported log-download host; no credentials were forwarded")
+                    raise ValueError(
+                        "GitHub returned an unsupported log-download host; no credentials were forwarded"
+                    )
                 response.close()
                 response = requests.get(
                     location,
@@ -203,7 +255,11 @@ class GitHubActionsReadClient:
                 start=log_start_byte or 0 if range_ignored else 0,
             )
             if operation == "logs":
-                text = repository_diagnostic(raw.decode("utf-8", errors="replace"), self._token, max_chars=_MAX_BYTES)
+                text = repository_diagnostic(
+                    raw.decode("utf-8", errors="replace"),
+                    self._token,
+                    max_chars=_MAX_BYTES,
+                )
                 return {
                     "repo": repo,
                     "job_id": job_id,
@@ -212,7 +268,9 @@ class GitHubActionsReadClient:
                     else f"https://api.github.com/repos/hotstar/{repo}/actions/jobs/{job_id}/logs",
                     "byte_range": response.headers.get(
                         "Content-Range",
-                        "Bounded streamed tail" if log_start_byte is None else f"Streamed window from byte {log_start_byte}",
+                        "Bounded streamed tail"
+                        if log_start_byte is None
+                        else f"Streamed window from byte {log_start_byte}",
                     ),
                     "transfer_limit_reached": incomplete,
                     "capture_truncated": truncated,
@@ -220,7 +278,9 @@ class GitHubActionsReadClient:
                     **_log_excerpt(text, pattern, offset, limit),
                 }
             if truncated:
-                raise ValueError("Actions metadata exceeded 512 KiB; narrow the requested page")
+                raise ValueError(
+                    "Actions metadata exceeded 512 KiB; narrow the requested page"
+                )
             return _metadata(json.loads(raw), operation, page, response.headers)
         finally:
             response.close()

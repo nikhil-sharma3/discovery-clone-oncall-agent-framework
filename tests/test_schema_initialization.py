@@ -36,7 +36,9 @@ class SchemaInitializationTests(unittest.TestCase):
         )
         calls = cursor.execute.call_args_list
         self.assertIn("CREATE TABLE IF NOT EXISTS agent_memories", calls[0].args[0])
-        self.assertIn("CREATE TABLE IF NOT EXISTS online_learning_controls", calls[0].args[0])
+        self.assertIn(
+            "CREATE TABLE IF NOT EXISTS online_learning_controls", calls[0].args[0]
+        )
         self.assertIn("SELECT 1 FROM schema_migrations", calls[1].args[0])
         self.assertIn("ADD COLUMN IF NOT EXISTS control_action", calls[2].args[0])
         self.assertIn("INSERT INTO schema_migrations", calls[3].args[0])

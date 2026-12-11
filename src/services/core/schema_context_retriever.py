@@ -39,7 +39,9 @@ def build_schema_context(
         sections.append("## Relevant Database Schema\n\n" + "\n\n".join(chunks))
     else:
         if memory_db:
-            logger.info("[native_sql] no related schema chunks found; using complete schema")
+            logger.info(
+                "[native_sql] no related schema chunks found; using complete schema"
+            )
         full_schema = schema_context.get_consolidated_memory()
         if full_schema.strip():
             sections.append(f"## Database Schema\n\n{full_schema}")

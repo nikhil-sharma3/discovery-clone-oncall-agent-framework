@@ -8,7 +8,10 @@ def bounded_text(value, max_bytes):
     if len(text.encode()) <= max_bytes:
         return text
     marker = "…[shortened for storage]"
-    return text.encode()[: max_bytes - len(marker.encode())].decode(errors="ignore") + marker
+    return (
+        text.encode()[: max_bytes - len(marker.encode())].decode(errors="ignore")
+        + marker
+    )
 
 
 def storage_metadata(metadata):
@@ -27,7 +30,10 @@ def storage_metadata(metadata):
             if isinstance(usage, dict)
             else {}
         )
-    while len(json.dumps(metadata, ensure_ascii=False, default=str).encode()) > 16 * 1024 - 128:
+    while (
+        len(json.dumps(metadata, ensure_ascii=False, default=str).encode())
+        > 16 * 1024 - 128
+    ):
         if metadata["llm_requests"]:
             metadata["llm_requests"].pop(len(metadata["llm_requests"]) // 2)
         elif metadata["tool_calls"]:

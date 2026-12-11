@@ -17,7 +17,9 @@ class TokenLimitSwitch(unittest.TestCase):
 
     def test_enabled_limit_still_rejects_over_budget(self):
         limiter = TokenRateLimiter(Mock(), enabled=True)
-        limiter.get_current_usage = Mock(return_value={"hourly_limit": 2_000_000, "tokens_used_this_hour": 2_182_773})
+        limiter.get_current_usage = Mock(
+            return_value={"hourly_limit": 2_000_000, "tokens_used_this_hour": 2_182_773}
+        )
         self.assertFalse(limiter.can_accept_request(50)[0])
 
     def test_usage_is_still_counted_but_never_reported_as_blocked(self):

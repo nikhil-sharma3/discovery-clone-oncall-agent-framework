@@ -141,7 +141,9 @@ class NativeSqlBackend:
         self,
         trace: NativeSqlTrace,
     ) -> tuple[str, str, dict]:
-        if trace.error and (is_schema_refusal_sql(trace.error) or is_missing_table_error(trace.error)):
+        if trace.error and (
+            is_schema_refusal_sql(trace.error) or is_missing_table_error(trace.error)
+        ):
             message = trace.error
             logger.info(
                 "[native_sql] stopping after schema/table miss for db=%s: %s",

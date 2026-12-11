@@ -41,7 +41,9 @@ class HiveSchemaClient:
     def get(self, environment: str) -> HiveSchema:  # noqa: C901
         target = self._targets.get(environment)
         if target is None or not target.url or not target.token:
-            raise ValueError(f"Hive CDN URL or token is not configured for {environment}.")
+            raise ValueError(
+                f"Hive CDN URL or token is not configured for {environment}."
+            )
         url = urlsplit(target.url)
         if (
             url.scheme != "https"
@@ -50,7 +52,9 @@ class HiveSchemaClient:
             or url.fragment
             or not re.fullmatch(r"/artifacts/v1/[0-9a-fA-F-]{36}/supergraph", url.path)
         ):
-            raise ValueError("Hive URL must be an HTTPS supergraph artifact on cdn.graphql-hive.com.")
+            raise ValueError(
+                "Hive URL must be an HTTPS supergraph artifact on cdn.graphql-hive.com."
+            )
         # Shared across roles: concurrent requests download a target only once.
         with self._locks[environment]:
             cached = self._cache.get(environment)
@@ -66,12 +70,16 @@ class HiveSchemaClient:
                     verify=self._ca_bundle or True,
                 ) as response:
                     if response.status_code != 200:
-                        raise ValueError(f"Hive CDN returned HTTP {response.status_code} for {environment}.")
+                        raise ValueError(
+                            f"Hive CDN returned HTTP {response.status_code} for {environment}."
+                        )
                     content = bytearray()
                     for chunk in response.iter_content(chunk_size=65536):
                         content.extend(chunk)
                         if len(content) > MAX_SCHEMA_BYTES:
-                            raise ValueError("Hive schema exceeds the download size limit.")
+                            raise ValueError(
+                                "Hive schema exceeds the download size limit."
+                            )
             except requests.exceptions.SSLError:
                 raise ValueError(
                     f"Hive CDN TLS certificate verification failed for {environment}; "
@@ -79,15 +87,24 @@ class HiveSchemaClient:
                 ) from None
             except requests.RequestException:
                 # Exception representations can include request/header details.
-                raise ValueError(f"Hive CDN request failed for {environment}; check network access.") from None
+                raise ValueError(
+                    f"Hive CDN request failed for {environment}; check network access."
+                ) from None
             except OSError:
-                raise ValueError("Hive CDN CA bundle could not be read; check HIVE_CDN_CA_BUNDLE.") from None
+                raise ValueError(
+                    "Hive CDN CA bundle could not be read; check HIVE_CDN_CA_BUNDLE."
+                ) from None
             try:
                 text = content.decode("utf-8")
             except UnicodeDecodeError:
                 raise ValueError("Hive CDN returned non-UTF-8 content.") from None
-            if not re.search(r"\benum\s+join__Graph\b", text) or "@join__graph" not in text:
-                raise ValueError("Hive CDN did not return a recognizable federation supergraph SDL.")
+            if (
+                not re.search(r"\benum\s+join__Graph\b", text)
+                or "@join__graph" not in text
+            ):
+                raise ValueError(
+                    "Hive CDN did not return a recognizable federation supergraph SDL."
+                )
             schema = HiveSchema(
                 url=target.url,
                 text=text,

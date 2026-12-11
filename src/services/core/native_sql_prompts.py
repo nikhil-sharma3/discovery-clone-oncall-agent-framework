@@ -39,7 +39,10 @@ def _format_similar_sqls(similar_sqls: list[str] | None) -> str:
     if not similar_sqls:
         return ""
 
-    examples = "\n\n".join(f"### Similar Query {index}\n{sql.strip()}" for index, sql in enumerate(similar_sqls, 1))
+    examples = "\n\n".join(
+        f"### Similar Query {index}\n{sql.strip()}"
+        for index, sql in enumerate(similar_sqls, 1)
+    )
     return f"""\n## Similar Queries from Memory
 These may be wrong or from another context; verify schema and intent before reuse.
 

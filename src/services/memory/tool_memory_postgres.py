@@ -78,7 +78,11 @@ class ToolMemoryPostgres(PostgresMemoryRepository):
         similarity_threshold: float | None = None,
         tool_name_filter: str | None = None,
     ) -> list[ToolMemorySearchResult]:
-        threshold = self.similarity_threshold if similarity_threshold is None else similarity_threshold
+        threshold = (
+            self.similarity_threshold
+            if similarity_threshold is None
+            else similarity_threshold
+        )
         limit = self._bounded_limit(limit)
         embedding = self._embed_one(question)
         distance = AgentMemory.embedding_query.cosine_distance(embedding)
@@ -102,7 +106,10 @@ class ToolMemoryPostgres(PostgresMemoryRepository):
         )
         with self._session() as session:
             rows = session.execute(
-                select(AgentMemory.args_json, similarity).where(*filters).order_by(distance).limit(limit)
+                select(AgentMemory.args_json, similarity)
+                .where(*filters)
+                .order_by(distance)
+                .limit(limit)
             ).all()
 
         results = [

@@ -70,14 +70,20 @@ class VerificationAgent:
     def verify(self, ctx: AgentContext, draft: str) -> str | None:
         state = ctx.request_state
         remaining = max(0, self._maximum - state.get("collaboration_rounds_used", 0))
-        correction_only = bool(ctx.verifications and ctx.verifications[-1].get("correction_only"))
+        correction_only = bool(
+            ctx.verifications and ctx.verifications[-1].get("correction_only")
+        )
         gap = completion_gap(ctx)
         verdict = self._run_critic(ctx, draft, 0 if correction_only else remaining)
         verdict = self._apply_hard_gap(gap, verdict)
         verdict["correction_audit"] = correction_only
         ctx.verifications.append(verdict)
         status = verdict.get("status")
-        if verdict["is_correct"] and status in (None, "complete") and not verdict.get("next_investigations"):
+        if (
+            verdict["is_correct"]
+            and status in (None, "complete")
+            and not verdict.get("next_investigations")
+        ):
             verdict["stop_reason"] = "evidence_sufficient"
             record_stop(
                 state,
@@ -118,7 +124,11 @@ class VerificationAgent:
                 "No available check was identified to resolve the remaining evidence gap.",
             )
 
-        key = normalized_question(" ".join(sorted(checks))) + ":" + evidence_fingerprint(ctx.tool_calls_log)
+        key = (
+            normalized_question(" ".join(sorted(checks)))
+            + ":"
+            + evidence_fingerprint(ctx.tool_calls_log)
+        )
         previous = state.setdefault("_verification_checks", set())
         if key in previous:
             return self._stop(
@@ -138,12 +148,16 @@ class VerificationAgent:
                 "The collaboration round limit was reached before the remaining evidence gap could be resolved.",
             )
         previous.add(key)
-        state["verify_followups_requested"] = state.get("verify_followups_requested", 0) + 1
+        state["verify_followups_requested"] = (
+            state.get("verify_followups_requested", 0) + 1
+        )
         verdict["followup_round"] = state["collaboration_rounds_used"]
         return None
 
     @staticmethod
-    def _apply_hard_gap(gap: dict[str, Any] | None, verdict: dict[str, Any]) -> dict[str, Any]:
+    def _apply_hard_gap(
+        gap: dict[str, Any] | None, verdict: dict[str, Any]
+    ) -> dict[str, Any]:
         if not gap or gap["status"] not in {"blocked", "needs_clarification"}:
             return verdict
         if verdict.get("is_correct"):
@@ -161,7 +175,10 @@ class VerificationAgent:
     def _stop_if_research_exhausted(
         ctx: AgentContext, draft: str, verdict: dict[str, Any]
     ) -> str | None:
-        if not ctx.request_state.get("_research_budget_exhausted") or verdict["is_correct"]:
+        if (
+            not ctx.request_state.get("_research_budget_exhausted")
+            or verdict["is_correct"]
+        ):
             return None
         blocker = (
             verdict.get("blocker")
@@ -172,14 +189,22 @@ class VerificationAgent:
         )
 
     @staticmethod
-    def _stop(ctx: AgentContext, draft: str, verdict: dict, reason: str, blocker: str) -> str:
+    def _stop(
+        ctx: AgentContext, draft: str, verdict: dict, reason: str, blocker: str
+    ) -> str:
         verdict["stop_reason"] = reason
         verdict["blocker"] = blocker
         verdict["next_investigations"] = []
         record_stop(ctx.request_state, reason, blocker)
-        return draft if blocker.casefold() in draft.casefold() else draft + "\n\n" + blocker
+        return (
+            draft
+            if blocker.casefold() in draft.casefold()
+            else draft + "\n\n" + blocker
+        )
 
-    def _run_critic(self, ctx: AgentContext, draft: str, followups_remaining: int) -> dict[str, Any]:
+    def _run_critic(
+        self, ctx: AgentContext, draft: str, followups_remaining: int
+    ) -> dict[str, Any]:
         may_research = (
             followups_remaining > 0
             and not ctx.request_state.get("_research_budget_exhausted")
@@ -195,14 +220,20 @@ class VerificationAgent:
             direct_tools=(
                 self._format_tool_catalog(
                     "verification",
-                    blocked_mcp_tools=ctx.request_state.get("_mcp_blocked_tools", set()),
-                    blocked_providers=ctx.request_state.get("_mcp_blocked_providers", set()),
+                    blocked_mcp_tools=ctx.request_state.get(
+                        "_mcp_blocked_tools", set()
+                    ),
+                    blocked_providers=ctx.request_state.get(
+                        "_mcp_blocked_providers", set()
+                    ),
                     allow_documentation=documentation_enabled(ctx.request_state),
                     selected_tools=(
                         set(ctx.request_state.get("_mcp_activated_tools", set()))
                         | {
                             name
-                            for selected in ctx.request_state.get("_mcp_tool_selection", {}).values()
+                            for selected in ctx.request_state.get(
+                                "_mcp_tool_selection", {}
+                            ).values()
                             if isinstance(selected, (set, list, tuple))
                             for name in selected
                         }
@@ -220,14 +251,17 @@ class VerificationAgent:
             maximum_followups=self._maximum,
             tool_context=(
                 shared_evidence(ctx.tool_calls_log)
-                + "\n\nEvidence checklist:\n" + investigation_summary(ctx.request_state)
+                + "\n\nEvidence checklist:\n"
+                + investigation_summary(ctx.request_state)
             ),
             draft=draft,
         )
         try:
             research_tools = [
-                tool for tool in getattr(self._agent, "tools", [])
-                if may_research and knowledge_source_enabled(tool.name, ctx.request_state)
+                tool
+                for tool in getattr(self._agent, "tools", [])
+                if may_research
+                and knowledge_source_enabled(tool.name, ctx.request_state)
             ]
             raw = run_agent(
                 self._agent.clone(tools=research_tools),
@@ -266,16 +300,26 @@ class VerificationAgent:
         blocked = blocked_mcp_tools or set()
         for tool in tools:
             if agent_role == "verification" and selected_tools is not None:
-                if tool.get("name") == "discover_tools" or tool.get("name") not in selected_tools:
+                if (
+                    tool.get("name") == "discover_tools"
+                    or tool.get("name") not in selected_tools
+                ):
                     continue
-            if is_external_documentation_tool(str(tool.get("name") or "")) and not allow_documentation:
+            if (
+                is_external_documentation_tool(str(tool.get("name") or ""))
+                and not allow_documentation
+            ):
                 continue
-            if tool.get("name") in blocked or mcp_provider_for_tool(tool.get("name", "")) in (blocked_providers or set()):
+            if tool.get("name") in blocked or mcp_provider_for_tool(
+                tool.get("name", "")
+            ) in (blocked_providers or set()):
                 continue
             schema = tool.get("args_schema") or {}
             properties = schema.get("properties") or {}
             required = set(schema.get("required") or [])
-            arguments = ", ".join(f"{name}{'*' if name in required else ''}" for name in properties)
+            arguments = ", ".join(
+                f"{name}{'*' if name in required else ''}" for name in properties
+            )
             lines.append(f"- {tool.get('name')}({arguments})")
         if agent_role == "verification":
             selected = "\n".join(lines) or "No MCP schemas are preselected."

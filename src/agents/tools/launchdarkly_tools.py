@@ -94,7 +94,9 @@ def _pointer(data, path: str):
             else:
                 current = current[part]
         except (ValueError, TypeError, KeyError, IndexError):
-            raise ValueError("Requested JSON Pointer does not exist in this section.") from None
+            raise ValueError(
+                "Requested JSON Pointer does not exist in this section."
+            ) from None
     return current
 
 
@@ -123,11 +125,14 @@ def _bounded(data, *, offset: int = 0, limit: int = 20) -> dict:  # noqa: C901
             if len(value) > limit:
                 omitted.append({"path": path, "total_items": len(value)})
             return [
-                walk(item, path + f"/{i + (offset if depth == 0 else 0)}", depth + 1) for i, item in enumerate(value[:limit])
+                walk(item, path + f"/{i + (offset if depth == 0 else 0)}", depth + 1)
+                for i, item in enumerate(value[:limit])
             ]
         if isinstance(value, str) and len(value) > 2000:
             omitted.append({"path": path, "characters": len(value)})
-            return "[Large string omitted; select a smaller config subtree where possible]"
+            return (
+                "[Large string omitted; select a smaller config subtree where possible]"
+            )
         return value
 
     result = {"data": walk(data), "omitted": omitted[:30]}
@@ -157,7 +162,10 @@ def _selection_hint(flag: dict, environment: str) -> dict:
     """Resolve context-independent cases; let the agent reason about other rules."""
     targeting = flag.get("environments", {}).get(environment)
     if not isinstance(targeting, dict) or type(targeting.get("on")) is not bool:
-        return {"status": "needs_targeting", "reason": "Environment on/off state is missing."}
+        return {
+            "status": "needs_targeting",
+            "reason": "Environment on/off state is missing.",
+        }
     if targeting["on"] is False:
         index, reason = targeting.get("offVariation"), "OFF"
     else:
@@ -230,9 +238,14 @@ def create_launchdarkly_tools(client: ReadOnlyLaunchDarklyClient) -> list[ToolDe
         )
 
     def listing(read, fields, limit, offset):
-        items = [{k: item[k] for k in fields if k in item} for item in read.data.get("items", [])]
+        items = [
+            {k: item[k] for k in fields if k in item}
+            for item in read.data.get("items", [])
+        ]
         total = read.data.get("totalCount")
-        more = bool(read.data.get("_links", {}).get("next")) or (isinstance(total, int) and offset + len(items) < total)
+        more = bool(read.data.get("_links", {}).get("next")) or (
+            isinstance(total, int) and offset + len(items) < total
+        )
         return present(
             read,
             items,
@@ -243,14 +256,19 @@ def create_launchdarkly_tools(client: ReadOnlyLaunchDarklyClient) -> list[ToolDe
         )
 
     def list_projects(limit=20, offset=0):
-        projects = [{"key": key, "service": service} for key, service in SERVICE_PROJECTS.items()]
+        projects = [
+            {"key": key, "service": service}
+            for key, service in SERVICE_PROJECTS.items()
+        ]
         return json.dumps(
             {
                 "source": "Owner-approved service project registry (local configuration)",
                 "scope": "Allowed projects only; this listing does not verify live access or environment keys.",
                 "total_count": len(projects),
                 "offset": offset,
-                "next_offset": offset + limit if offset + limit < len(projects) else None,
+                "next_offset": offset + limit
+                if offset + limit < len(projects)
+                else None,
                 "data": projects[offset : offset + limit],
             }
         )
@@ -272,13 +290,17 @@ def create_launchdarkly_tools(client: ReadOnlyLaunchDarklyClient) -> list[ToolDe
             offset,
         )
 
-    def get_flag(project, flag_key, environment, section="targeting", path="", offset=0, limit=20):
+    def get_flag(
+        project, flag_key, environment, section="targeting", path="", offset=0, limit=20
+    ):
         read = client.get_flag(project, flag_key, environment)
         flag = read.data
         if section == "targeting":
             environments = flag.get("environments", {})
             if environment not in environments:
-                raise ValueError("The requested environment configuration was not returned; discover exact environment keys.")
+                raise ValueError(
+                    "The requested environment configuration was not returned; discover exact environment keys."
+                )
             selected = environments[environment]
         elif section == "variations":
             selected = flag.get("variations", [])
@@ -416,9 +438,7 @@ def create_launchdarkly_tools(client: ReadOnlyLaunchDarklyClient) -> list[ToolDe
     def safe(fn):
         def invoke(**kwargs):
             if "project" in kwargs and kwargs["project"] not in SERVICE_PROJECTS:
-                return (
-                    "Error: project is outside the owner-approved service mapping. Use ld_list_projects for the allowed keys."
-                )
+                return "Error: project is outside the owner-approved service mapping. Use ld_list_projects for the allowed keys."
             try:
                 return fn(**kwargs)
             except ValueError as error:
