@@ -1,0 +1,47 @@
+schema.sql
+  s_d40a2ace22dd5d::t_37f5b299a65104 102-103
+src/api/query_routes.py
+  s_d40a2ace22dd5d::t_325b45e09f3adb 29,32-34,461-476
+  s_d40a2ace22dd5d::t_9d5fe9ac53efa5 249,257
+  s_d40a2ace22dd5d::t_6275d4412cdbea 30,258-259
+  s_d40a2ace22dd5d::t_c82fa7dcac1e18 31
+  s_d40a2ace22dd5d::t_7cea705e27b3f8 477
+src/api/templates/playground.html
+  s_d40a2ace22dd5d::t_859c6a57e3b3c6 116-119,236-239,241,289-292,331,475-477,483-485,487-493,496-516,534,583,590-593,922
+  s_d40a2ace22dd5d::t_3fdba354838566 240
+  s_d40a2ace22dd5d::t_029fb735351d9d 478-482,494-495
+  s_d40a2ace22dd5d::t_7817633a177df6 486
+  s_d40a2ace22dd5d::t_a9b23676ecaae7 526
+  s_d40a2ace22dd5d::t_16cdc17100d129 120-121,191-194,293-295,517-525,527-533,535,537-554,1056-1060
+  s_d40a2ace22dd5d::t_8bcd88b7a61d57 536
+  s_d40a2ace22dd5d::t_3db4d1dd3826b6 1061
+src/api/query_jobs.py
+  s_d40a2ace22dd5d::t_029fb735351d9d 403-406,544-546,580-581,626
+  s_d40a2ace22dd5d::t_85168aded3fac3 631-633
+  s_d40a2ace22dd5d::t_e6854ca59e824d 596-598
+  s_d40a2ace22dd5d::t_5fc8953aef4aa1 436-452,457-460
+  s_d40a2ace22dd5d::t_027db61c52bf84 312-313,453-456,645
+  s_d40a2ace22dd5d::t_cf07d6313825c8 400,402,407,547,582-595,599
+  s_d40a2ace22dd5d::t_3fdba354838566 630,636-637
+  s_d40a2ace22dd5d::t_37f5b299a65104 30-33,42,414-415,517,537,543,548-579,600-620,624-625,634-635,638-644,646-661
+  s_d40a2ace22dd5d::t_6275d4412cdbea 338-339,461-463,621-623
+  s_d40a2ace22dd5d::t_cc7e9f3651f459 627-629
+src/db/models.py
+  s_d40a2ace22dd5d::t_37f5b299a65104 140
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "20d9ce3bb9c85dbb896d33b6552c52e8544f9c26",
+  "prompts": {},
+  "sessions": {
+    "s_d40a2ace22dd5d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2426e-466d-7f72-83ba-c3706f7b1ab5",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
