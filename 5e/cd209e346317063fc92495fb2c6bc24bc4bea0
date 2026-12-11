@@ -1,0 +1,80 @@
+README.md
+  s_d40a2ace22dd5d::t_43a7e052cb267d 140
+src/agents/orchestrator_agent.py
+  s_d40a2ace22dd5d::t_aaa213f91b4f37 18,139-144,201,236-239
+  s_d40a2ace22dd5d::t_41278d1126c53a 233-235
+src/agents/agent_routing_config.py
+  s_d40a2ace22dd5d::t_20a219d099b0b6 47-48,52-53,56-57,271-272
+  s_d40a2ace22dd5d::t_97949371e41796 50-51
+  s_d40a2ace22dd5d::t_49c512abbff2c0 49
+src/agents/knowledge_agent.py
+  s_d40a2ace22dd5d::t_de64ce6107cff3 10
+  s_d40a2ace22dd5d::t_a34166f0e00b75 24-25
+src/agents/tools/tool_def.py
+  s_d40a2ace22dd5d::t_937bb70e91ccdb 76-78,82-88
+  s_d40a2ace22dd5d::t_8f70eae81c6df9 81
+  s_d40a2ace22dd5d::t_431b85bb31cf0a 19-22,74-75
+  s_d40a2ace22dd5d::t_06e420d49b8b02 79-80
+src/agents/tools/secret_scratchpad.py
+  s_d40a2ace22dd5d::t_f79f90881d875a 38-39
+  s_d40a2ace22dd5d::t_699ac6bad3e9e5 54
+  s_d40a2ace22dd5d::t_f65de6edfb4baf 70-76
+  s_d40a2ace22dd5d::t_bfef003b74a26b 5,118-128
+  s_d40a2ace22dd5d::t_8f70eae81c6df9 94-96
+  s_d40a2ace22dd5d::t_96057026fd3b97 11,53,55-56
+  s_d40a2ace22dd5d::t_b9c6cb055a00d8 12-15,31-37,40-41
+  s_d40a2ace22dd5d::t_1175297db2297b 8,86-93,97
+  s_d40a2ace22dd5d::t_c3d66884a94a02 1-4,7,9-10,16-17,20-30,42-52,57-69,77,100-117,129-140
+  s_d40a2ace22dd5d::t_18853642323379 6
+  s_d40a2ace22dd5d::t_553c11bcde4204 18-19
+  s_d40a2ace22dd5d::t_07f92db44e1087 78-85,98-99
+src/agents/verification_prompts.py
+  s_d40a2ace22dd5d::t_58861c08d29439 4-6
+  s_d40a2ace22dd5d::t_fbf8da9c2860ad 1
+src/integrations/read_only_mcp_client.py
+  s_d40a2ace22dd5d::t_cc1cd52422a98a 39
+  s_d40a2ace22dd5d::t_104c492eeffa74 310-314,319,321
+src/agents/tools/url_tools.py
+  s_d40a2ace22dd5d::t_1cf1b5cd63e332 365-366,403-413,415-419
+  s_d40a2ace22dd5d::t_78816ed18db488 26-32,215-216
+  s_d40a2ace22dd5d::t_76c78ef57828e2 367-401,432
+  s_d40a2ace22dd5d::t_f554e6906e7b25 270-293,302,312
+  s_d40a2ace22dd5d::t_58861c08d29439 317,319-324
+  s_d40a2ace22dd5d::t_7df953e0266f71 242,245-248,261-262,266-267,294,299,304-305,310-311,315-316,318
+  s_d40a2ace22dd5d::t_348ce32b9c9ee0 833-835
+  s_d40a2ace22dd5d::t_8f70eae81c6df9 881-886
+  s_d40a2ace22dd5d::t_66c32a295a70ea 911,913,917,1061
+  s_d40a2ace22dd5d::t_d2ff45512c95cf 53
+  s_d40a2ace22dd5d::t_bd13ee44151825 467,472,477-479
+  s_d40a2ace22dd5d::t_7f511f1477640d 859-861,890-897,899-902
+  s_d40a2ace22dd5d::t_cbeb562896f65c 361,414
+  s_d40a2ace22dd5d::t_1ab2cc1f0ff146 57,61
+  s_d40a2ace22dd5d::t_e6944e26b90267 1105
+  s_d40a2ace22dd5d::t_c60bf389a9fa77 815-817,820-822,838
+  s_d40a2ace22dd5d::t_91d4043dd961cf 898
+  s_d40a2ace22dd5d::t_1d2913e61cc079 360
+  s_d40a2ace22dd5d::t_c4aeeac24445c2 333-335,339-340,344,420-431
+  s_d40a2ace22dd5d::t_b08767f27582a1 165
+  s_d40a2ace22dd5d::t_fd60b23f2c6a59 327-329,336-338,354-359,362,435-439,443,468-471,473-476,480,482,484-488,490-494,496,499,501,503,508-530,532,537-548
+  s_d40a2ace22dd5d::t_0040fb18b6c436 803-811,824,879-880,887-888
+  s_d40a2ace22dd5d::t_c67b2614506b89 789-793,801-802,812-814,818-819,823,825-832,836-837,839-840,844,869-878,889
+  s_d40a2ace22dd5d::t_f5550995322443 1201-1204,1226-1227
+  s_d40a2ace22dd5d::t_6a8f321becfe16 151,727
+  s_d40a2ace22dd5d::t_a9baf39b21ac3f 434,549-550
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "5ecd209e346317063fc92495fb2c6bc24bc4bea0",
+  "prompts": {},
+  "sessions": {
+    "s_d40a2ace22dd5d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2426e-466d-7f72-83ba-c3706f7b1ab5",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
