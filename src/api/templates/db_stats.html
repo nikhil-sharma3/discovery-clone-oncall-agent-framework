@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DB stats · CORE On-call Agent</title>
+  <style>
+    :root{color-scheme:light;--bg:#f4f3ef;--surface:#fff;--ink:#203027;--muted:#69776e;--line:#dfe4df;--green:#176b55;--green-soft:#eaf4ef;--lime:#d7f06a;--amber:#9a5a30;--red:#a33a32}
+    *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 12% 0%,#d7f06335,transparent 34rem),var(--bg);color:var(--ink);font:15px/1.5 Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}.shell{width:min(1120px,calc(100% - 36px));margin:28px auto 56px}.topbar{display:flex;justify-content:space-between;align-items:center;gap:20px;margin-bottom:38px}.brand{display:flex;align-items:center;gap:11px;font-weight:760;letter-spacing:-.03em}.brand-mark{display:grid;place-items:center;width:34px;height:34px;border-radius:11px;background:var(--ink);color:var(--lime);font-weight:760}nav{display:flex;flex-wrap:wrap;gap:4px}nav a{padding:8px 11px;border-radius:8px;color:var(--muted);font-size:13px;text-decoration:none}nav a[aria-current=page]{background:var(--ink);color:white;font-weight:650}.intro{margin-bottom:20px}.eyebrow{color:var(--green);font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;margin:0 0 7px}h1{font-size:clamp(32px,5vw,48px);line-height:1.1;letter-spacing:-.05em;margin:0 0 10px}h2{font-size:17px;letter-spacing:-.02em;margin:0 0 10px}.muted{color:var(--muted);margin:0}.panel{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:20px;margin-top:16px;box-shadow:0 18px 48px #202f270a}.summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}.stat{padding:15px;border-radius:12px;background:var(--bg);min-width:0}.stat-label{color:var(--muted);font-size:12px;font-weight:650}.stat-value{font-size:21px;font-weight:760;letter-spacing:-.03em;overflow-wrap:anywhere}.stat-detail{color:var(--muted);font-size:12px}.section-head{display:flex;justify-content:space-between;align-items:center;gap:14px;margin-bottom:12px}button{font:inherit;font-weight:650;padding:9px 12px;border:0;border-radius:9px;background:var(--green);color:#fff;cursor:pointer}button:disabled{opacity:.55;cursor:wait}.actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}.action{border:1px solid var(--line);border-radius:13px;padding:15px}.action p{font-size:13px;color:var(--muted);min-height:58px;margin:5px 0 13px}.action button{background:var(--ink)}.danger-note{color:var(--amber)!important}.status{margin-top:12px;color:var(--muted);font-size:13px}.status.error{color:var(--red)}.table-wrap{width:100%;overflow-x:auto}table{border-collapse:collapse;width:100%;min-width:720px;font-size:13px}th,td{text-align:left;padding:10px 9px;border-bottom:1px solid var(--line);white-space:nowrap}th{color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.05em}td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}.empty{padding:14px;border-radius:10px;background:var(--bg);color:var(--muted)}.footnote{font-size:12px;color:var(--muted);margin:12px 0 0}:focus-visible{outline:3px solid #7cb69f;outline-offset:3px}@media(max-width:760px){.shell{width:calc(100% - 24px);margin-top:18px}.topbar{align-items:flex-start;flex-direction:column}.panel{padding:15px}.section-head{align-items:flex-start;flex-direction:column}.action p{min-height:0}}
+  </style>
+</head>
+<body>
+<main class="shell">
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark">C</span><span>CORE On-call Agent</span></div>
+    <nav aria-label="Workbench">
+      <a href="{{ request.script_root }}/playground">Playground</a>
+      <a href="{{ request.script_root }}/learnings/review">Learnings</a>
+      <a href="{{ request.script_root }}/learnings/graph">Code graph</a>
+      <a href="{{ request.script_root }}/tool-recommender">Tool ranker</a>
+      <a href="{{ request.script_root }}/tool-guidance">Tool guidance</a>
+      <a href="{{ request.script_root }}/db-stats" aria-current="page">DB stats</a>
+    </nav>
+  </header>
+
+  <section class="intro"><p class="eyebrow">Local persistence</p><h1>Database storage</h1>
+    <p class="muted">Inspect PostgreSQL bytes by table and run separate, explicit maintenance actions for duplicate learnings and reusable table space.</p>
+  </section>
+  {% if not available %}<section class="panel"><p class="danger-note">Database persistence is disabled for this instance.</p></section>{% else %}
+  <section class="panel" aria-live="polite">
+    <div class="section-head"><div><h2>Database totals</h2><p class="muted" id="database-name">Loading…</p></div><button id="refresh" type="button">Refresh stats</button></div>
+    <div class="summary" id="summary"></div>
+    <p class="status" id="updated"></p>
+  </section>
+
+  <section class="panel">
+    <h2>Agent memory records</h2>
+    <p class="muted">Counts include knowledge learnings and tool memories. Row payload bytes are approximate and exclude shared indexes and table overhead. Exact learning duplicate detection compares scope, status, evidence, content, and embedding.</p>
+    <div class="table-wrap" style="margin-top:10px"><table><thead><tr><th>Record type</th><th class="num">Records</th><th class="num">Approx. row payload</th></tr></thead><tbody id="memory-types"><tr><td colspan="3">Loading…</td></tr></tbody></table></div>
+  </section>
+
+  <section class="panel">
+    <h2>Learning maintenance</h2>
+    <p class="muted">These actions are separate. Duplicate removal keeps one copy when the complete stored learning payload matches; VACUUM prepares reusable table space and does not guarantee smaller database files.</p>
+    <div class="actions" style="margin-top:14px">
+      <article class="action"><h2>Remove exact duplicate learnings</h2><p id="duplicate-summary">Checking for identical records…</p><button id="dedupe" type="button" disabled>Compact exact duplicates</button></article>
+      <article class="action"><h2>Reclaim reusable table space</h2><p class="danger-note">Runs VACUUM (ANALYZE) on the shared agent_memories table, used by learnings and tool memories. It can take time but does not take an exclusive table lock.</p><button id="vacuum" type="button">Run VACUUM</button></article>
+    </div>
+    <p class="status" id="action-status" role="status" aria-live="polite"></p>
+  </section>
+
+  <section class="panel">
+    <div class="section-head"><div><h2>Tables and indexes</h2><p class="muted">PostgreSQL relation totals include table data, indexes, and TOAST storage. Live and dead row counts are estimates.</p></div></div>
+    <div class="table-wrap"><table><thead><tr><th>Schema · table</th><th class="num">Total bytes</th><th class="num">Table bytes</th><th class="num">Index bytes</th><th class="num">Live rows</th><th class="num">Dead rows</th></tr></thead><tbody id="tables"><tr><td colspan="6">Loading…</td></tr></tbody></table></div>
+  </section>
+  {% endif %}
+</main>
+{% if available %}<script>
+  const apiRoot = "{{ request.script_root }}/db-stats";
+  const $ = (id) => document.getElementById(id);
+  const humanBytes = (value) => {
+    let bytes = Number(value || 0);
+    if (bytes < 1024) return `${bytes} B`;
+    const units = ["KiB", "MiB", "GiB", "TiB"];
+    let index = -1;
+    do { bytes /= 1024; index++; } while (bytes >= 1024 && index < units.length - 1);
+    return `${bytes.toFixed(2)} ${units[index]}`;
+  };
+  const byteCell = (value) => `${Number(value || 0).toLocaleString()} B · ${humanBytes(value)}`;
+  async function requestJson(url, options) {
+    const response = await fetch(url, options);
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
+    return data;
+  }
+  async function refreshStats() {
+    $("refresh").disabled = true;
+    try {
+      const data = await requestJson(`${apiRoot}/data`, {cache: "no-store"});
+      $("updated").classList.remove("error");
+      const target = data.database.host ? ` · ${data.database.host}:${data.database.port || "default port"}` : "";
+      $("database-name").textContent = `Database: ${data.database.name}${target}`;
+      const cards = [
+        ["Database size", humanBytes(data.database.total_bytes), `${Number(data.database.total_bytes).toLocaleString()} bytes · physical size reported by PostgreSQL`],
+        ["User table storage", humanBytes(data.table_bytes_total), `${Number(data.table_bytes_total).toLocaleString()} bytes · tables, indexes, and TOAST`],
+        ["Exact duplicate rows", Number(data.exact_learning_duplicates.rows).toLocaleString(), `${Number(data.exact_learning_duplicates.groups).toLocaleString()} duplicate groups`]
+      ];
+      $("summary").replaceChildren(...cards.map(([label, value, detail]) => {
+        const card = document.createElement("div"); card.className = "stat";
+        const title = document.createElement("div"); title.className = "stat-label"; title.textContent = label;
+        const amount = document.createElement("div"); amount.className = "stat-value"; amount.textContent = value;
+        const exact = document.createElement("div"); exact.className = "stat-detail"; exact.textContent = detail;
+        card.append(title, amount, exact); return card;
+      }));
+      $("memory-types").replaceChildren(...(data.memory_types.length ? data.memory_types.map((item) => {
+        const row = document.createElement("tr");
+        for (const value of [item.type, Number(item.records).toLocaleString(), byteCell(item.row_payload_bytes)]) {
+          const cell = document.createElement("td"); cell.textContent = value;
+          if (value.includes(" B · ") || /^\d/.test(value)) cell.className = "num";
+          row.append(cell);
+        }
+        return row;
+      }) : [emptyRow(3, "No memory records")]));
+      $("tables").replaceChildren(...(data.tables.length ? data.tables.map((item) => {
+        const row = document.createElement("tr");
+        const values = [`${item.schema} · ${item.table_name}`, byteCell(item.total_bytes), byteCell(item.table_bytes), byteCell(item.index_bytes), Number(item.live_rows).toLocaleString(), Number(item.dead_rows).toLocaleString()];
+        values.forEach((value, index) => { const cell = document.createElement("td"); cell.textContent = value; if (index > 0) cell.className = "num"; row.append(cell); });
+        return row;
+      }) : [emptyRow(6, "No user tables")]));
+      const duplicates = data.exact_learning_duplicates;
+      $("duplicate-summary").textContent = `${Number(duplicates.rows).toLocaleString()} exact duplicate rows across ${Number(duplicates.groups).toLocaleString()} groups.`;
+      $("dedupe").disabled = Number(duplicates.rows) === 0;
+      $("updated").textContent = `Last refreshed ${new Date().toLocaleString()}`;
+    } catch (error) {
+      $("updated").textContent = error.message;
+      $("updated").classList.add("error");
+    } finally { $("refresh").disabled = false; }
+  }
+  function emptyRow(columns, message) {
+    const row = document.createElement("tr"); const cell = document.createElement("td");
+    cell.colSpan = columns; cell.textContent = message; row.append(cell); return row;
+  }
+  async function runAction(button, label, endpoint, confirmText) {
+    if (!window.confirm(confirmText)) return;
+    button.disabled = true; $("action-status").classList.remove("error"); $("action-status").textContent = `${label}…`;
+    try {
+      const data = await requestJson(`${apiRoot}/${endpoint}`, {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"});
+      $("action-status").textContent = data.message || `${label} finished. Removed ${data.removed_records ?? 0} duplicate records.`;
+      await refreshStats();
+    } catch (error) { $("action-status").textContent = error.message; $("action-status").classList.add("error"); }
+    finally {
+      if (button.id !== "dedupe" || $("action-status").classList.contains("error")) button.disabled = false;
+    }
+  }
+  $("refresh").addEventListener("click", refreshStats);
+  $("dedupe").addEventListener("click", () => runAction($("dedupe"), "Removing exact duplicate learnings", "compact-learnings", "Remove learning rows only when their complete stored content, scope, status, evidence, and embedding are identical? One copy of each will remain."));
+  $("vacuum").addEventListener("click", () => runAction($("vacuum"), "Running VACUUM (ANALYZE)", "vacuum-learning-storage", "Run non-exclusive VACUUM (ANALYZE) on agent_memories? It makes dead-row space reusable but may not reduce the database size shown."));
+  refreshStats();
+</script>{% endif %}
+</body>
+</html>
