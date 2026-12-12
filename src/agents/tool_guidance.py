@@ -327,7 +327,14 @@ def _observation(call: dict[str, Any], usefulness: float | None) -> dict[str, An
         )
         if key in output_mapping
     ]
-    status = str(call.get("status") or "unknown")
+    status = str(call.get("status") or "").strip().lower()
+    if status not in {"success", "failure"}:
+        if call.get("success") is False:
+            status = "failure"
+        elif call.get("success") is True:
+            status = "success"
+        else:
+            status = "unknown"
     if status == "failure":
         error_kind = classify_failure(output)
     else:
@@ -339,7 +346,7 @@ def _observation(call: dict[str, Any], usefulness: float | None) -> dict[str, An
     )
     failure_detail = (
         _safe_failure_detail(output, arguments)
-        if error_kind == "tool-reported error"
+        if error_kind in {"tool-reported error", "not found"}
         or (error_kind == "input validation" and not input_issues)
         else ""
     )
@@ -543,10 +550,159 @@ def guidance_from_stats(  # noqa: C901 - renders the compact procedural guide
         useful_total = useful
     if not_useful is not None:
         not_useful_total = not_useful
-    # Put instructions the model can act on first. Keep the observed schema and
-    # response shape as supporting detail, rather than letting telemetry read
-    # like a second tool schema.
+    # Put learned failure and retry signals first so _MAX_GUIDANCE_CHARS never
+    # truncates them behind verbose parameter descriptions.
+    priority_parts: list[str] = []
     parts: list[str] = []
+
+    failure_signals: list[tuple[int, str]] = []
+    for item in patterns:
+        errors = item.get("errors") if isinstance(item.get("errors"), dict) else {}
+        if not errors:
+            continue
+        shape = (
+            item.get("input_shape") if isinstance(item.get("input_shape"), dict) else {}
+        )
+        fields = sorted(str(name) for name in shape if not _SECRET.search(str(name)))
+        input_label = (
+            " + ".join(f"`{name}`" for name in fields[:6]) or "unrecorded inputs"
+        )
+        shape_calls = int(item.get("calls", 0))
+        recent_failure_rate = float(item.get("failure_rate", 0.0) or 0.0)
+        raw_signatures = item.get("failure_signatures")
+        signatures: list[tuple[str, int, list[dict[str, Any]], str]] = []
+        if isinstance(raw_signatures, dict) and raw_signatures:
+            for raw_signature, count in raw_signatures.items():
+                try:
+                    decoded_signature = json.loads(raw_signature)
+                except (TypeError, ValueError):
+                    continue
+                if not isinstance(decoded_signature, dict):
+                    continue
+                issues = decoded_signature.get("issues")
+                signatures.append(
+                    (
+                        str(decoded_signature.get("kind") or "tool-reported error"),
+                        int(count),
+                        issues if isinstance(issues, list) else [],
+                        str(decoded_signature.get("detail") or ""),
+                    )
+                )
+        else:
+            # Older records grouped error counts by the same value-free input shape.
+            signatures.extend(
+                (str(kind), int(count), [], "") for kind, count in errors.items()
+            )
+        for kind, count, issues, detail in signatures:
+            if (
+                not isinstance(count, int)
+                or count < 2
+                or shape_calls <= 0
+                or (
+                    count / shape_calls <= 0.5
+                    and recent_failure_rate < 0.35
+                    and count < 5
+                )
+            ):
+                continue
+            # Access/setup failures are diagnostic, not evidence about tool-use quality.
+            if kind in {"authentication", "authorization"}:
+                continue
+            if kind == "input validation":
+                issue_guidance = []
+                for issue in issues[:3]:
+                    field = str(issue.get("field") or "input")
+                    issue_kind = issue.get("issue")
+                    field_contract = input_contract.get(field, {})
+                    if issue_kind == "wrong_type":
+                        issue_guidance.append(
+                            f"`{field}` expected {issue.get('expected')} but received {issue.get('actual')}"
+                        )
+                    elif issue_kind == "missing_required":
+                        issue_guidance.append(f"required `{field}` was missing")
+                    elif issue_kind == "invalid_choice":
+                        choices = field_contract.get("choices", [])
+                        allowed = f"; allowed choices: {choices}" if choices else ""
+                        issue_guidance.append(
+                            f"`{field}` did not match an allowed choice{allowed}"
+                        )
+                    elif issue_kind == "below_minimum":
+                        exclusive = "exclusiveMinimum" in field_contract
+                        minimum = field_contract.get(
+                            "exclusiveMinimum" if exclusive else "minimum"
+                        )
+                        relation = "greater than" if exclusive else "at least"
+                        issue_guidance.append(f"`{field}` must be {relation} {minimum}")
+                    elif issue_kind == "above_maximum":
+                        exclusive = "exclusiveMaximum" in field_contract
+                        maximum = field_contract.get(
+                            "exclusiveMaximum" if exclusive else "maximum"
+                        )
+                        relation = "less than" if exclusive else "at most"
+                        issue_guidance.append(f"`{field}` must be {relation} {maximum}")
+                    elif issue_kind == "too_short":
+                        issue_guidance.append(
+                            f"`{field}` was shorter than {field_contract.get('minLength')} characters"
+                        )
+                    elif issue_kind == "too_long":
+                        issue_guidance.append(
+                            f"`{field}` exceeded {field_contract.get('maxLength')} characters"
+                        )
+                action = (
+                    "correct " + "; ".join(issue_guidance) + " before retrying"
+                    if issue_guidance
+                    else "check those fields and values against the live schema before retrying"
+                )
+            elif kind == "not found":
+                action = (
+                    "verify the identifiers and scope against discovery before retrying"
+                )
+            elif kind in {"timeout", "rate limit"}:
+                action = "wait or back off before one safe retry"
+            else:
+                action = "inspect the exact error and correct its cause before retrying"
+            error_label = (
+                f"tool error ({detail})"
+                if kind == "tool-reported error" and detail
+                else "unclassified tool error"
+                if kind == "tool-reported error"
+                else f"not found ({detail})"
+                if kind == "not found" and detail
+                else f"input validation ({detail})"
+                if kind == "input validation" and detail and not issues
+                else str(kind)
+            )
+            signal = (
+                f"Repeated {error_label} occurred {count} times in {shape_calls} "
+                f"calls with input fields "
+                f"{input_label}; {action}. Values are not retained, so treat this as a "
+                "recurrent correlation, not proof that the fields caused the error."
+            )
+            failure_signals.append((count, signal))
+    if failure_signals:
+        failure_signals.sort(key=lambda pair: pair[0], reverse=True)
+        priority_parts.append(
+            "Failure/input signals: "
+            + " ".join(signal for _, signal in failure_signals[:2])
+        )
+    if retry_totals:
+        recovered = retry_totals.get("same_input_recovered", 0)
+        repeated_failure = retry_totals.get("same_input_still_failed", 0)
+        if recovered or repeated_failure:
+            priority_parts.append(
+                f"Same-input retries recovered {recovered} time(s) and failed "
+                f"again {repeated_failure} time(s); this is a small-sample signal, "
+                "not a guarantee."
+            )
+        changed_recovered = retry_totals.get("changed_input_recovered", 0)
+        changed_failed = retry_totals.get("changed_input_still_failed", 0)
+        if changed_failed >= 2:
+            priority_parts.append(
+                f"Retrying with changed inputs recovered {changed_recovered} time(s) "
+                f"and still failed {changed_failed} time(s); switch to an alternate "
+                "tool when the same capability or revision error repeats."
+            )
+
     required = [name for name, spec in input_contract.items() if spec.get("required")]
     optional = [
         name for name, spec in input_contract.items() if not spec.get("required")
@@ -695,145 +851,14 @@ def guidance_from_stats(  # noqa: C901 - renders the compact procedural guide
             "the schema and response rather than proven effectiveness."
         )
 
-    failure_signals: list[tuple[int, str]] = []
-    for item in patterns:
-        errors = item.get("errors") if isinstance(item.get("errors"), dict) else {}
-        if not errors:
-            continue
-        shape = (
-            item.get("input_shape") if isinstance(item.get("input_shape"), dict) else {}
-        )
-        fields = sorted(str(name) for name in shape if not _SECRET.search(str(name)))
-        input_label = (
-            " + ".join(f"`{name}`" for name in fields[:6]) or "unrecorded inputs"
-        )
-        shape_calls = int(item.get("calls", 0))
-        raw_signatures = item.get("failure_signatures")
-        signatures: list[tuple[str, int, list[dict[str, Any]], str]] = []
-        if isinstance(raw_signatures, dict) and raw_signatures:
-            for raw_signature, count in raw_signatures.items():
-                try:
-                    decoded_signature = json.loads(raw_signature)
-                except (TypeError, ValueError):
-                    continue
-                if not isinstance(decoded_signature, dict):
-                    continue
-                issues = decoded_signature.get("issues")
-                signatures.append(
-                    (
-                        str(decoded_signature.get("kind") or "tool-reported error"),
-                        int(count),
-                        issues if isinstance(issues, list) else [],
-                        str(decoded_signature.get("detail") or ""),
-                    )
-                )
-        else:
-            # Older records grouped error counts by the same value-free input shape.
-            signatures.extend(
-                (str(kind), int(count), [], "") for kind, count in errors.items()
-            )
-        for kind, count, issues, detail in signatures:
-            if (
-                not isinstance(count, int)
-                or count < 2
-                or shape_calls <= 0
-                or count / shape_calls <= 0.5
-            ):
-                continue
-            # Access/setup failures are diagnostic, not evidence about tool-use quality.
-            if kind in {"authentication", "authorization"} or count < 2:
-                continue
-            if kind == "input validation":
-                issue_guidance = []
-                for issue in issues[:3]:
-                    field = str(issue.get("field") or "input")
-                    issue_kind = issue.get("issue")
-                    field_contract = input_contract.get(field, {})
-                    if issue_kind == "wrong_type":
-                        issue_guidance.append(
-                            f"`{field}` expected {issue.get('expected')} but received {issue.get('actual')}"
-                        )
-                    elif issue_kind == "missing_required":
-                        issue_guidance.append(f"required `{field}` was missing")
-                    elif issue_kind == "invalid_choice":
-                        choices = field_contract.get("choices", [])
-                        allowed = f"; allowed choices: {choices}" if choices else ""
-                        issue_guidance.append(
-                            f"`{field}` did not match an allowed choice{allowed}"
-                        )
-                    elif issue_kind == "below_minimum":
-                        exclusive = "exclusiveMinimum" in field_contract
-                        minimum = field_contract.get(
-                            "exclusiveMinimum" if exclusive else "minimum"
-                        )
-                        relation = "greater than" if exclusive else "at least"
-                        issue_guidance.append(f"`{field}` must be {relation} {minimum}")
-                    elif issue_kind == "above_maximum":
-                        exclusive = "exclusiveMaximum" in field_contract
-                        maximum = field_contract.get(
-                            "exclusiveMaximum" if exclusive else "maximum"
-                        )
-                        relation = "less than" if exclusive else "at most"
-                        issue_guidance.append(f"`{field}` must be {relation} {maximum}")
-                    elif issue_kind == "too_short":
-                        issue_guidance.append(
-                            f"`{field}` was shorter than {field_contract.get('minLength')} characters"
-                        )
-                    elif issue_kind == "too_long":
-                        issue_guidance.append(
-                            f"`{field}` exceeded {field_contract.get('maxLength')} characters"
-                        )
-                action = (
-                    "correct " + "; ".join(issue_guidance) + " before retrying"
-                    if issue_guidance
-                    else "check those fields and values against the live schema before retrying"
-                )
-            elif kind == "not found":
-                action = (
-                    "verify the identifiers and scope against discovery before retrying"
-                )
-            elif kind in {"timeout", "rate limit"}:
-                action = "wait or back off before one safe retry"
-            else:
-                action = "inspect the exact error and correct its cause before retrying"
-            error_label = (
-                f"tool error ({detail})"
-                if kind == "tool-reported error" and detail
-                else "unclassified tool error"
-                if kind == "tool-reported error"
-                else f"input validation ({detail})"
-                if kind == "input validation" and detail and not issues
-                else str(kind)
-            )
-            signal = (
-                f"Repeated {error_label} occurred {count} times in {shape_calls} "
-                f"calls with input fields "
-                f"{input_label}; {action}. Values are not retained, so treat this as a "
-                "recurrent correlation, not proof that the fields caused the error."
-            )
-            failure_signals.append((count, signal))
-    if failure_signals:
-        failure_signals.sort(key=lambda pair: pair[0], reverse=True)
-        parts.append(
-            "Failure/input signals: "
-            + " ".join(signal for _, signal in failure_signals[:2])
-        )
-    if retry_totals:
-        recovered = retry_totals.get("same_input_recovered", 0)
-        repeated_failure = retry_totals.get("same_input_still_failed", 0)
-        if recovered or repeated_failure:
-            parts.append(
-                f"Same-input retries recovered {recovered} time(s) and failed "
-                f"again {repeated_failure} time(s); this is a small-sample signal, "
-                "not a guarantee."
-            )
-    if not parts:
+    combined = [*priority_parts, *parts]
+    if not combined:
         return (
             "No procedural pattern is established yet. Use the live tool schema, "
             "inspect the returned evidence, and avoid repeating a call without a "
             "new reason."
         )
-    return " ".join(parts)[:_MAX_GUIDANCE_CHARS]
+    return " ".join(combined)[:_MAX_GUIDANCE_CHARS]
 
 
 def _safe_input_fingerprint(arguments: Any) -> str:

@@ -14,6 +14,7 @@ from threading import Lock
 from typing import Any
 from urllib.parse import (
     parse_qsl,
+    quote_plus,
     unquote_plus,
     urlencode,
     urljoin,
@@ -39,19 +40,32 @@ from src.agents.tools.secret_scratchpad import (
 )
 from src.agents.tools.tool_def import ToolDef
 from src.llm.run_context import current_request_context
+from src.settings import setting
 
 _MAX_PARALLEL = 4
 _FETCH_TIMEOUT_S = 20
 _DEFAULT_CHUNK_SIZE = 8_000
 _MAX_CHUNK_SIZE = 12_000
 _MAX_BATCH_CHARS = 24_000
+_MAX_CURL_BODY_BYTES = 256_000
 _API_RETURNED_URLS_KEY = "_api_returned_urls"
 _USER_SUPPLIED_URLS_KEY = "_user_supplied_urls"
 _USER_SUPPLIED_CURL_COMMANDS_KEY = "_user_supplied_curl_commands"
 _FETCHED_PAGE_CACHE_KEY = "_fetch_urls_page_cache"
 _MAX_CAPTURED_CURL_COMMANDS = 8
-_MAX_SHARED_CURL_BODY_CHARS = 250
+_MAX_SHARED_CURL_BODY_CHARS = 1_000
 _MAX_SHARED_CURL_EVIDENCE_CHARS = 4_000
+_ALL_ROLES = [
+    "pcomp",
+    "gql_router",
+    "layout_service",
+    "auth_services",
+    "deployment",
+    "launchdarkly",
+    "atlassian",
+    "coralogix",
+    "core",
+]
 _SAFE_SHARED_CURL_HEADERS = {
     "content-type",
     "date",
@@ -71,7 +85,10 @@ _ALLOWED_HOST_SUFFIXES = (
 _URL_RE = re.compile(r"https?://[^\s<>\"'`]+", re.IGNORECASE)
 _TRAILING_URL_PUNCTUATION = ".,;:)]}"
 _BODY_SECRET_RE = re.compile(
-    r"(?i)([\"']?(?:[a-z0-9_-]*token|authorization|cookie|set-cookie|password|secret|credential|jwt|session|state|code_verifier|api[_-]?key|private[_-]?key|x-bf-vk)[\"']?\s*[:=]\s*[\"']?)([^\"'&,\s}\]]+)"
+    r"(?i)([\"']?(?:(?:access|refresh|id|auth|user|csrf|xsrf|oauth|bearer|session)"
+    r"[_-]?token|token|authorization|cookie|set-cookie|password|secret|credential|"
+    r"jwt|session[_-]?id|code_verifier|api[_-]?key|private[_-]?key|x-bf-vk)"
+    r"[\"']?\s*[:=]\s*[\"']?)([^\"'&,\s}\]]+)"
 )
 _BEARER_RE = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/-]+=*")
 _SENSITIVE_HEADER_RE = re.compile(
@@ -79,7 +96,12 @@ _SENSITIVE_HEADER_RE = re.compile(
 )
 _CURL_QUERY_PARAM_RE = re.compile(r"([?&])([^=&#]+)=([^&#]*)")
 _CURL_SECRET_NAME_RE = re.compile(
-    r"(?i)(token|password|passwd|secret|api[_-]?key|private[_-]?key|x-bf-vk|authorization|cookie|signature|(^|[_-])sig($|[_-])|jwt|session|(^|[_-])auth($|[_-])|(^|[_-])code($|[_-])|(^|[_-])state($|[_-]))"
+    r"(?i)(?:^state$|(?:^|[_-])("
+    r"access[_-]?token|refresh[_-]?token|id[_-]?token|auth[_-]?token|user[_-]?token|"
+    r"token|password|passwd|secret|api[_-]?key|private[_-]?key|x-bf-vk|"
+    r"authorization|cookie|signature|sig|jwt|session[_-]?id|auth|"
+    r"oauth[_-]?code|oauth[_-]?state|code_verifier"
+    r")(?:$|[_-]))"
 )
 _REDACT_PARAMS = {
     "request_id",
@@ -112,7 +134,7 @@ _REDACT_PARAMS = {
 }
 _CURL_COMMAND_PATTERNS = (
     re.compile(r"(?is)```(?:bash|sh|shell)?\s*(curl\b[\s\S]*?)```"),
-    re.compile(r"(?m)^[ \t]*(?:\$[ \t]*)?(curl\b[^\n]*(?:\\\n[^\n]*)*)"),
+    re.compile(r"(?m)^[ \t]*(?:\$[ \t]*)?(curl\b[^\r\n]*(?:\\[ \t]*\r?\n[^\r\n]*)*)"),
 )
 _SHARED_PRIVATE_FIELD_RE = re.compile(
     r"(?i)(?:^|[_-])(email|e-mail|phone|mobile|msisdn|user[_-]?id|customer[_-]?id|"
@@ -122,8 +144,24 @@ _SHARED_PRIVATE_FIELD_RE = re.compile(
     r"location|mac1?)(?:$|[_-])"
 )
 _EMAIL_ADDRESS_RE = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.I)
-_SECRET_REFERENCE_RE = re.compile(
-    r"\{\{secret:[A-Za-z0-9_.-]+(?:\|(?:url|path))?\}\}"
+_SECRET_REFERENCE_RE = re.compile(r"\{\{secret:[A-Za-z0-9_.-]+(?:\|(?:url|path))?\}\}")
+_CURL_SHORT_FLAGS = frozenset({"s", "S", "i", "q", "v", "g", "f", "L", "G", "I"})
+_CURL_LONG_VALUE_OPTIONS = frozenset(
+    {
+        "--request",
+        "--header",
+        "--cookie",
+        "--user",
+        "--data",
+        "--data-raw",
+        "--data-binary",
+        "--data-urlencode",
+        "--max-time",
+        "--connect-timeout",
+        "--user-agent",
+        "--referer",
+        "--url",
+    }
 )
 
 
@@ -334,7 +372,7 @@ def _redact_user_curl_text(
             continue
         command = match.group(1).strip()
         safe_prefix, url_index = _redact_user_urls(
-            text[cursor:match.start()], text_index, scratch_state, url_index
+            text[cursor : match.start()], text_index, scratch_state, url_index
         )
         parts.append(safe_prefix)
         if command not in commands:
@@ -363,12 +401,12 @@ def _redact_user_urls(
     for match in _URL_RE.finditer(segment):
         matched_url = match.group()
         raw_url = matched_url.rstrip(_TRAILING_URL_PUNCTUATION)
-        safe_parts.append(segment[cursor:match.start()])
+        safe_parts.append(segment[cursor : match.start()])
         url_index += 1
         safe_parts.append(
             _redact_curl_url(raw_url, state, f"user{text_index + 1}.url{url_index}")
         )
-        safe_parts.append(matched_url[len(raw_url):])
+        safe_parts.append(matched_url[len(raw_url) :])
         cursor = match.end()
     safe_parts.append(segment[cursor:])
     return "".join(safe_parts), url_index
@@ -519,9 +557,7 @@ def _curl_http_response_details(
     if isinstance(body, str) and (
         "json" in content_type or content_type.startswith("text/")
     ):
-        excerpt = _redact_shared_curl_excerpt(
-            str(redact_known_secrets(body, state))
-        )
+        excerpt = _redact_shared_curl_excerpt(str(redact_known_secrets(body, state)))
         if excerpt:
             details["response_excerpt"] = excerpt[:_MAX_SHARED_CURL_BODY_CHARS]
     return details
@@ -624,7 +660,9 @@ def _upsert_curl_evidence(
                 "coverage": [
                     {
                         "dimension": "curl_execution",
-                        "values": [str(item.get("execution", "")) for item in records.values()],
+                        "values": [
+                            str(item.get("execution", "")) for item in records.values()
+                        ],
                         "status": "complete",
                         "notes": "A response status is present only when a request received an HTTP response.",
                     }
@@ -651,7 +689,11 @@ def _capture_embedded_curl_commands(page_text: str) -> str:
         index = _index_embedded_curl_command(command, commands, state)
         if index is None:
             replacements.append(
-                (start, end, "[Additional embedded curl omitted: capture limit reached]")
+                (
+                    start,
+                    end,
+                    "[Additional embedded curl omitted: capture limit reached]",
+                )
             )
             continue
         safe_command = _redact_curl_command(command, state, f"curl{index}.input")
@@ -700,7 +742,7 @@ def _index_embedded_curl_command(
     return index
 
 
-def _redact_curl_url(
+def _redact_curl_url(  # noqa: C901
     url: str, state: dict[str, Any] | None = None, prefix: str = "url"
 ) -> str:
     parts = urlsplit(url)
@@ -800,13 +842,18 @@ def _redact_curl_url(
     return urlunsplit((parts.scheme, netloc, path, query, fragment))
 
 
-def _redact_curl_command(
+def _normalize_curl_command(command: str) -> str:
+    # Handle CRLF and trailing spaces after line-continuation backslashes.
+    return re.sub(r"\\[ \t]*\r?\n", " ", command)
+
+
+def _redact_curl_command(  # noqa: C901
     command: str,
     state: dict[str, Any] | None = None,
     prefix: str = "curl",
 ) -> str:
     try:
-        tokens = shlex.split(command)
+        tokens = shlex.split(_normalize_curl_command(command))
     except ValueError:
         return _redact_inline_secrets(command, state, prefix)
 
@@ -824,6 +871,7 @@ def _redact_curl_command(
             "--data",
             "--data-raw",
             "--data-binary",
+            "--data-urlencode",
         }:
             i += 1
             if i >= len(tokens):
@@ -927,7 +975,8 @@ def _user_supplied_curl_commands() -> list[str]:
         return [str(command) for command in local_commands]
     for statement in _user_statements():
         for match in re.finditer(
-            r"(?im)^[ \t]*(?:\$[ \t]*)?(curl\b[^\n]*(?:\\\n[^\n]*)*)", statement
+            r"(?im)^[ \t]*(?:\$[ \t]*)?(curl\b[^\r\n]*(?:\\[ \t]*\r?\n[^\r\n]*)*)",
+            statement,
         ):
             command = match.group(1).strip()
             if (
@@ -953,11 +1002,31 @@ def _curl_url_allowed(url: str) -> bool:
         return False
 
 
-def _parse_curl_request(
+def _expand_curl_tokens(raw_tokens: list[str]) -> list[str]:
+    expanded: list[str] = []
+    for token in raw_tokens:
+        if token.startswith("--") and "=" in token:
+            opt, val = token.split("=", 1)
+            if opt in _CURL_LONG_VALUE_OPTIONS:
+                expanded.extend([opt, val])
+                continue
+        if (
+            token.startswith("-")
+            and not token.startswith("--")
+            and len(token) > 2
+            and all(ch in _CURL_SHORT_FLAGS for ch in token[1:])
+        ):
+            expanded.extend(f"-{ch}" for ch in token[1:])
+            continue
+        expanded.append(token)
+    return expanded
+
+
+def _parse_curl_request(  # noqa: C901
     command: str,
 ) -> tuple[str, str, dict[str, str], str | None, float, bool]:
     try:
-        tokens = shlex.split(command)
+        tokens = _expand_curl_tokens(shlex.split(_normalize_curl_command(command)))
     except ValueError as exc:
         raise ValueError(f"Could not parse the supplied curl command: {exc}") from exc
     if not tokens or tokens[0].rsplit("/", 1)[-1] != "curl":
@@ -965,7 +1034,7 @@ def _parse_curl_request(
 
     method = "GET"
     headers: dict[str, str] = {}
-    body: str | None = None
+    body_parts: list[str] = []
     timeout = 20.0
     follow_redirects = False
     get_body = False
@@ -983,11 +1052,19 @@ def _parse_curl_request(
             "-q",
             "-v",
             "--verbose",
+            "-g",
+            "-f",
+            "--fail",
             "--compressed",
             "--globoff",
             "--path-as-is",
+            "--http1.1",
+            "--http2",
+            "--http2-prior-knowledge",
+            "--location-trusted",
         }:
-            pass
+            if token == "--location-trusted":
+                follow_redirects = True
         elif token in {"-L", "--location"}:
             follow_redirects = True
         elif token in {"-G", "--get"}:
@@ -1008,12 +1085,18 @@ def _parse_curl_request(
             "--cookie",
             "-u",
             "--user",
+            "-A",
+            "--user-agent",
+            "-e",
+            "--referer",
             "-d",
             "--data",
             "--data-raw",
             "--data-binary",
+            "--data-urlencode",
             "--max-time",
             "-m",
+            "--connect-timeout",
         }:
             i += 1
             if i >= len(tokens):
@@ -1035,8 +1118,28 @@ def _parse_curl_request(
             elif token in {"-u", "--user"}:
                 encoded = base64.b64encode(value.encode()).decode("ascii")
                 headers["Authorization"] = f"Basic {encoded}"
+            elif token in {"-A", "--user-agent"}:
+                headers["User-Agent"] = value
+            elif token in {"-e", "--referer"}:
+                headers["Referer"] = value
+            elif token == "--data-urlencode":
+                if value.startswith("@"):
+                    raise ValueError(
+                        "File-backed curl request bodies are not supported."
+                    )
+                if "=" in value:
+                    k, v = value.split("=", 1)
+                    body_parts.append(f"{k}={quote_plus(v)}")
+                else:
+                    body_parts.append(quote_plus(value))
+                if method == "GET":
+                    method = "POST"
             elif token in {"-d", "--data", "--data-raw", "--data-binary"}:
-                body = value
+                if value.startswith("@"):
+                    raise ValueError(
+                        "File-backed curl request bodies are not supported."
+                    )
+                body_parts.append(value)
                 if method == "GET":
                     method = "POST"
             else:
@@ -1051,8 +1154,11 @@ def _parse_curl_request(
     url = urls[0]
     if not _curl_url_allowed(url):
         raise ValueError("Curl replay is limited to explicitly supplied Hotstar URLs.")
-    if body and body.startswith("@"):
-        raise ValueError("File-backed curl request bodies are not supported.")
+    body = (
+        "&".join(body_parts)
+        if len(body_parts) > 1
+        else (body_parts[0] if body_parts else None)
+    )
     if method not in {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}:
         raise ValueError(f"Unsupported HTTP method: {method}")
     if get_body and body:
@@ -1075,6 +1181,7 @@ def _curl_request(
     follow_redirects: bool,
 ):
     redirects = []
+    verify = setting("REQUESTS_CA_BUNDLE") or True
     for _ in range(6):
         response = requests.request(
             method,
@@ -1084,6 +1191,7 @@ def _curl_request(
             timeout=timeout,
             allow_redirects=False,
             stream=True,
+            verify=verify,
         )
         location = response.headers.get("location")
         if (
@@ -1124,7 +1232,7 @@ def _replay_curl(
         return _replay_curl_locked(curl_index, response_offset, response_chars)
 
 
-def _replay_curl_locked(
+def _replay_curl_locked(  # noqa: C901
     curl_index: int, response_offset: int, response_chars: int
 ) -> str:
     try:
@@ -1141,7 +1249,7 @@ def _replay_curl_locked(
             commands = _user_supplied_curl_commands()
             if curl_index < 1 or curl_index > len(commands):
                 raise ValueError("No user-supplied curl command exists at that index.")
-            curl_command = commands[curl_index - 1]
+            curl_command = resolve_secret_refs(commands[curl_index - 1], state)
             (
                 method,
                 url,
@@ -1157,8 +1265,8 @@ def _replay_curl_locked(
                 body_bytes = bytearray()
                 for chunk in response.iter_content(chunk_size=8192):
                     body_bytes.extend(chunk)
-                    if len(body_bytes) >= 64_000:
-                        del body_bytes[64_000:]
+                    if len(body_bytes) >= _MAX_CURL_BODY_BYTES:
+                        del body_bytes[_MAX_CURL_BODY_BYTES:]
                         break
                 cached = {
                     "status": response.status_code,
@@ -1169,7 +1277,7 @@ def _replay_curl_locked(
                     "body": bytes(body_bytes).decode(
                         response.encoding or "utf-8", errors="replace"
                     ),
-                    "body_truncated": len(body_bytes) >= 64_000,
+                    "body_truncated": len(body_bytes) >= _MAX_CURL_BODY_BYTES,
                     "redirects": redirects,
                 }
                 cached_results[curl_index] = cached
@@ -1220,7 +1328,7 @@ def _replay_curl_locked(
             f"executed; HTTP {visible_cached.get('status')}",
             visible_cached,
         )
-        full_body = visible_cached.get("body", "")
+        full_body = visible_cached.pop("body", "")
         start = min(response_offset, len(full_body))
         end = min(start + max(1, min(response_chars, 12_000)), len(full_body))
         result = {
@@ -1237,7 +1345,9 @@ def _replay_curl_locked(
             "The HTTP request timed out."
             if isinstance(exc, requests.Timeout)
             else (
-                f"HTTP request failed ({type(exc).__name__})."
+                "HTTP TLS verification failed; check REQUESTS_CA_BUNDLE."
+                if isinstance(exc, requests.exceptions.SSLError)
+                else f"HTTP request failed ({type(exc).__name__})."
                 if isinstance(exc, requests.RequestException)
                 else _redact_error_text(
                     str(exc), _request_state(), f"curl{curl_index}.error"
@@ -1251,9 +1361,7 @@ def _replay_curl_locked(
             "curl_execution_id": f"{run_id}:{curl_index}",
         }
         state.setdefault("_user_curl_results", {})[curl_index] = error
-        _record_curl_shared_finding(
-            curl_index, "attempted; no HTTP response", error
-        )
+        _record_curl_shared_finding(curl_index, "attempted; no HTTP response", error)
         return json.dumps(error, ensure_ascii=False)
 
 
@@ -1599,7 +1707,7 @@ def create_url_tools() -> list:
                 "curl options are rejected. A supplied -L follows only Hotstar-domain "
                 "redirects and strips credentials on host changes. The response "
                 "returns status, response headers, and body excerpts of up to 12 KB "
-                "from a request-local cache capped at 64 KB. Sensitive request and "
+                "from a request-local cache capped at 256 KB. Sensitive request and "
                 "response values remain in the request-local secret scratchpad and "
                 "appear here only as `{{secret:key}}` references; preserve those "
                 "references when passing a value to another tool. Execution status, "
@@ -1608,7 +1716,7 @@ def create_url_tools() -> list:
             ),
             func=_replay_curl,
             args_schema=ReplayCurlInput,
-            agent_roles=["core"],
+            agent_roles=list(_ALL_ROLES),
         ),
         ToolDef(
             name="fetch_urls",
@@ -1631,16 +1739,6 @@ def create_url_tools() -> list:
             ),
             func=_fetch_urls,
             args_schema=FetchUrlsInput,
-            agent_roles=[
-                "pcomp",
-                "gql_router",
-                "layout_service",
-                "auth_services",
-                "deployment",
-                "launchdarkly",
-                "atlassian",
-                "coralogix",
-                "core",
-            ],
+            agent_roles=list(_ALL_ROLES),
         ),
     ]

@@ -225,13 +225,13 @@ class RepositorySession:
                 return self.refs[key]
             if (repo, ref.lower()) in self.commits:
                 return ref.lower()
+            failure = self.failed_fetches.get(key)
+            if failure and time.monotonic() < failure[0]:
+                raise RepositoryCacheError(failure[1])
             if len(self.refs) >= self.manager.max_refs:
                 raise RepositoryCacheError(
                     "Investigation historical revision limit reached"
                 )
-            failure = self.failed_fetches.get(key)
-            if failure and time.monotonic() < failure[0]:
-                raise RepositoryCacheError(failure[1])
             try:
                 self.cache._initialize(repo)
                 self.cache._run(

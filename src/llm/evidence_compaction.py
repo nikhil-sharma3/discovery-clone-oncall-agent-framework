@@ -9,13 +9,14 @@ import re
 
 from agents.run_config import ModelInputData
 
-_COMPACTION_THRESHOLD_CHARS = 24_000
-_COMPACTED_OUTPUT_CHARS = 1_600
+_COMPACTION_THRESHOLD_CHARS = 48_000
+_HISTORY_COMPACTION_THRESHOLD_CHARS = 24_000
+_COMPACTED_OUTPUT_CHARS = 2_400
 _MAX_INLINE_TOOL_RESULT_CHARS = 100_000
 _EVIDENCE_BATCH_CHARS = 20_000
 _RECENT_OUTPUT_COUNT = 4
 _BATCH_MARKER = "[Large result batch; "
-_OLDER_RESULT_MARKER = "[Older result excerpt; "
+_OLDER_RESULT_MARKER = "[Older result; "
 _TOKEN_PATTERN = re.compile(r"[a-z0-9]+(?:[._/-][a-z0-9]+)*")
 _STOP_WORDS = {
     "about",
@@ -242,7 +243,7 @@ def _ranked_old_result_excerpt(  # noqa: C901 - selects complete records before 
     evidence_id: str,
     batch_data: dict,
     task_text: str,
-    max_chars: int = 1_250,
+    max_chars: int = 2_000,
 ) -> str:
     """Keep relevant complete records inline while leaving the original result retrievable."""
     body = {
@@ -337,7 +338,7 @@ def _ranked_old_result_excerpt(  # noqa: C901 - selects complete records before 
             default=str,
         )
     return (
-        f"[Older result; full evidence_id={evidence_id}. Use read_investigation_evidence "
+        f"{_OLDER_RESULT_MARKER}full evidence_id={evidence_id}. Use read_investigation_evidence "
         f"to retrieve exact content or more relevant records. This excerpt is relevance-ranked, "
         f"not a completeness check.]\n{excerpt}"
     )
@@ -382,12 +383,23 @@ def _under_budget_pressure(state):
     return budget > 0 and spent >= budget // 2
 
 
+def _latest_turn_output_count(items: list) -> int:
+    """Count trailing tool outputs from the latest turn so parallel calls stay readable."""
+    count = 0
+    for item in reversed(items):
+        if isinstance(item, dict) and item.get("type") == "function_call_output":
+            count += 1
+        elif count > 0:
+            break
+    return count
+
+
 def _compact_repeated_history(items, state):
     """Keep user turns and the latest answer inline; page older answers under budget pressure."""
     query = state.get("query") or ""
     _, marker, tail = query.partition("## Prior thread (reference only)\n")
     history, current, _ = tail.rpartition("\n\n## Current question\n")
-    if not marker or not current or len(history) < _COMPACTION_THRESHOLD_CHARS:
+    if not marker or not current or len(history) < _HISTORY_COMPACTION_THRESHOLD_CHARS:
         return False
     turns = re.split(
         r"\n(?=\[(?:user|assistant|assistant investigation notes|latest investigation findings))",
@@ -622,7 +634,10 @@ def _compact_model_input(data):  # noqa: C901
             else data.model_data
         )
 
-    recent_count = 1 if pressure else _RECENT_OUTPUT_COUNT
+    recent_count = max(
+        1 if pressure else _RECENT_OUTPUT_COUNT,
+        _latest_turn_output_count(items),
+    )
     for index, item in outputs[:-recent_count]:
         output = compacted[index]["output"]
         if (

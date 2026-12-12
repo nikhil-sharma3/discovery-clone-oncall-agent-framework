@@ -487,24 +487,41 @@ class RepositoryCache:
             )
         with self._locked(repo):
             self._initialize(repo)
-            if re.fullmatch("[0-9a-fA-F]{7,40}", ref):
+            local_candidates = (
+                [ref]
+                if re.fullmatch("[0-9a-fA-F]{7,40}", ref)
+                or ref.startswith(("refs/heads/", "refs/tags/", "refs/remotes/origin/"))
+                else [
+                    "refs/tags/" + ref,
+                    "refs/remotes/origin/" + ref,
+                    "refs/heads/" + ref,
+                ]
+            )
+            for candidate in local_candidates:
                 try:
-                    return self._commit(repo, ref)
+                    return self._commit(repo, candidate)
                 except RepositoryCacheError:
-                    if len(ref) != 40:
-                        raise RepositoryCacheError(
-                            "Uncached historical revisions require the full 40-character commit SHA."
-                        ) from None
+                    continue
+            if re.fullmatch("[0-9a-fA-F]{7,39}", ref):
+                raise RepositoryCacheError(
+                    "Uncached historical revisions require the full 40-character commit SHA."
+                )
             candidates = (
                 [ref]
                 if ref.startswith(("refs/heads/", "refs/tags/"))
+                or re.fullmatch("[0-9a-fA-F]{40}", ref)
                 else (
-                    [ref]
-                    if re.fullmatch("[0-9a-fA-F]{40}", ref)
+                    ["refs/tags/" + ref, "refs/heads/" + ref]
+                    if re.search(r"(^|/)v?\d+\.\d+", ref)
                     else ["refs/heads/" + ref, "refs/tags/" + ref]
                 )
             )
             for candidate in candidates:
+                refspec = (
+                    f"+{candidate}:{candidate}"
+                    if candidate.startswith(("refs/heads/", "refs/tags/"))
+                    else candidate
+                )
                 try:
                     self._run(
                         repo,
@@ -512,10 +529,15 @@ class RepositoryCache:
                         "--no-tags",
                         "--depth=1",
                         self._url(repo),
-                        candidate,
+                        refspec,
                         network=True,
                     )
-                    commit = self._commit(repo, "FETCH_HEAD")
+                    commit = self._commit(
+                        repo,
+                        candidate
+                        if candidate.startswith(("refs/heads/", "refs/tags/"))
+                        else "FETCH_HEAD",
+                    )
                     return commit
                 except RepositoryCacheError:
                     continue

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import fnmatch
 import json
 import logging
 import re
@@ -12,16 +13,16 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from src.agents.tools.tool_def import ToolDef
-from src.integrations.repository_sessions import resolve_snapshot, snapshot_reader
 from src.integrations.github_read_client import pat_repo_denied
 from src.integrations.repository_cache import (
     APPROVED_REPOSITORIES,
-    is_hotstar_repo_slug,
     RepositoryCache,
     RepositoryCacheError,
     RepositoryFileNotFound,
+    is_hotstar_repo_slug,
 )
 from src.integrations.repository_diagnostics import repository_diagnostic
+from src.integrations.repository_sessions import resolve_snapshot, snapshot_reader
 from src.llm.run_context import current_request_context
 
 _ROLES = [
@@ -340,15 +341,18 @@ def create_repository_tools(  # noqa: C901
                         "internal": True,
                     }
                 )
+                invalid_ref = "no commit found for the ref" in pat_error.lower()
                 _diagnostic(
                     "github_pat_failed",
                     args.get("repo", ""),
-                    args.get("ref", "HEAD"),
+                    args.get("sha") or args.get("ref", "HEAD"),
                     args.get("path", ""),
                     reason=error,
-                    fallback="github_mcp",
+                    fallback="none" if invalid_ref else "github_mcp",
                     error_type=type(error).__name__,
                 )
+                if invalid_ref:
+                    return "Error: " + pat_error
         tool = remote.get(name)
         repo = args.get("repo", "")
         if not repo:
@@ -402,6 +406,12 @@ def create_repository_tools(  # noqa: C901
                 raise ValueError(
                     f"Previously unavailable in this investigation: {failures[key]}"
                 )
+            if ref == path and "/" in ref and "." in ref.rsplit("/", 1)[-1]:
+                error = RepositoryFileNotFound(
+                    f"Invalid ref {ref!r} matches file path; pass a branch, tag, or commit SHA."
+                )
+                failures[key] = error
+                raise error
             resolved_ref = ref
             if repository_cache is not None and can_read_locally(key[0]):
                 try:
@@ -464,6 +474,14 @@ def create_repository_tools(  # noqa: C901
             )
             try:
                 if error := _provider_error(raw):
+                    lower = error.lower()
+                    if (
+                        "http 404: not found" in lower
+                        and "does not exist in the repository" in lower
+                    ) or "no commit found for the ref" in lower:
+                        not_found = RepositoryFileNotFound(error[:400])
+                        failures[key] = not_found
+                        raise not_found
                     raise ValueError(error[:400])
                 cache[key] = cache[key[0], path, resolved_ref] = _file_text(raw)
                 _diagnostic(
@@ -473,6 +491,8 @@ def create_repository_tools(  # noqa: C901
                     path,
                     reason="completed",
                 )
+            except RepositoryFileNotFound:
+                raise
             except ValueError as error:
                 _diagnostic(
                     "github_file_decode_failed",
@@ -852,9 +872,50 @@ def create_repository_tools(  # noqa: C901
                 ref,
                 path,
                 reason=error,
-                fallback="remote readers",
+                fallback="github",
                 error_type=type(error).__name__,
             )
+            owner, repository = _repo_owner_and_name(repo)
+            args = {"owner": owner, "repo": repository, "path": path}
+            if re.fullmatch("[0-9a-fA-F]{40}", ref):
+                args["sha"] = ref
+            elif ref != "HEAD":
+                args["ref"] = ref
+            raw = call(
+                "github_get_file_contents",
+                args,
+                allow_pat=is_hotstar_repo_slug(repo),
+            )
+            if not _provider_error(raw):
+                try:
+                    entries = json.loads(raw)
+                    if isinstance(entries, list):
+                        files = [
+                            item["path"]
+                            for item in entries
+                            if isinstance(item, dict) and item.get("path")
+                        ]
+                        if pattern:
+                            files = [
+                                name
+                                for name in files
+                                if fnmatch.fnmatchcase(name, pattern)
+                            ]
+                        selected = files[offset : offset + limit]
+                        return json.dumps(
+                            {
+                                "repo": f"{owner}/{repository}",
+                                "commit": ref,
+                                "files": selected,
+                                "total_matches": len(files),
+                                "next_offset": offset + limit
+                                if offset + limit < len(files)
+                                else None,
+                                "source": "github_directory_fallback",
+                            }
+                        )
+                except (ValueError, TypeError):
+                    pass
             return (
                 f"Error: {error} Use remote repository readers for uncached revisions."
             )

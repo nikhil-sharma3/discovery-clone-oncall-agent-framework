@@ -54,6 +54,12 @@ _FEATURE_BUCKETS = 4_096
 _QUERY_FEATURES = 48
 _LEARNING_QUEUE_CAPACITY = 256
 _LEARNING_BATCH_SIZE = 64
+_ERROR_PREFIXES = (
+    "error",
+    "tool error",
+    "mcp tool reported an error",
+    "tool execution failed",
+)
 
 
 def _terms(value: str) -> set[str]:
@@ -71,6 +77,47 @@ def _feature_key(value: str) -> str:
     return f"{int.from_bytes(digest, 'big') % _FEATURE_BUCKETS:03x}"
 
 
+def _call_failed(call: dict[str, Any]) -> bool:
+    if call.get("success") is False:
+        return True
+    status = str(call.get("status") or "").strip().lower()
+    if status in {"error", "failed", "failure"}:
+        return True
+    if status in {"ok", "success", "succeeded"}:
+        return False
+    result = str(call.get("output") or "").lstrip().lower()
+    return result.startswith(_ERROR_PREFIXES)
+
+
+def _recent_tool_calls(run) -> list[dict[str, Any]]:
+    return [
+        call
+        for call in getattr(run, "tool_calls_log", [])
+        if isinstance(call, dict) and not call.get("internal") and not call.get("dedup")
+    ]
+
+
+def _session_failure_penalties(recent_calls: list[dict[str, Any]]) -> dict[str, float]:
+    """Compute a bounded in-run score penalty for tools currently failing."""
+    window = recent_calls[-12:]
+    recent_failures: dict[str, int] = {}
+    consecutive_failures: dict[str, int] = {}
+    for call in window:
+        name = str(call.get("tool") or "")
+        if not name:
+            continue
+        if _call_failed(call):
+            recent_failures[name] = recent_failures.get(name, 0) + 1
+            consecutive_failures[name] = consecutive_failures.get(name, 0) + 1
+        else:
+            consecutive_failures[name] = 0
+    return {
+        name: min(3.0, 0.75 * consecutive_failures.get(name, 0) + 0.25 * count)
+        for name, count in recent_failures.items()
+        if count > 0
+    }
+
+
 def _context_features(run, agent_name: str) -> set[str]:
     state = run.request_state
     query = str(state.get("query") or "")
@@ -78,7 +125,7 @@ def _context_features(run, agent_name: str) -> set[str]:
     plan = state.get("_task_plan") or {}
     planned_tasks = plan.get("tasks", []) if isinstance(plan, dict) else []
     task_context = " ".join(
-        str(item.get("description") or item.get("question") or "")
+        str(item.get("task") or item.get("description") or item.get("question") or "")
         for item in planned_tasks
         if isinstance(item, dict)
     )
@@ -103,24 +150,17 @@ def _context_features(run, agent_name: str) -> set[str]:
         features.add(_feature_key(f"agent:{agent_name}"))
     if role := state.get("agent_role"):
         features.add(_feature_key(f"role:{role}"))
-    recent_calls = [
-        call
-        for call in getattr(run, "tool_calls_log", [])
-        if isinstance(call, dict) and not call.get("internal") and not call.get("dedup")
-    ]
+    recent_calls = _recent_tool_calls(run)
     for position, call in enumerate(reversed(recent_calls[-3:]), start=1):
         name = str(call.get("tool") or "")
         if name:
             features.add(_feature_key(f"previous_tool_{position}:{name}"))
-            outcome = str(call.get("status") or "unknown")
-            if outcome == "unknown":
-                result = str(call.get("output") or "").lstrip().lower()
-                outcome = (
-                    "failure"
-                    if result.startswith(("error", "tool error"))
-                    else "success"
-                )
+            failed = _call_failed(call)
+            outcome = "failure" if failed else "success"
             features.add(_feature_key(f"previous_outcome:{outcome}"))
+            features.add(_feature_key(f"previous_outcome_{position}:{outcome}"))
+            if failed:
+                features.add(_feature_key(f"recent_failure:{name}"))
     if not features:
         features.add(_feature_key("bias"))
     return features
@@ -182,6 +222,7 @@ class OnlineToolRecommender:
             return None
 
         context_features = _context_features(run, str(getattr(agent, "name", "")))
+        session_penalties = _session_failure_penalties(_recent_tool_calls(run))
         names = [tool["name"] for tool in tools]
         weights = self._load_weights(names, context_features)
         query_terms = _terms(
@@ -210,7 +251,9 @@ class OnlineToolRecommender:
             overlap = len(query_terms & searchable) / math.sqrt(
                 max(1, len(query_terms)) * max(1, len(searchable))
             )
-            scores[name] = learned_weight + (2.0 * overlap)
+            scores[name] = (
+                learned_weight + (2.0 * overlap) - session_penalties.get(name, 0.0)
+            )
             support[name] = observations
 
         ranked = sorted(
@@ -266,9 +309,9 @@ class OnlineToolRecommender:
         if not recommended_tool or selected_tool not in candidates:
             return {}
         # The LLM's choice evaluates the suggestion; execution provides the
-        # outcome label. Overridden suggestions receive a weaker negative label.
+        # outcome label. Only penalize an ignored suggestion when the override succeeded.
         examples = [(selected_tool, 1.0 if succeeded else 0.0, 1.0)]
-        if selected_tool != recommended_tool:
+        if selected_tool != recommended_tool and succeeded:
             examples.append((recommended_tool, 0.0, 0.5))
         deltas: dict[tuple[str, str], float] = {}
         features = pending.get("context_features", [])

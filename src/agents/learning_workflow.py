@@ -170,7 +170,7 @@ def _redact_learning_value(value: Any) -> Any:
         cleaned = {}
         for key, item in value.items():
             if re.search(
-                r"(?i)(password|passwd|secret|credential|authorization|cookie|api[_-]?key|[a-z0-9_-]*token|signature|\bsig\b|jwt|session|auth|state|code)",
+                r"(?i)(password|passwd|secret|credential|authorization|cookie|api[_-]?key|[a-z0-9_-]*token|signature|\bsig\b|jwt|session|auth|state|code)",  # noqa: E501
                 str(key),
             ):
                 continue
@@ -185,12 +185,12 @@ def _redact_learning_value(value: Any) -> Any:
             value,
         )
         value = re.sub(
-            r"(?i)([a-z0-9_-]*token|authorization|cookie|api[_-]?key|signature|sig|password|passwd|secret|credential|jwt|session|auth|state|code)(\s*[:=]\s*)[^\s,;&]+",
+            r"(?i)([a-z0-9_-]*token|authorization|cookie|api[_-]?key|signature|sig|password|passwd|secret|credential|jwt|session|auth|state|code)(\s*[:=]\s*)[^\s,;&]+",  # noqa: E501
             r"\1\2[REDACTED]",
             value,
         )
         return re.sub(
-            r"(?i)([?&](?:[a-z0-9_-]*token|authorization|cookie|api[_-]?key|signature|sig|password|passwd|secret|credential|jwt|session|auth|state|code)=)[^&#\s]+",
+            r"(?i)([?&](?:[a-z0-9_-]*token|authorization|cookie|api[_-]?key|signature|sig|password|passwd|secret|credential|jwt|session|auth|state|code)=)[^&#\s]+",  # noqa: E501
             r"\1[REDACTED]",
             value,
         )

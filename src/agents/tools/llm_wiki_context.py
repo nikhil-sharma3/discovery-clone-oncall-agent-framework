@@ -108,7 +108,7 @@ def matching_routes(
     return [route for _, route in sorted(scored, key=lambda value: -value[0])[:3]]
 
 
-def create_wiki_context_tool(
+def create_wiki_context_tool(  # noqa: C901
     fetch_file: Callable[[str, str, str], tuple[str, str]],
 ) -> ToolDef:  # noqa: C901
     def wiki_context(

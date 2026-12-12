@@ -5,10 +5,10 @@ import logging
 from dataclasses import replace
 from functools import partial
 
+from agents import FunctionTool, function_tool
 from agents.exceptions import MaxTurnsExceeded, ModelBehaviorError
 from agents.model_settings import Reasoning
 
-from agents import FunctionTool, function_tool
 from src.agents.agent_context import AgentContext, planned_task_id
 from src.agents.collaboration import (
     partial_agent_failure,
@@ -295,6 +295,22 @@ class ServiceAgent:
 
         return check_in_with_core
 
+    def _collation_max_turns(self, ctx: AgentContext) -> int:
+        state = ctx.request_state
+        plan_tasks = (state.get("_task_plan") or {}).get("tasks") or []
+        single_core_ran = (
+            len(plan_tasks) == 1
+            and isinstance(plan_tasks[0], dict)
+            and plan_tasks[0].get("agent") == "core"
+            and any(
+                isinstance(call, dict) and not call.get("internal")
+                for call in ctx.tool_calls_log
+            )
+        )
+        if state.get("_research_budget_exhausted") or single_core_ran:
+            return min(self.config.agent_max_turns, 4)
+        return min(self.config.agent_max_turns, 8)
+
     def collate(self, ctx: AgentContext, draft: str) -> str:
         """CORE reconciles team evidence, closes material gaps, and writes the answer."""
         completed = completed_investigation_findings(ctx.request_state)
@@ -336,7 +352,9 @@ class ServiceAgent:
             "successful evidence. If a material gap could change the answer, use the "
             "registered tools or consult the relevant teammate to resolve it; do not report "
             "a tool as unavailable when it is in your tool catalogue. Do not repeat work "
-            "that existing evidence already resolves. Evidence-reader excerpts and successful "
+            "that existing evidence already resolves, and do not restart an already-completed "
+            "investigation or repeat tool calls that already failed with the same blocker. "
+            "Evidence-reader excerpts and successful "
             "Harness list/input reads in the shared tool log are reusable evidence: do not "
             "repeat the same pipeline page, execution inputs, or evidence slice. Make a new "
             "read only when you can name the specific unresolved fact and use a narrower "
@@ -357,7 +375,7 @@ class ServiceAgent:
                     request_state=ctx.request_state,
                     tool_calls_log=ctx.tool_calls_log,
                     progress_callback=ctx.progress_callback,
-                    max_turns=self.config.agent_max_turns,
+                    max_turns=self._collation_max_turns(ctx),
                 )
             except (MaxTurnsExceeded, ModelBehaviorError) as error:
                 logger.warning(

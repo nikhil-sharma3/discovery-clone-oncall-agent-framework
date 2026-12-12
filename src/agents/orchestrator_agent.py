@@ -33,6 +33,15 @@ from src.services.metrics import QUERY_IN_PROGRESS, record_query
 logger = logging.getLogger(__name__)
 
 
+def _call_succeeded(call: dict[str, Any]) -> bool:
+    status = str(call.get("status") or "").strip().lower()
+    if status == "success":
+        return True
+    if status == "failure":
+        return False
+    return call.get("success") is True
+
+
 class OrchestratorAgent:
     def __init__(
         self,
@@ -469,18 +478,21 @@ class OrchestratorAgent:
                 numbers = check.get("evidence_call_numbers", [])
                 if not numbers:
                     # Older/terse check updates may name tools without exact
-                    # references. Attribute only unambiguous single calls.
+                    # references. Attribute successful calls for cited tools.
                     for tool_name in check.get("evidence_tools", []):
                         matching = [
                             index
                             for index, call in enumerate(calls, start=1)
                             if call.get("tool") == tool_name
-                            and call.get("status") == "success"
+                            and _call_succeeded(call)
                             and not call.get("internal")
                             and not call.get("dedup")
                         ]
                         if len(matching) == 1:
                             labels.setdefault(matching[0], []).append(target)
+                        elif matching and target >= 0.75:
+                            for index in matching:
+                                labels.setdefault(index, []).append(0.8)
                     continue
                 for number in numbers:
                     try:
@@ -490,12 +502,30 @@ class OrchestratorAgent:
                     if (
                         call_number < 1
                         or call_number > len(calls)
-                        or calls[call_number - 1].get("status") != "success"
+                        or not _call_succeeded(calls[call_number - 1])
                         or calls[call_number - 1].get("internal")
                         or calls[call_number - 1].get("dedup")
                     ):
                         continue
                     labels.setdefault(call_number, []).append(target)
+
+        # Also credit successful calls cited by current-run supported findings
+        # when no completed check already labeled them.
+        for finding in shared_findings(state):
+            if finding.get("carried_forward") or finding.get("status") != "supported":
+                continue
+            for tool_name in finding.get("evidence_tools", []):
+                matching = [
+                    index
+                    for index, call in enumerate(calls, start=1)
+                    if call.get("tool") == tool_name
+                    and _call_succeeded(call)
+                    and not call.get("internal")
+                    and not call.get("dedup")
+                    and index not in labels
+                ]
+                for index in matching:
+                    labels.setdefault(index, []).append(0.8)
 
         usefulness = {
             number: sum(judgments) / len(judgments)

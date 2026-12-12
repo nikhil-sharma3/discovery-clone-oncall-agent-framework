@@ -19,6 +19,31 @@ from src.config import Config
 logger = logging.getLogger(__name__)
 
 
+def _parse_plan_payload(raw: str) -> dict[str, Any]:
+    """Extract the task-plan JSON object even when prose or fences surround it."""
+    text = (raw or "").strip()
+    try:
+        parsed = json.loads(text)
+        if isinstance(parsed, str):
+            text = parsed.strip()
+            parsed = json.loads(text)
+        if isinstance(parsed, dict):
+            return parsed
+    except json.JSONDecodeError:
+        pass
+    decoder = json.JSONDecoder()
+    for index, char in enumerate(text):
+        if char != "{":
+            continue
+        try:
+            value, _ = decoder.raw_decode(text[index:])
+        except json.JSONDecodeError:
+            continue
+        if isinstance(value, dict) and isinstance(value.get("tasks"), list):
+            return value
+    raise ValueError("Planner response did not contain a valid tasks JSON object.")
+
+
 class CoreCoordinator:
     def __init__(
         self,
@@ -71,7 +96,7 @@ class CoreCoordinator:
                 max_turns=self._config.agent_max_turns,
                 maximum_tasks=self._config.core_max_tasks,
             )
-            parsed = json.loads(raw)
+            parsed = _parse_plan_payload(raw)
             return parse_plan(parsed, maximum=self._config.core_max_tasks)
         except Exception as error:
             logger.warning(

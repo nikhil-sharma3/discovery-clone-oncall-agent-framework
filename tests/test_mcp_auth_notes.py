@@ -19,7 +19,7 @@ from src.integrations.slack.formatting import SlackFormattingMixin
 from src.llm.run_context import AgentRunContext, current_request_context
 from src.services.metrics import call_mcp
 
-LOGIN = "https://origin-bifrost.example/workspace/mcp-sessions/auth?flow=AbC-123&extra=Case#t=Case__Sensitive__A_B%2B%2F(a)#tail"
+LOGIN = "https://origin-bifrost.example/workspace/mcp-sessions/auth?flow=AbC-123&extra=Case#t=Case__Sensitive__A_B%2B%2F(a)#tail"  # noqa: E501
 
 
 def challenge(url=LOGIN, *, error=True):

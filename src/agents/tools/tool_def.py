@@ -67,7 +67,7 @@ class ToolDef:
             "args_schema": self.args_schema.model_json_schema(),
         }
 
-    def invoke(self, args: dict) -> str:
+    def invoke(self, args: dict) -> str:  # noqa: C901
         validated = self.args_schema(**args)
         tool_input = validated.model_dump()
         context = current_request_context.get(None)

@@ -438,7 +438,7 @@ def create_launchdarkly_tools(client: ReadOnlyLaunchDarklyClient) -> list[ToolDe
     def safe(fn):
         def invoke(**kwargs):
             if "project" in kwargs and kwargs["project"] not in SERVICE_PROJECTS:
-                return "Error: project is outside the owner-approved service mapping. Use ld_list_projects for the allowed keys."
+                return "Error: project is outside the owner-approved service mapping. Use ld_list_projects for the allowed keys."  # noqa: E501
             try:
                 return fn(**kwargs)
             except ValueError as error:
