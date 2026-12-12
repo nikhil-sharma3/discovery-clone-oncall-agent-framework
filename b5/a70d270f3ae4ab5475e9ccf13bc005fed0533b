@@ -1,0 +1,30 @@
+src/agents/core_coordinator.py
+  h_d9184364fb8f97 22-46,99,141
+src/agents/tool_guidance.py
+  h_d9184364fb8f97 330-337,349,553-555,557-705,854-855,861,1101
+src/agents/tool_recommender.py
+  h_d9184364fb8f97 57-62,80-120,128-133,158,163-164,166-168,230,259-261,317,319,530
+src/agents/tools/repository_tools.py
+  h_d9184364fb8f97 6,22,25,344,348,351,354-355,409-414,477-484,494-495,875,878-918,1013
+src/agents/tools/secret_scratchpad.py
+  h_d9184364fb8f97 13-15,22-34,50,53-55,75-78,116,120,131-142,148,180
+src/agents/tools/url_tools.py
+  h_d9184364fb8f97 17,43,50,56,58-68,88,96,129,142-159,369,398,403,554,657-659,835-839,846,864,968-969,995-1015,1019,1027,1045-1047,1051-1054,1056-1057,1078-1081,1086,1089,1111-1124,1126-1128,1143,1166,1176,1234,1250-1251,1262,1313,1330-1332,1694,1703,1726,1728
+src/integrations/repository_cache.py
+  h_d9184364fb8f97 490-500,502,504-508,512,514-515,520-524,532,535-540,547
+src/integrations/repository_sessions.py
+  h_d9184364fb8f97 86,204,230-232,256
+src/llm/evidence_compaction.py
+  h_d9184364fb8f97 12-13,18,245,340,385-395,636-639,715
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "b5a70d270f3ae4ab5475e9ccf13bc005fed0533b",
+  "prompts": {},
+  "humans": {
+    "h_d9184364fb8f97": {
+      "author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
