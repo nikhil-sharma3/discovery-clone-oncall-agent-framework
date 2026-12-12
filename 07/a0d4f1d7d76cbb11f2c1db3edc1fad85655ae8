@@ -1,0 +1,16 @@
+src/agents/orchestrator_agent.py
+  h_d9184364fb8f97 36-44,481,487,493-495,505,512-532,588
+src/agents/service_agent.py
+  h_d9184364fb8f97 8,298-313,355-357,378,656
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "07a0d4f1d7d76cbb11f2c1db3edc1fad85655ae8",
+  "prompts": {},
+  "humans": {
+    "h_d9184364fb8f97": {
+      "author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
