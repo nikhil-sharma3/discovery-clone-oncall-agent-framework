@@ -28,6 +28,13 @@ _EMA_ALPHA = 0.2
 _SECRET = re.compile(
     r"(?i)(password|secret|credential|authorization|api[_-]?key|access[_-]?token|refresh[_-]?token)"
 )
+_UUID_RE = re.compile(
+    r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"
+)
+_ISO_TS_RE = re.compile(
+    r"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\b"
+)
+_NUMBER_RE = re.compile(r"(?<![A-Za-z0-9_.-])-?\d+(?:\.\d+)?(?![A-Za-z0-9_.-])")
 
 
 def _shape(value: Any) -> str:
@@ -46,16 +53,24 @@ def _shape(value: Any) -> str:
 
 def input_contract_for_tool(tool: Any) -> dict[str, dict[str, Any]]:  # noqa: C901 - extracts bounded schema details
     """Extract bounded, value-free parameter guidance from a live tool schema."""
+    schema: dict[str, Any] | None = None
     schema_factory = getattr(
         getattr(tool, "args_schema", None), "model_json_schema", None
     )
-    if not callable(schema_factory):
+    if callable(schema_factory):
+        try:
+            candidate = schema_factory()
+            if isinstance(candidate, dict):
+                schema = candidate
+        except Exception:
+            schema = None
+    if schema is None:
+        raw_schema = getattr(tool, "params_json_schema", None)
+        if isinstance(raw_schema, dict):
+            schema = raw_schema
+    if not isinstance(schema, dict):
         return {}
-    try:
-        schema = schema_factory()
-    except Exception:
-        return {}
-    properties = schema.get("properties") if isinstance(schema, dict) else None
+    properties = schema.get("properties")
     if not isinstance(properties, dict):
         return {}
     required = set(schema.get("required", []))
@@ -195,7 +210,10 @@ def _safe_failure_detail(output: Any, arguments: dict[str, Any]) -> str:
     text = re.sub(r"https?://\S+", "<url>", text)
     text = re.sub(r"\b[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b", "<email>", text)
     text = re.sub(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", "<ip>", text)
+    text = _UUID_RE.sub("<uuid>", text)
+    text = _ISO_TS_RE.sub("<timestamp>", text)
     text = re.sub(r"\b[0-9a-fA-F]{24,}\b", "<id>", text)
+    text = _NUMBER_RE.sub("<num>", text)
     text = re.sub(r"\s+", " ", text).strip().lower()
     return text[:160]
 
@@ -601,7 +619,7 @@ def guidance_from_stats(  # noqa: C901 - renders the compact procedural guide
                 or (
                     count / shape_calls <= 0.5
                     and recent_failure_rate < 0.35
-                    and count < 5
+                    and not (count >= 5 and recent_failure_rate >= 0.15)
                 )
             ):
                 continue
