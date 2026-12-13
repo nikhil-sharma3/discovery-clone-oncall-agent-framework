@@ -776,6 +776,40 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
             }
         )
 
+    @app.get("/playground/api/conversations")
+    def list_playground_conversations():
+        search = request.args.get("q", "").strip()
+        sort = request.args.get("sort", "desc").strip().lower()
+        if sort not in {"asc", "desc"}:
+            return jsonify({"error": "sort must be asc or desc"}), 400
+        try:
+            page = int(request.args.get("page", "1"))
+            if page < 1:
+                raise ValueError
+        except ValueError:
+            return jsonify({"error": "page must be a positive integer"}), 400
+        try:
+            page_size = int(request.args.get("page_size", "20"))
+            if page_size < 1 or page_size > 100:
+                raise ValueError
+        except ValueError:
+            return jsonify(
+                {"error": "page_size must be an integer between 1 and 100"}
+            ), 400
+        try:
+            payload = conversations.list_conversations(
+                query=search,
+                sort=sort,
+                page=page,
+                page_size=page_size,
+            )
+        except Exception:
+            logger.exception("[playground_conversation] failed to list conversations")
+            return jsonify({"error": "Could not list saved conversations."}), 500
+        response = jsonify(payload)
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
     @app.get("/playground/api/conversations/<uuid:conversation_id>")
     def get_playground_conversation(conversation_id):
         try:
@@ -905,7 +939,8 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
 
             response_text = result.get("response", "")
             logger.debug(
-                "[query] query_id=%s response_len=%s tool_calls=%d tokens_in=%d tokens_out=%d cache_creation=%d cache_read=%d",
+                "[query] query_id=%s response_len=%s tool_calls=%d tokens_in=%d tokens_out=%d "
+                "cache_creation=%d cache_read=%d",
                 query_id,
                 len(response_text) if isinstance(response_text, str) else None,
                 len(result.get("tool_calls", []) or []),
