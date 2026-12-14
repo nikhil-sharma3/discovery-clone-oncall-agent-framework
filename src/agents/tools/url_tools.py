@@ -54,7 +54,7 @@ _USER_SUPPLIED_CURL_COMMANDS_KEY = "_user_supplied_curl_commands"
 _FETCHED_PAGE_CACHE_KEY = "_fetch_urls_page_cache"
 _MAX_CAPTURED_CURL_COMMANDS = 8
 _MAX_SHARED_CURL_BODY_CHARS = 1_000
-_MAX_SHARED_CURL_EVIDENCE_CHARS = 4_000
+_MAX_SHARED_CURL_EVIDENCE_CHARS = 8_000
 _ALL_ROLES = [
     "pcomp",
     "gql_router",
@@ -66,17 +66,6 @@ _ALL_ROLES = [
     "coralogix",
     "core",
 ]
-_SAFE_SHARED_CURL_HEADERS = {
-    "content-type",
-    "date",
-    "x-request-id",
-    "x-hs-request-id",
-    "request-id",
-    "x-correlation-id",
-    "x-amzn-requestid",
-    "traceparent",
-    "x-envoy-upstream-service-time",
-}
 _ALLOWED_HOST_SUFFIXES = (
     "hotstar.com",
     "hotstar-labs.com",
@@ -134,8 +123,14 @@ _REDACT_PARAMS = {
     "state",
 }
 _CURL_COMMAND_PATTERNS = (
-    re.compile(r"(?is)```(?:bash|sh|shell)?\s*(curl\b[\s\S]*?)```"),
-    re.compile(r"(?m)^[ \t]*(?:\$[ \t]*)?(curl\b[^\r\n]*(?:\\[ \t]*\r?\n[^\r\n]*)*)"),
+    re.compile(
+        r"(?is)```(?:bash|sh|shell|curl)?\s*(?:\$[ \t]*)?((?:(?:/[^\s/]+)*/)?curl(?:\.exe)?\b[\s\S]*?)```"
+    ),
+    re.compile(
+        r"(?m)^[ \t]*(?:\$[ \t]*)?((?:(?:/[^\s/]+)*/)?curl(?:\.exe)?\b"
+        r'(?:[^\r\n\'"\\]|\\(?![ \t]*\r?\n).|\'[^\']*\'|"(?:[^"\\]|\\.)*")*'
+        r'(?:\\[ \t]*\r?\n(?:[^\r\n\'"\\]|\\(?![ \t]*\r?\n).|\'[^\']*\'|"(?:[^"\\]|\\.)*")*)*)'
+    ),
 )
 _SHARED_PRIVATE_FIELD_RE = re.compile(
     r"(?i)(?:^|[_-])(email|e-mail|phone|mobile|msisdn|user[_-]?id|customer[_-]?id|"
@@ -146,7 +141,10 @@ _SHARED_PRIVATE_FIELD_RE = re.compile(
 )
 _EMAIL_ADDRESS_RE = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.I)
 _SECRET_REFERENCE_RE = re.compile(r"\{\{secret:[A-Za-z0-9_.-]+(?:\|(?:url|path))?\}\}")
-_CURL_SHORT_FLAGS = frozenset({"s", "S", "i", "q", "v", "g", "f", "L", "G", "I"})
+_CURL_SHORT_FLAGS = frozenset(
+    {"s", "S", "i", "q", "v", "g", "f", "L", "G", "I", "4", "6", "N"}
+)
+_CURL_SHORT_VALUE_OPTIONS = frozenset({"X", "H", "b", "u", "A", "e", "d", "m"})
 _CURL_LONG_VALUE_OPTIONS = frozenset(
     {
         "--request",
@@ -154,11 +152,14 @@ _CURL_LONG_VALUE_OPTIONS = frozenset(
         "--cookie",
         "--user",
         "--data",
+        "--data-ascii",
         "--data-raw",
         "--data-binary",
         "--data-urlencode",
+        "--json",
         "--max-time",
         "--connect-timeout",
+        "--max-redirs",
         "--user-agent",
         "--referer",
         "--url",
@@ -221,13 +222,48 @@ class ReplayCurlInput(BaseModel):
     )
 
 
-def _redact_url(url: str) -> str:
+def _redact_url(url: str, *, prefix: str = "fetch_urls.url") -> str:
+    state = _request_state()
+    if state:
+        redacted = _redact_curl_url(url, state, prefix)
+        parts = urlsplit(redacted)
+        if not parts.query:
+            return redacted
+        query_items = []
+        changed = False
+        for key, value in parse_qsl(parts.query, keep_blank_values=True):
+            if (
+                key.lower() in _REDACT_PARAMS
+                and value
+                and not _SECRET_REFERENCE_RE.fullmatch(value.strip())
+            ):
+                ref = store_secret(state, f"{prefix}.query.{key.lower()}", value)
+                query_items.append(
+                    (
+                        key,
+                        encode_secret_reference(ref, "url")
+                        if ref
+                        else "{{secret:unavailable}}",
+                    )
+                )
+                changed = True
+            else:
+                query_items.append((key, value))
+        if not changed:
+            return redacted
+        query = "&".join(
+            f"{quote_plus(k)}={v if _SECRET_REFERENCE_RE.fullmatch(v) else quote_plus(v)}"
+            for k, v in query_items
+        )
+        return urlunsplit(
+            (parts.scheme, parts.netloc, parts.path, query, parts.fragment)
+        )
     parts = urlsplit(url)
     if not parts.query:
         return url
     query = urlencode(
         [
-            (key, "[REDACTED]")
+            (key, "{{secret:unavailable}}")
             if key.lower() in _REDACT_PARAMS and value
             else (key, value)
             for key, value in parse_qsl(parts.query, keep_blank_values=True)
@@ -434,41 +470,55 @@ def _safe_shared_url(url: str, state: dict[str, Any], prefix: str) -> str:
         port = f":{parts.port}" if parts.port else ""
     except ValueError:
         return ""
-    path = re.sub(
-        r"\{\{secret:[A-Za-z0-9_.-]+(?:\|(?:url|path))?\}\}",
-        "[redacted]",
-        parts.path,
-    )
-    return f"{parts.scheme}://{hostname}{port}{path}"[:150]
+    return f"{parts.scheme}://{hostname}{port}{parts.path}"[:200]
 
 
-def _redact_shared_curl_excerpt(body: str) -> str:
-    """Mask common personal-data fields before response text enters a saved note."""
+def _redact_shared_curl_excerpt(
+    body: str, state: dict[str, Any] | None = None, prefix: str = "curl.shared"
+) -> str:
+    """Store sensitive/personal-data fields in the secret clipboard as {{secret:...}} refs."""
     try:
         parsed = json.loads(body)
     except (TypeError, json.JSONDecodeError):
         safe = body
     else:
 
-        def redact_fields(value: Any) -> Any:
+        def redact_fields(value: Any, path_prefix: str) -> Any:
             if isinstance(value, dict):
-                return {
-                    key: (
-                        "[redacted]"
-                        if _SHARED_PRIVATE_FIELD_RE.search(str(key))
-                        else redact_fields(item)
-                    )
-                    for key, item in value.items()
-                }
+                result = {}
+                for key, item in value.items():
+                    name = str(key)
+                    if (
+                        _SHARED_PRIVATE_FIELD_RE.search(name)
+                        and item is not None
+                        and not isinstance(item, (bool, dict, list))
+                        and not _SECRET_REFERENCE_RE.fullmatch(str(item).strip())
+                    ):
+                        result[name] = (
+                            store_secret(state, f"{path_prefix}.{name}", item)
+                            if state is not None
+                            else "{{secret:unavailable}}"
+                        )
+                    else:
+                        result[name] = redact_fields(item, f"{path_prefix}.{name}")
+                return result
             if isinstance(value, list):
-                return [redact_fields(item) for item in value]
+                return [
+                    redact_fields(item, f"{path_prefix}.{idx}")
+                    for idx, item in enumerate(value)
+                ]
             return value
 
         safe = json.dumps(
-            redact_fields(parsed), ensure_ascii=False, separators=(",", ":")
+            redact_fields(parsed, prefix), ensure_ascii=False, separators=(",", ":")
         )
-    safe = _EMAIL_ADDRESS_RE.sub("[redacted email]", str(safe))
-    return _SECRET_REFERENCE_RE.sub("[redacted]", safe)
+
+    def _email_ref(match: re.Match) -> str:
+        if state is None:
+            return "{{secret:unavailable}}"
+        return store_secret(state, f"{prefix}.email", match.group())
+
+    return _EMAIL_ADDRESS_RE.sub(_email_ref, str(safe))
 
 
 def _record_curl_shared_finding(
@@ -530,15 +580,51 @@ def _curl_http_response_details(
             str(result.get("request_url", "")), state, f"curl{curl_index}.share_url"
         ),
     }
+    run_id = str(state.get("_curl_evidence_run_id") or f"curl{curl_index}")
     headers = result.get("headers", {})
-    header_items = headers.items() if isinstance(headers, dict) else []
-    safe_headers = {
-        str(name).lower(): str(value)[:80]
-        for name, value in header_items
-        if str(name).lower() in _SAFE_SHARED_CURL_HEADERS
-        and not _SENSITIVE_HEADER_RE.search(str(name).lower())
-    }
+    header_items = list(headers.items()) if isinstance(headers, dict) else []
+    details["response_header_names"] = sorted(
+        {str(name).lower() for name, _value in header_items}
+    )
+    safe_headers: dict[str, str] = {}
+    for name, value in header_items:
+        lower_name = str(name).lower()
+        text_value = str(value).strip()
+        if _SECRET_REFERENCE_RE.fullmatch(text_value):
+            safe_headers[lower_name] = text_value
+        elif _SENSITIVE_HEADER_RE.search(lower_name):
+            safe_headers[lower_name] = store_secret(
+                state,
+                f"{run_id}.curl{curl_index}.response.header.{lower_name}",
+                text_value,
+            )
+        else:
+            safe_headers[lower_name] = str(redact_known_secrets(text_value, state))[
+                :240
+            ]
     details["response_headers"] = safe_headers
+    req_headers = result.get("request_headers", {})
+    if isinstance(req_headers, dict) and req_headers:
+        details["request_header_names"] = sorted(
+            {str(name).lower() for name in req_headers}
+        )
+        safe_req_headers: dict[str, str] = {}
+        for name, value in req_headers.items():
+            lower_name = str(name).lower()
+            text_value = str(value).strip()
+            if _SECRET_REFERENCE_RE.fullmatch(text_value):
+                safe_req_headers[lower_name] = text_value
+            elif _SENSITIVE_HEADER_RE.search(lower_name):
+                safe_req_headers[lower_name] = store_secret(
+                    state,
+                    f"{run_id}.curl{curl_index}.request.header.{lower_name}",
+                    text_value,
+                )
+            else:
+                safe_req_headers[lower_name] = str(
+                    redact_known_secrets(text_value, state)
+                )[:240]
+        details["request_headers"] = safe_req_headers
     request_id_headers = {
         key: value
         for key, value in safe_headers.items()
@@ -561,7 +647,11 @@ def _curl_http_response_details(
     if isinstance(body, str) and (
         "json" in content_type or content_type.startswith("text/")
     ):
-        excerpt = _redact_shared_curl_excerpt(str(redact_known_secrets(body, state)))
+        excerpt = _redact_shared_curl_excerpt(
+            str(redact_known_secrets(body, state)),
+            state,
+            f"{run_id}.curl{curl_index}.shared_body",
+        )
         if excerpt:
             details["response_excerpt"] = excerpt[:_MAX_SHARED_CURL_BODY_CHARS]
     return details
@@ -680,7 +770,9 @@ def _upsert_curl_evidence(
 def _capture_embedded_curl_commands(page_text: str) -> str:
     """Index embedded commands locally and expose only redacted command text."""
     state = _request_state()
-    commands = state.setdefault("_user_curl_commands", [])
+    state_lock = state.setdefault("_user_curl_state_lock", Lock())
+    with state_lock:
+        commands = _user_supplied_curl_commands_unlocked(state)
     if not isinstance(commands, list):
         return page_text
     matches = _embedded_curl_matches(page_text)
@@ -733,15 +825,22 @@ def _embedded_curl_matches(page_text: str) -> list[tuple[tuple[int, int], str]]:
 def _index_embedded_curl_command(
     command: str, commands: list[str], state: dict[str, Any]
 ) -> int | None:
-    if command in commands:
-        return commands.index(command) + 1
-    if len(commands) >= _MAX_CAPTURED_CURL_COMMANDS:
-        return None
-    commands.append(command)
-    index = len(commands)
-    cached_commands = state.get(_USER_SUPPLIED_CURL_COMMANDS_KEY)
-    if isinstance(cached_commands, list) and cached_commands is not commands:
-        cached_commands.append(command)
+    state_lock = state.setdefault("_user_curl_state_lock", Lock())
+    with state_lock:
+        if command in commands:
+            return commands.index(command) + 1
+        if len(commands) >= _MAX_CAPTURED_CURL_COMMANDS:
+            return None
+        commands.append(command)
+        index = len(commands)
+        state[_USER_SUPPLIED_CURL_COMMANDS_KEY] = commands
+        cached_results = state.get("_user_curl_results")
+        if (
+            isinstance(cached_results, dict)
+            and isinstance(cached_results.get(index), dict)
+            and "error" in cached_results[index]
+        ):
+            cached_results.pop(index, None)
     _record_curl_shared_finding(index, "captured from fetched page; not executed")
     return index
 
@@ -846,9 +945,161 @@ def _redact_curl_url(  # noqa: C901
     return urlunsplit((parts.scheme, netloc, path, query, fragment))
 
 
+def _decode_ansi_c_quotes(command: str) -> str:
+    """Convert Bash ANSI-C $'...' literals outside quotes into standard single-quoted strings."""
+    if "$'" not in command:
+        return command
+    out: list[str] = []
+    i = 0
+    n = len(command)
+    in_single = False
+    in_double = False
+    escapes = {
+        "a": "\a",
+        "b": "\b",
+        "e": "\x1b",
+        "E": "\x1b",
+        "f": "\f",
+        "n": "\n",
+        "r": "\r",
+        "t": "\t",
+        "v": "\v",
+        "\\": "\\",
+        "'": "'",
+        '"': '"',
+        "?": "?",
+    }
+    while i < n:
+        ch = command[i]
+        if in_single:
+            out.append(ch)
+            if ch == "'":
+                in_single = False
+            i += 1
+        elif in_double:
+            if ch == "\\" and i + 1 < n:
+                out.append(command[i : i + 2])
+                i += 2
+            else:
+                out.append(ch)
+                if ch == '"':
+                    in_double = False
+                i += 1
+        elif ch == "$" and i + 1 < n and command[i + 1] == "'":
+            i += 2
+            decoded: list[str] = []
+            closed = False
+            while i < n:
+                c = command[i]
+                if c == "'":
+                    closed = True
+                    i += 1
+                    break
+                if c == "\\" and i + 1 < n:
+                    nxt = command[i + 1]
+                    if nxt in escapes:
+                        decoded.append(escapes[nxt])
+                        i += 2
+                    elif nxt == "x" and i + 3 <= n:
+                        m = re.match(r"[0-9a-fA-F]{1,2}", command[i + 2 : i + 4])
+                        if m:
+                            decoded.append(chr(int(m.group(), 16)))
+                            i += 2 + len(m.group())
+                        else:
+                            decoded.append("\\x")
+                            i += 2
+                    elif nxt in {"u", "U"}:
+                        width = 4 if nxt == "u" else 8
+                        hex_part = command[i + 2 : i + 2 + width]
+                        if len(hex_part) == width and re.fullmatch(
+                            r"[0-9a-fA-F]+", hex_part
+                        ):
+                            decoded.append(chr(int(hex_part, 16)))
+                            i += 2 + width
+                        else:
+                            decoded.append("\\" + nxt)
+                            i += 2
+                    else:
+                        decoded.append("\\" + nxt)
+                        i += 2
+                else:
+                    decoded.append(c)
+                    i += 1
+            if closed:
+                out.append(shlex.quote("".join(decoded)))
+            else:
+                out.append("$'" + "".join(decoded))
+        else:
+            if ch == "\\" and i + 1 < n:
+                out.append(command[i : i + 2])
+                i += 2
+            else:
+                if ch == "'":
+                    in_single = True
+                elif ch == '"':
+                    in_double = True
+                out.append(ch)
+                i += 1
+    return "".join(out)
+
+
+def _is_curl_executable(token: str) -> bool:
+    name = token.rsplit("/", 1)[-1].rsplit("\\", 1)[-1].lower()
+    return name in {"curl", "curl.exe"}
+
+
+def _normalize_smart_quotes(command: str) -> str:
+    """Replace typographic quotes pasted from chat/docs with ASCII shell quotes outside active quotes."""
+    if not any(ch in command for ch in ("\u2018", "\u2019", "\u201c", "\u201d")):
+        return command
+    out: list[str] = []
+    in_single = False
+    in_double = False
+    i = 0
+    n = len(command)
+    while i < n:
+        ch = command[i]
+        if in_single:
+            if ch in {"'", "\u2019"}:
+                out.append("'")
+                in_single = False
+            else:
+                out.append(ch)
+            i += 1
+        elif in_double:
+            if ch == "\\" and i + 1 < n:
+                out.append(command[i : i + 2])
+                i += 2
+            elif ch in {'"', "\u201d"}:
+                out.append('"')
+                in_double = False
+                i += 1
+            else:
+                out.append(ch)
+                i += 1
+        else:
+            if ch == "\\" and i + 1 < n:
+                out.append(command[i : i + 2])
+                i += 2
+            elif ch in {"'", "\u2018", "\u2019"}:
+                out.append("'")
+                in_single = True
+                i += 1
+            elif ch in {'"', "\u201c", "\u201d"}:
+                out.append('"')
+                in_double = True
+                i += 1
+            else:
+                out.append(ch)
+                i += 1
+    return "".join(out)
+
+
 def _normalize_curl_command(command: str) -> str:
-    # Handle CRLF and trailing spaces after line-continuation backslashes.
-    return re.sub(r"\\[ \t]*\r?\n", " ", command)
+    # Handle CRLF, trailing spaces after line-continuation backslashes, smart quotes, and Bash $'...' quotes.
+    normalized = re.sub(r"\\[ \t]*\r?\n", " ", command)
+    normalized = _normalize_smart_quotes(normalized)
+    return _decode_ansi_c_quotes(normalized)
 
 
 def _redact_curl_command(  # noqa: C901
@@ -857,11 +1108,11 @@ def _redact_curl_command(  # noqa: C901
     prefix: str = "curl",
 ) -> str:
     try:
-        tokens = shlex.split(_normalize_curl_command(command))
+        tokens = _expand_curl_tokens(shlex.split(_normalize_curl_command(command)))
     except ValueError:
         return _redact_inline_secrets(command, state, prefix)
 
-    i = 1 if tokens and tokens[0].rsplit("/", 1)[-1] == "curl" else 0
+    i = 1 if tokens and _is_curl_executable(tokens[0]) else 0
     while i < len(tokens):
         token = tokens[i]
         if token in {
@@ -873,9 +1124,11 @@ def _redact_curl_command(  # noqa: C901
             "--user",
             "-d",
             "--data",
+            "--data-ascii",
             "--data-raw",
             "--data-binary",
             "--data-urlencode",
+            "--json",
         }:
             i += 1
             if i >= len(tokens):
@@ -968,29 +1221,26 @@ def _redact_query_match(
     return f"{match.group(1)}{match.group(2)}={secret_ref}"
 
 
-def _user_supplied_curl_commands() -> list[str]:
-    state = _request_state()
-    cached = state.get(_USER_SUPPLIED_CURL_COMMANDS_KEY)
-    if isinstance(cached, list):
-        return cached
-    commands = []
+def _user_supplied_curl_commands_unlocked(state: dict[str, Any]) -> list[str]:
     local_commands = state.get("_user_curl_commands")
     if isinstance(local_commands, list):
-        return [str(command) for command in local_commands]
-    for statement in _user_statements():
-        for match in re.finditer(
-            r"(?im)^[ \t]*(?:\$[ \t]*)?(curl\b[^\r\n]*(?:\\[ \t]*\r?\n[^\r\n]*)*)",
-            statement,
-        ):
-            command = match.group(1).strip()
-            if (
-                command
-                and command not in commands
-                and len(commands) < _MAX_CAPTURED_CURL_COMMANDS
-            ):
-                commands.append(command)
+        state[_USER_SUPPLIED_CURL_COMMANDS_KEY] = local_commands
+        return local_commands
+    cached = state.get(_USER_SUPPLIED_CURL_COMMANDS_KEY)
+    if isinstance(cached, list):
+        state["_user_curl_commands"] = cached
+        return cached
+    commands = _unique_captured_curl_commands(_user_statements())
+    state["_user_curl_commands"] = commands
     state[_USER_SUPPLIED_CURL_COMMANDS_KEY] = commands
     return commands
+
+
+def _user_supplied_curl_commands() -> list[str]:
+    state = _request_state()
+    state_lock = state.setdefault("_user_curl_state_lock", Lock())
+    with state_lock:
+        return list(_user_supplied_curl_commands_unlocked(state))
 
 
 def _curl_url_allowed(url: str) -> bool:
@@ -1008,45 +1258,110 @@ def _curl_url_allowed(url: str) -> bool:
 
 def _expand_curl_tokens(raw_tokens: list[str]) -> list[str]:
     expanded: list[str] = []
+    end_of_options = False
     for token in raw_tokens:
+        if end_of_options:
+            expanded.append(token)
+            continue
+        if token == "--":
+            end_of_options = True
+            expanded.append(token)
+            continue
         if token.startswith("--") and "=" in token:
             opt, val = token.split("=", 1)
             if opt in _CURL_LONG_VALUE_OPTIONS:
                 expanded.extend([opt, val])
                 continue
-        if (
-            token.startswith("-")
-            and not token.startswith("--")
-            and len(token) > 2
-            and all(ch in _CURL_SHORT_FLAGS for ch in token[1:])
-        ):
-            expanded.extend(f"-{ch}" for ch in token[1:])
-            continue
+        if token.startswith("-") and not token.startswith("--") and len(token) > 2:
+            chars = token[1:]
+            short_parts: list[str] = []
+            matched = True
+            for idx, ch in enumerate(chars):
+                if ch in _CURL_SHORT_FLAGS:
+                    short_parts.append(f"-{ch}")
+                elif ch in _CURL_SHORT_VALUE_OPTIONS:
+                    short_parts.append(f"-{ch}")
+                    remainder = chars[idx + 1 :]
+                    if remainder:
+                        short_parts.append(remainder)
+                    break
+                else:
+                    matched = False
+                    break
+            if matched and short_parts:
+                expanded.extend(short_parts)
+                continue
         expanded.append(token)
     return expanded
 
 
+def _set_header_ci(headers: dict[str, str], name: str, value: str | None) -> None:
+    """Set or remove a header case-insensitively without creating duplicate keys."""
+    lower = name.lower()
+    for existing in [key for key in headers if key.lower() == lower]:
+        del headers[existing]
+    if value is not None:
+        headers[name] = value
+
+
+def _has_header_ci(headers: dict[str, str], name: str) -> bool:
+    lower = name.lower()
+    return any(key.lower() == lower for key in headers)
+
+
+def _append_cookie_header(headers: dict[str, str], value: str) -> None:
+    cleaned = value.strip()
+    if not cleaned:
+        return
+    existing_cookie = next(
+        (val for key, val in headers.items() if key.lower() == "cookie"),
+        None,
+    )
+    combined = f"{existing_cookie}; {cleaned}" if existing_cookie else cleaned
+    _set_header_ci(headers, "Cookie", combined)
+
+
 def _parse_curl_request(  # noqa: C901
     command: str,
-) -> tuple[str, str, dict[str, str], str | None, float, bool]:
+    secret_state: dict[str, Any] | None = None,
+) -> tuple[
+    str, str, dict[str, str], str | None, float | tuple[float, float], bool, int
+]:
     try:
         tokens = _expand_curl_tokens(shlex.split(_normalize_curl_command(command)))
     except ValueError as exc:
         raise ValueError(f"Could not parse the supplied curl command: {exc}") from exc
-    if not tokens or tokens[0].rsplit("/", 1)[-1] != "curl":
+    if not tokens or not _is_curl_executable(tokens[0]):
         raise ValueError("Expected a curl command.")
 
-    method = "GET"
+    def _resolve(val: str) -> str:
+        return (
+            resolve_secret_refs(val, secret_state) if secret_state is not None else val
+        )
+
+    explicit_method: str | None = None
+    default_method = "GET"
     headers: dict[str, str] = {}
     body_parts: list[str] = []
-    timeout = 20.0
+    used_json_flag = False
+    used_form_data_flag = False
+    max_time = 20.0
+    connect_timeout: float | None = None
     follow_redirects = False
+    max_redirs = 6
     get_body = False
+    end_of_options = False
     urls: list[str] = []
     i = 1
     while i < len(tokens):
         token = tokens[i]
-        if token in {
+        if end_of_options:
+            urls.append(_resolve(token))
+            i += 1
+            continue
+        if token == "--":
+            end_of_options = True
+        elif token in {
             "-s",
             "--silent",
             "-S",
@@ -1059,12 +1374,27 @@ def _parse_curl_request(  # noqa: C901
             "-g",
             "-f",
             "--fail",
+            "-4",
+            "--ipv4",
+            "-6",
+            "--ipv6",
+            "-N",
+            "--no-buffer",
+            "--raw",
+            "--basic",
+            "--no-keepalive",
+            "--tcp-nodelay",
+            "--tr-encoding",
             "--compressed",
             "--globoff",
             "--path-as-is",
+            "--http1.0",
             "--http1.1",
             "--http2",
             "--http2-prior-knowledge",
+            "--http3",
+            "--tlsv1.2",
+            "--tlsv1.3",
             "--location-trusted",
         }:
             if token == "--location-trusted":
@@ -1074,12 +1404,12 @@ def _parse_curl_request(  # noqa: C901
         elif token in {"-G", "--get"}:
             get_body = True
         elif token in {"-I", "--head"}:
-            method = "HEAD"
+            default_method = "HEAD"
         elif token == "--url":
             i += 1
             if i >= len(tokens):
                 raise ValueError("--url requires a value.")
-            urls.append(tokens[i])
+            urls.append(_resolve(tokens[i]))
         elif token in {
             "-X",
             "--request",
@@ -1095,37 +1425,73 @@ def _parse_curl_request(  # noqa: C901
             "--referer",
             "-d",
             "--data",
+            "--data-ascii",
             "--data-raw",
             "--data-binary",
             "--data-urlencode",
+            "--json",
             "--max-time",
             "-m",
             "--connect-timeout",
+            "--max-redirs",
         }:
             i += 1
             if i >= len(tokens):
                 raise ValueError(f"{token} requires a value.")
-            value = tokens[i]
+            value = _resolve(tokens[i])
             if token in {"-X", "--request"}:
-                method = value.upper()
+                explicit_method = value.upper()
             elif token in {"-H", "--header"}:
+                # Skip HTTP/2 pseudo-headers copied from browser DevTools/proxies.
+                if value.lstrip().startswith(":"):
+                    i += 1
+                    continue
                 name, separator, header_value = value.partition(":")
-                if not separator or not name.strip():
+                if separator:
+                    header_name = name.strip()
+                    if not header_name:
+                        raise ValueError(
+                            "Each supplied header must use 'Name: value' format."
+                        )
+                    # Let requests compute exact byte length to avoid mismatches/hangs.
+                    if header_name.lower() == "content-length":
+                        i += 1
+                        continue
+                    cleaned_value = header_value.strip()
+                    if header_name.lower() == "cookie":
+                        if cleaned_value:
+                            _append_cookie_header(headers, cleaned_value)
+                        else:
+                            _set_header_ci(headers, "Cookie", None)
+                    else:
+                        _set_header_ci(headers, header_name, cleaned_value or None)
+                elif value.endswith(";") and value[:-1].strip():
+                    header_name = value[:-1].strip()
+                    if header_name.lower() != "content-length":
+                        _set_header_ci(headers, header_name, "")
+                else:
                     raise ValueError(
                         "Each supplied header must use 'Name: value' format."
                     )
-                headers[name.strip()] = header_value.strip()
             elif token in {"-b", "--cookie"}:
                 if value.startswith("@"):
                     raise ValueError("File-backed curl cookies are not supported.")
-                headers["Cookie"] = value
+                _append_cookie_header(headers, value)
             elif token in {"-u", "--user"}:
                 encoded = base64.b64encode(value.encode()).decode("ascii")
-                headers["Authorization"] = f"Basic {encoded}"
+                _set_header_ci(headers, "Authorization", f"Basic {encoded}")
             elif token in {"-A", "--user-agent"}:
-                headers["User-Agent"] = value
+                _set_header_ci(headers, "User-Agent", value)
             elif token in {"-e", "--referer"}:
-                headers["Referer"] = value
+                _set_header_ci(headers, "Referer", value)
+            elif token == "--json":
+                if value.startswith("@"):
+                    raise ValueError(
+                        "File-backed curl request bodies are not supported."
+                    )
+                body_parts.append(value)
+                used_json_flag = True
+                default_method = "POST"
             elif token == "--data-urlencode":
                 if value.startswith("@"):
                     raise ValueError(
@@ -1136,22 +1502,32 @@ def _parse_curl_request(  # noqa: C901
                     body_parts.append(f"{k}={quote_plus(v)}")
                 else:
                     body_parts.append(quote_plus(value))
-                if method == "GET":
-                    method = "POST"
-            elif token in {"-d", "--data", "--data-raw", "--data-binary"}:
+                used_form_data_flag = True
+                default_method = "POST"
+            elif token in {
+                "-d",
+                "--data",
+                "--data-ascii",
+                "--data-raw",
+                "--data-binary",
+            }:
                 if value.startswith("@"):
                     raise ValueError(
                         "File-backed curl request bodies are not supported."
                     )
                 body_parts.append(value)
-                if method == "GET":
-                    method = "POST"
+                used_form_data_flag = True
+                default_method = "POST"
+            elif token == "--connect-timeout":
+                connect_timeout = max(1.0, min(float(value), 60.0))
+            elif token == "--max-redirs":
+                max_redirs = max(0, min(int(value), 6))
             else:
-                timeout = max(1.0, min(float(value), 60.0))
+                max_time = max(1.0, min(float(value), 60.0))
         elif token.startswith("-"):
             raise ValueError(f"Unsupported curl option: {token}")
         else:
-            urls.append(token)
+            urls.append(_resolve(token))
         i += 1
     if len(urls) != 1:
         raise ValueError("Supply exactly one URL in the curl command.")
@@ -1160,22 +1536,42 @@ def _parse_curl_request(  # noqa: C901
         raise ValueError(
             "Curl replay is limited to explicitly supplied Hotstar/JioStar URLs."
         )
-    body = (
-        "&".join(body_parts)
-        if len(body_parts) > 1
-        else (body_parts[0] if body_parts else None)
-    )
+    if len(body_parts) > 1:
+        body = (
+            "".join(body_parts)
+            if (used_json_flag and not used_form_data_flag)
+            else "&".join(body_parts)
+        )
+    else:
+        body = body_parts[0] if body_parts else None
+    if get_body:
+        if body:
+            parts = urlsplit(url)
+            query = f"{parts.query}&{body}" if parts.query else body
+            url = urlunsplit(
+                (parts.scheme, parts.netloc, parts.path, query, parts.fragment)
+            )
+        body = None
+        default_method = "GET"
+    method = explicit_method or default_method
     if method not in {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}:
         raise ValueError(f"Unsupported HTTP method: {method}")
-    if get_body and body:
-        parts = urlsplit(url)
-        query = f"{parts.query}&{body}" if parts.query else body
-        url = urlunsplit(
-            (parts.scheme, parts.netloc, parts.path, query, parts.fragment)
-        )
-        body = None
-        method = "GET"
-    return method, url, headers, body, timeout, follow_redirects
+    if used_json_flag:
+        if not _has_header_ci(headers, "Content-Type"):
+            _set_header_ci(headers, "Content-Type", "application/json")
+        if not _has_header_ci(headers, "Accept"):
+            _set_header_ci(headers, "Accept", "application/json")
+    elif (
+        used_form_data_flag
+        and body is not None
+        and not get_body
+        and not _has_header_ci(headers, "Content-Type")
+    ):
+        _set_header_ci(headers, "Content-Type", "application/x-www-form-urlencoded")
+    timeout: float | tuple[float, float] = (
+        (connect_timeout, max_time) if connect_timeout is not None else max_time
+    )
+    return method, url, headers, body, timeout, follow_redirects, max_redirs
 
 
 def _curl_request(
@@ -1183,17 +1579,19 @@ def _curl_request(
     url: str,
     headers: dict[str, str],
     body: str | None,
-    timeout: float,
+    timeout: float | tuple[float, float],
     follow_redirects: bool,
+    max_redirs: int = 6,
 ):
     redirects = []
     verify = setting("REQUESTS_CA_BUNDLE") or True
-    for _ in range(6):
+    for _ in range(max_redirs + 1):
+        payload = body.encode("utf-8") if isinstance(body, str) else body
         response = requests.request(
             method,
             url,
             headers=headers,
-            data=body,
+            data=payload,
             timeout=timeout,
             allow_redirects=False,
             stream=True,
@@ -1225,6 +1623,11 @@ def _curl_request(
             response.status_code in {301, 302} and method == "POST"
         ):
             method, body = "GET", None
+            headers = {
+                key: value
+                for key, value in headers.items()
+                if key.lower() not in {"content-length", "content-type"}
+            }
         response.close()
         url = next_url
     raise ValueError("Curl redirect limit exceeded.")
@@ -1256,8 +1659,19 @@ def _replay_curl_locked(  # noqa: C901
         if not isinstance(cached, dict):
             commands = _user_supplied_curl_commands()
             if curl_index < 1 or curl_index > len(commands):
-                raise ValueError("No user-supplied curl command exists at that index.")
-            curl_command = resolve_secret_refs(commands[curl_index - 1], state)
+                error = {
+                    "error": (
+                        f"No curl command is indexed at curl_index {curl_index} in this "
+                        f"request ({len(commands)} captured). If the curl is inside a URL "
+                        "from this conversation, call fetch_urls on that URL first to "
+                        "index embedded curl commands."
+                    ),
+                    "curl_execution_id": f"{state['_curl_evidence_run_id']}:{curl_index}",
+                }
+                _record_curl_shared_finding(
+                    curl_index, "attempted; no HTTP response", error
+                )
+                return json.dumps(error, ensure_ascii=False)
             (
                 method,
                 url,
@@ -1265,9 +1679,10 @@ def _replay_curl_locked(  # noqa: C901
                 body,
                 timeout,
                 follow_redirects,
-            ) = _parse_curl_request(curl_command)
+                max_redirs,
+            ) = _parse_curl_request(commands[curl_index - 1], secret_state=state)
             response, redirects = _curl_request(
-                method, url, headers, body, timeout, follow_redirects
+                method, url, headers, body, timeout, follow_redirects, max_redirs
             )
             try:
                 body_bytes = bytearray()
@@ -1281,6 +1696,7 @@ def _replay_curl_locked(  # noqa: C901
                     "method": method,
                     "request_url": url,
                     "response_url": response.url or url,
+                    "request_headers": dict(headers),
                     "headers": dict(response.headers),
                     "body": bytes(body_bytes).decode(
                         response.encoding or "utf-8", errors="replace"
@@ -1292,7 +1708,12 @@ def _replay_curl_locked(  # noqa: C901
             finally:
                 response.close()
         secret_state = state
-        response_prefix = f"curl{curl_index}.response"
+        run_id = state["_curl_evidence_run_id"]
+        request_prefix = f"{run_id}.curl{curl_index}.request"
+        response_prefix = f"{run_id}.curl{curl_index}.response"
+        visible_request_headers = redact_sensitive_tree(
+            cached.get("request_headers", {}), secret_state, f"{request_prefix}.header"
+        )
         visible_headers = redact_sensitive_tree(
             cached.get("headers", {}), secret_state, f"{response_prefix}.header"
         )
@@ -1304,17 +1725,18 @@ def _replay_curl_locked(  # noqa: C901
                     )
         visible_cached = {
             **cached,
-            "curl_execution_id": f"{state['_curl_evidence_run_id']}:{curl_index}",
+            "curl_execution_id": f"{run_id}:{curl_index}",
             "request_url": _redact_curl_url(
                 cached.get("request_url", ""),
                 secret_state,
-                f"curl{curl_index}.response.request_url",
+                f"{response_prefix}.request_url",
             ),
             "response_url": _redact_curl_url(
                 cached.get("response_url", ""),
                 secret_state,
-                f"curl{curl_index}.response.response_url",
+                f"{response_prefix}.response_url",
             ),
+            "request_headers": visible_request_headers,
             "headers": visible_headers,
             "body": _redact_response_body(
                 cached.get("body", ""), secret_state, response_prefix
@@ -1651,18 +2073,22 @@ def _fetch_urls(
             result = fetched_by_url[url]
             body = result.pop("_page_text", None)
             if isinstance(body, str):
-                cache[cache_key] = {**result, "page_text": body}
+                captured_text = _capture_embedded_curl_commands(body)
+                cache[cache_key] = {**result, "page_text": captured_text}
             else:
                 results.append(result)
                 continue
         cached = cache.get(cache_key)
         if not isinstance(cached, dict) or not isinstance(cached.get("page_text"), str):
-            results.append(result)
+            fallback = fetched_by_url.get(url) or {
+                "url": _redact_url(url),
+                "ok": False,
+                "error": "cached page entry was unreadable",
+            }
+            results.append(fallback)
             continue
 
         full_text = cached["page_text"]
-        full_text = _capture_embedded_curl_commands(full_text)
-        cached["page_text"] = full_text
         total_chunks = max(1, math.ceil(len(full_text) / actual_chunk_size))
         if chunk_index >= total_chunks:
             results.append(
@@ -1727,8 +2153,9 @@ def create_url_tools() -> list:
                 "response values remain in the request-local secret scratchpad and "
                 "appear here only as `{{secret:key}}` references; preserve those "
                 "references when passing a value to another tool. Execution status, "
-                "selected response headers, and a short redacted text/JSON excerpt "
-                "are also recorded in the shared findings pad for later agents."
+                "complete request and response headers (with sensitive values as `{{secret:...}}` "
+                "references), and a short redacted text/JSON excerpt are also recorded in the "
+                "shared findings pad for later agents."
             ),
             func=_replay_curl,
             args_schema=ReplayCurlInput,

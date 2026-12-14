@@ -15,7 +15,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from flask import Response, jsonify, render_template, request, stream_with_context
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 
 from src.agents.research_policy import allows_external_documentation
 from src.agents.thread_context import (
@@ -33,7 +33,7 @@ from src.api.query_jobs import (
     QueryJobs,
 )
 from src.api.types import AgentFlask
-from src.db.models import ToolGuidance
+from src.db.models import PlaygroundConversationRecord, ToolGuidance
 from src.settings import setting
 
 logger = logging.getLogger(__name__)
@@ -49,6 +49,87 @@ MAX_PLAYGROUND_FILE_COUNT = 5
 MAX_PLAYGROUND_TOTAL_FILE_BYTES = 500 * 1024 * 1024
 MAX_PLAYGROUND_FILE_BYTES = MAX_PLAYGROUND_TOTAL_FILE_BYTES
 MAX_PLAYGROUND_UPLOAD_BYTES = MAX_PLAYGROUND_TOTAL_FILE_BYTES + 2 * 1024 * 1024
+_MAX_FALLBACK_CLIPBOARDS = 200
+
+
+def _ensure_secret_clipboard_column(session_factory) -> None:
+    """Idempotently add secret_clipboard_blob to existing PostgreSQL deployments."""
+    if session_factory is None:
+        return
+    try:
+        with session_factory() as session:
+            session.execute(
+                text(
+                    "ALTER TABLE playground_conversations "
+                    "ADD COLUMN IF NOT EXISTS secret_clipboard_blob TEXT"
+                )
+            )
+            session.commit()
+    except Exception:
+        logger.debug(
+            "[playground_conversation] skipped secret_clipboard_blob auto-migration",
+            exc_info=True,
+        )
+
+
+def _load_secret_clipboard(
+    session_factory,
+    conversation_id: str | None,
+    fallback_store: dict[str, str],
+    fallback_lock: threading.Lock,
+) -> str | None:
+    if not conversation_id:
+        return None
+    if session_factory is not None:
+        try:
+            conv_uuid = uuid.UUID(str(conversation_id))
+            with session_factory() as session:
+                blob = session.execute(
+                    select(PlaygroundConversationRecord.secret_clipboard_blob).where(
+                        PlaygroundConversationRecord.conversation_id == conv_uuid
+                    )
+                ).scalar_one_or_none()
+                if isinstance(blob, str) and blob:
+                    return blob
+        except Exception:
+            logger.warning(
+                "[playground_conversation] failed to load secret clipboard conversation_id=%s",
+                conversation_id,
+                exc_info=True,
+            )
+    with fallback_lock:
+        return fallback_store.get(str(conversation_id))
+
+
+def _save_secret_clipboard(
+    session_factory,
+    conversation_id: str | None,
+    blob: str | None,
+    fallback_store: dict[str, str],
+    fallback_lock: threading.Lock,
+) -> None:
+    if not conversation_id or not blob:
+        return
+    with fallback_lock:
+        fallback_store[str(conversation_id)] = blob
+        while len(fallback_store) > _MAX_FALLBACK_CLIPBOARDS:
+            fallback_store.pop(next(iter(fallback_store)))
+    if session_factory is not None:
+        try:
+            conv_uuid = uuid.UUID(str(conversation_id))
+            with session_factory() as session:
+                session.execute(
+                    update(PlaygroundConversationRecord)
+                    .where(PlaygroundConversationRecord.conversation_id == conv_uuid)
+                    .values(secret_clipboard_blob=blob)
+                )
+                session.commit()
+        except Exception:
+            logger.warning(
+                "[playground_conversation] failed to persist secret clipboard conversation_id=%s",
+                conversation_id,
+                exc_info=True,
+            )
 
 
 def prepare_thread_question(body: dict) -> tuple[str, dict]:
@@ -218,18 +299,23 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
         return jsonify({"error": "Uploads must total 500 MB or less."}), 413
 
     services = app.services
+    session_factory = getattr(services, "session_factory", None)
+    _ensure_secret_clipboard_column(session_factory)
+    clipboard_fallback: dict[str, str] = {}
+    clipboard_fallback_lock = threading.Lock()
+
     jobs = QueryJobs(
         ttl_seconds=max(1, int(setting("PLAYGROUND_JOB_TTL_SECONDS", "1800"))),
         max_active=max(1, int(setting("PLAYGROUND_MAX_ACTIVE_JOBS", "4"))),
         max_completed=max(0, int(setting("PLAYGROUND_MAX_COMPLETED_JOBS", "100"))),
-        session_factory=getattr(services, "session_factory", None),
+        session_factory=session_factory,
         cleanup_interval_seconds=max(
             30, int(setting("PLAYGROUND_JOB_CLEANUP_INTERVAL_SECONDS", "300"))
         ),
     )
     app.extensions["core_query_jobs"] = jobs
     conversations = PlaygroundConversations(
-        session_factory=getattr(services, "session_factory", None),
+        session_factory=session_factory,
         ttl_seconds=max(
             60, int(setting("PLAYGROUND_CONVERSATION_TTL_SECONDS", "2592000"))
         ),
@@ -245,6 +331,18 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
             }
             for item in payload.get("uploads", [])
         ]
+        conversation_id = payload.get("conversation_id")
+        prior_clipboard = _load_secret_clipboard(
+            session_factory,
+            conversation_id,
+            clipboard_fallback,
+            clipboard_fallback_lock,
+        )
+        updated_clipboard: dict[str, str | None] = {"blob": None}
+
+        def _capture_clipboard(blob: str | None) -> None:
+            updated_clipboard["blob"] = blob
+
         try:
             publish({"type": "checkpoint"})
             result = services.agent.process_query(
@@ -253,6 +351,9 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
                 user_statements=payload["user_statements"],
                 user_attachments=uploads,
                 prior_findings=payload["prior_findings"],
+                conversation_id=conversation_id,
+                prior_secret_clipboard=prior_clipboard,
+                on_secret_clipboard=_capture_clipboard,
             ).to_dict()
             publish({"type": "checkpoint", "stage": "finalizing"})
         except JobAborted:
@@ -260,7 +361,6 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
         except Exception:
             logger.exception("[query_job] failed query_id=%s", query_id)
             raise
-        conversation_id = payload.get("conversation_id")
         conversation_saved = False
         if conversation_id and isinstance(result.get("response"), str):
             messages = list(payload.get("thread_history") or [])
@@ -287,6 +387,14 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
                     "[playground_conversation] failed to save conversation_id=%s",
                     conversation_id,
                 )
+        if conversation_id and updated_clipboard["blob"]:
+            _save_secret_clipboard(
+                session_factory,
+                conversation_id,
+                updated_clipboard["blob"],
+                clipboard_fallback,
+                clipboard_fallback_lock,
+            )
         token_usage = result.get("token_usage") or _EMPTY_TOKEN_USAGE
         try:
             _record_query(
@@ -498,7 +606,6 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
 
     @app.get("/tool-recommender")
     def tool_recommender():
-        session_factory = getattr(services, "session_factory", None)
         tools = []
         catalog = {}
         core_agent = getattr(getattr(services.agent, "_core", None), "_agents", {}).get(
@@ -574,7 +681,7 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
                 {"provider": provider, "tools": sorted(set(names))}
                 for provider, names in sorted(catalog.items())
             ],
-            available=getattr(services, "session_factory", None) is not None,
+            available=session_factory is not None,
         )
 
     @app.get("/tool-guidance/data")
@@ -587,7 +694,6 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
             return jsonify(
                 {"error": "The selected tool does not belong to this source."}
             ), 400
-        session_factory = getattr(services, "session_factory", None)
         if session_factory is None:
             return jsonify({"error": "Tool guidance storage is unavailable."}), 503
         try:
@@ -663,7 +769,6 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
 
     @app.get("/tool-guidance/list")
     def tool_guidance_list():
-        session_factory = getattr(services, "session_factory", None)
         if session_factory is None:
             return jsonify({"error": "Tool guidance storage is unavailable."}), 503
         try:
@@ -883,7 +988,6 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
 
     @app.get("/readyz")
     def ready():
-        session_factory = getattr(services, "session_factory", None)
         if session_factory is not None:
             try:
                 with session_factory() as session:
@@ -909,6 +1013,19 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
             return jsonify({"error": str(error)}), 400
         user_statements = learning_user_statements(body)
         prior_findings = thread_shared_findings(body.get("thread_history", []))
+        conversation_id = None
+        if body.get("conversation_id"):
+            try:
+                conversation_id = str(uuid.UUID(str(body["conversation_id"])))
+            except (TypeError, ValueError):
+                return jsonify({"error": "conversation_id must be a UUID"}), 400
+        prior_clipboard = _load_secret_clipboard(
+            session_factory,
+            conversation_id,
+            clipboard_fallback,
+            clipboard_fallback_lock,
+        )
+        updated_clipboard: dict[str, str | None] = {"blob": None}
         logger.debug("[query] received chars=%d", len(question))
 
         try:
@@ -916,7 +1033,20 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
                 question,
                 user_statements=user_statements,
                 prior_findings=prior_findings,
+                conversation_id=conversation_id,
+                prior_secret_clipboard=prior_clipboard,
+                on_secret_clipboard=lambda blob: updated_clipboard.__setitem__(
+                    "blob", blob
+                ),
             ).to_dict()
+            if conversation_id and updated_clipboard["blob"]:
+                _save_secret_clipboard(
+                    session_factory,
+                    conversation_id,
+                    updated_clipboard["blob"],
+                    clipboard_fallback,
+                    clipboard_fallback_lock,
+                )
             query_id = str(uuid.uuid4())
             token_usage = result.get("token_usage") or _EMPTY_TOKEN_USAGE
 
@@ -978,6 +1108,12 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
             return jsonify({"error": str(error)}), 400
         user_statements = learning_user_statements(body)
         prior_findings = thread_shared_findings(body.get("thread_history", []))
+        conversation_id = None
+        if body.get("conversation_id"):
+            try:
+                conversation_id = str(uuid.UUID(str(body["conversation_id"])))
+            except (TypeError, ValueError):
+                return jsonify({"error": "conversation_id must be a UUID"}), 400
         query_id = str(uuid.uuid4())
         email = request.headers.get("X-User-Email", "").strip() or None
         events: queue.Queue[dict] = queue.Queue()
@@ -986,13 +1122,33 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
             events.put(event)
 
         def run_query() -> None:
+            prior_clipboard = _load_secret_clipboard(
+                session_factory,
+                conversation_id,
+                clipboard_fallback,
+                clipboard_fallback_lock,
+            )
+            updated_clipboard: dict[str, str | None] = {"blob": None}
             try:
                 result = services.agent.process_query(
                     question,
                     progress_callback=publish,
                     user_statements=user_statements,
                     prior_findings=prior_findings,
+                    conversation_id=conversation_id,
+                    prior_secret_clipboard=prior_clipboard,
+                    on_secret_clipboard=lambda blob: updated_clipboard.__setitem__(
+                        "blob", blob
+                    ),
                 ).to_dict()
+                if conversation_id and updated_clipboard["blob"]:
+                    _save_secret_clipboard(
+                        session_factory,
+                        conversation_id,
+                        updated_clipboard["blob"],
+                        clipboard_fallback,
+                        clipboard_fallback_lock,
+                    )
                 token_usage = result.get("token_usage") or _EMPTY_TOKEN_USAGE
                 try:
                     _record_query(app, query_id, question, result, email)

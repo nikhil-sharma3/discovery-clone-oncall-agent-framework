@@ -157,6 +157,9 @@ class PlaygroundConversationRecord(Base):
 
     conversation_id = Column(UUID(as_uuid=True), primary_key=True)
     messages = Column(JSONB, nullable=False, default=list)
+    # AES-256-GCM encrypted secret clipboard retained for the conversation lifecycle only;
+    # never returned in API responses or audit logs.
+    secret_clipboard_blob = Column(String, nullable=True)
     created_at = Column(
         DateTime(timezone=True), nullable=False, server_default="CURRENT_TIMESTAMP"
     )

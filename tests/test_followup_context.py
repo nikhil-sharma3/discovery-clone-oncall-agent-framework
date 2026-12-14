@@ -102,7 +102,7 @@ class FollowupContextTests(unittest.TestCase):
                             "content": "old",
                             "investigation_context": {
                                 **context_note(),
-                                "checks": [{"large": "x" * 33000}],
+                                "checks": [{"large": "x" * 65000}],
                             },
                         }
                     ],

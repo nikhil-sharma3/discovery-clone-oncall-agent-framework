@@ -27,8 +27,8 @@ class FollowupNote(BaseModel):
 
 def validated_note(value):
     note = FollowupNote.model_validate(value).model_dump()
-    if len(json.dumps(note)) > 32000:
-        raise ValueError("Investigation context exceeds 32000 characters")
+    if len(json.dumps(note)) > 64000:
+        raise ValueError("Investigation context exceeds 64000 characters")
     return note
 
 

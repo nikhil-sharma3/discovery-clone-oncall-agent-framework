@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import logging
 import time
+from collections.abc import Callable
 from typing import Any
 
 from src.agents.agent_context import AgentContext
@@ -15,7 +16,11 @@ from src.agents.query_result import QueryResult
 from src.agents.research_policy import allows_external_documentation
 from src.agents.shared_findings import restore_shared_findings, shared_findings
 from src.agents.thread_context import investigation_note
-from src.agents.tools.secret_scratchpad import clear_scratchpad
+from src.agents.tools.secret_scratchpad import (
+    clear_scratchpad,
+    decrypt_clipboard,
+    encrypt_clipboard,
+)
 from src.agents.tools.url_tools import (
     initialize_curl_evidence,
     prepare_user_curl_context,
@@ -91,6 +96,9 @@ class OrchestratorAgent:
         user_attachments: list[dict[str, Any]] | None = None,
         user_attachment_paths: list[dict[str, Any]] | None = None,
         prior_findings: list[dict[str, Any]] | None = None,
+        conversation_id: str | None = None,
+        prior_secret_clipboard: str | None = None,
+        on_secret_clipboard: Callable[[str | None], None] | None = None,
     ) -> QueryResult:
         """Process a query with an isolated tracker when the caller has none.
 
@@ -108,6 +116,9 @@ class OrchestratorAgent:
                     user_attachments=user_attachments,
                     user_attachment_paths=user_attachment_paths,
                     prior_findings=prior_findings,
+                    conversation_id=conversation_id,
+                    prior_secret_clipboard=prior_secret_clipboard,
+                    on_secret_clipboard=on_secret_clipboard,
                 )
                 return result
             finally:
@@ -147,6 +158,9 @@ class OrchestratorAgent:
         user_attachments: list[dict[str, Any]] | None = None,
         user_attachment_paths: list[dict[str, Any]] | None = None,
         prior_findings: list[dict[str, Any]] | None = None,
+        conversation_id: str | None = None,
+        prior_secret_clipboard: str | None = None,
+        on_secret_clipboard: Callable[[str | None], None] | None = None,
     ) -> QueryResult:
         (
             query,
@@ -209,6 +223,7 @@ class OrchestratorAgent:
             agent_role="core",
             request_state={
                 "query": query or "",
+                "_conversation_id": conversation_id,
                 "_user_curl_commands": user_curl_commands,
                 "_local_secret_scratchpad": local_secret_scratchpad,
                 "_learning_user_statements": user_statements
@@ -231,11 +246,38 @@ class OrchestratorAgent:
             },
             progress_callback=progress_callback,
         )
+        if prior_secret_clipboard:
+            try:
+                decrypt_clipboard(
+                    prior_secret_clipboard,
+                    ctx.request_state,
+                    aad=conversation_id or "",
+                )
+            except Exception:
+                logger.warning(
+                    "[orchestrator] could not hydrate retained secret clipboard conversation_id=%s",
+                    conversation_id,
+                    exc_info=True,
+                )
         try:
             return self._run_investigation(
                 ctx, user_statements, prior_findings, attachment_entries
             )
         finally:
+            if on_secret_clipboard is not None:
+                try:
+                    encrypted_blob = encrypt_clipboard(
+                        ctx.request_state,
+                        aad=conversation_id or "",
+                    )
+                    if encrypted_blob is not None:
+                        on_secret_clipboard(encrypted_blob)
+                except Exception:
+                    logger.warning(
+                        "[orchestrator] could not persist encrypted secret clipboard conversation_id=%s",
+                        conversation_id,
+                        exc_info=True,
+                    )
             close_repository_session(ctx.request_state)
             self._clear_mcp_attachment_store(ctx)
             # Source payload caches can be much larger than audit excerpts.

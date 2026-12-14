@@ -8,11 +8,18 @@ import re
 from collections import Counter
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, quote_plus, urlsplit, urlunsplit
 
 import ijson
 from pydantic import BaseModel, Field
 
+from src.agents.tools.secret_scratchpad import (
+    encode_secret_reference,
+    redact_known_secrets,
+    redact_sensitive_tree,
+    redact_text_secrets,
+    store_secret,
+)
 from src.agents.tools.tool_def import ToolDef
 from src.llm.run_context import current_request_context
 
@@ -21,16 +28,15 @@ logger = logging.getLogger(__name__)
 _MAX_HAR_BYTES = 500 * 1024 * 1024
 _MAX_BODY_CAPTURE_CHARS = 8_000
 _MAX_BODY_OUTPUT_CHARS = 1_200
+_SECRET_REF_RE = re.compile(r"\{\{secret:[A-Za-z0-9_.-]+(?:\|(?:url|path))?\}\}")
 _SECRET_KEY = re.compile(
     r"(?:auth|cookie|token|secret|password|passwd|email|phone|user.?id|device.?id|"
-    r"profile|address|session|jwt|hid|pid|authorization|credential|sm.?ctx)",
+    r"profile|address|session|jwt|hid|pid|authorization|credential|sm.?ctx|state)",
     re.IGNORECASE,
 )
-_BEARER = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+")
-_EMAIL = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECASE)
-_LONG_NUMBER = re.compile(r"(?<!\d)\d{7,}(?!\d)")
-_UUID = re.compile(
-    r"(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b"
+_NON_SECRET_KEY = re.compile(
+    r"(?i)^(?:(?:next_?|prev_?|previous_?|continuation_?)?page_?token|next_?token|"
+    r"(?:is_?)?token_?(?:type|status|ttl|expir\w*|count|usage|budget|limit|rate|tenant|refreshed|valid))$",
 )
 _REQUEST_ID_HEADERS = {
     "x-request-id",
@@ -58,7 +64,7 @@ class HarAnalysisInput(BaseModel):
         default_factory=list,
         description=(
             "Exact attached HAR filenames to inspect. Omit to inspect all HAR files "
-            "attached to the current Slack request."
+            "attached to the current request."
         ),
     )
     url_contains: str = Field(
@@ -77,8 +83,8 @@ class HarAnalysisInput(BaseModel):
     include_bodies: bool = Field(
         default=False,
         description=(
-            "Include small text/JSON body excerpts after sensitive-field redaction. "
-            "Large and base64 bodies are omitted."
+            "Include small text/JSON body excerpts after sensitive-field redaction into "
+            "the secret clipboard ({{secret:...}}). Large and base64 bodies are omitted."
         ),
     )
     offset: int = Field(default=0, ge=0, description="Result offset per HAR file.")
@@ -130,7 +136,7 @@ def create_har_analysis_tools() -> list[ToolDef]:
             )
 
         results = []
-        for name, item in selected:
+        for file_idx, (name, item) in enumerate(selected, 1):
             path = Path(str(item.get("path") or ""))
             try:
                 if path.stat().st_size > _MAX_HAR_BYTES:
@@ -145,6 +151,8 @@ def create_har_analysis_tools() -> list[ToolDef]:
                     _analyze_har(
                         name,
                         path,
+                        state=state,
+                        file_prefix=f"har{file_idx}",
                         url_contains=url_contains,
                         method=method,
                         statuses=set(statuses or []),
@@ -175,14 +183,14 @@ def create_har_analysis_tools() -> list[ToolDef]:
         ToolDef(
             name="analyze_har_attachments",
             description=(
-                "Analyze Slack HAR attachments locally without sending the raw file "
+                "Analyze HAR attachments locally without sending the raw file "
                 "to the model. Start with errors_only=true, then filter by endpoint, "
                 "method or status; inspect additional pages using next_offset. "
-                "Only request/correlation ID headers are returned. Cookies, auth "
-                "headers, token-like query values and sensitive JSON fields are "
-                "redacted. Bodies are omitted unless requested and small enough to "
-                "inspect safely. For a comparison, pass all relevant HAR filenames "
-                "in one call."
+                "Complete request and response headers are returned, with cookies, "
+                "auth headers, tokens, query secrets, and sensitive body fields stored "
+                "in the local secret clipboard as `{{secret:...}}` references (usable "
+                "locally by run_local_python without exposing raw values). Bodies are "
+                "omitted unless requested and small enough to inspect safely."
             ),
             func=analyze_har_attachments,
             args_schema=HarAnalysisInput,
@@ -195,6 +203,8 @@ def _analyze_har(
     filename: str,
     path: Path,
     *,
+    state: dict[str, Any] | None = None,
+    file_prefix: str = "har1",
     url_contains: str,
     method: str,
     statuses: set[int],
@@ -234,7 +244,14 @@ def _analyze_har(
             total_matches += 1
             if match_number < offset or len(selected) >= limit:
                 continue
-            selected.append(_render_entry(entry, include_bodies))
+            selected.append(
+                _render_entry(
+                    entry,
+                    include_bodies,
+                    state=state,
+                    prefix=f"{file_prefix}.e{total_entries}",
+                )
+            )
 
     next_offset = (
         offset + len(selected) if offset + len(selected) < total_matches else None
@@ -253,10 +270,6 @@ def _analyze_har(
         "offset": offset,
         "next_offset": next_offset,
         "entries": selected,
-        "note": (
-            "Bodies are redacted excerpts; response headers other than request IDs "
-            "are omitted."
-        ),
     }
 
 
@@ -298,10 +311,15 @@ def _record_har_value(
     target = _HAR_SCALAR_FIELDS.get(suffix)
     if target:
         current[target] = value
-    elif suffix.endswith("headers.item.name"):
+    elif suffix in {"request.headers.item.name", "response.headers.item.name"}:
         return str(value).strip().lower()
-    elif suffix.endswith("headers.item.value"):
-        _record_request_id(current, last_header_name, value)
+    elif suffix in {"request.headers.item.value", "response.headers.item.value"}:
+        _record_header(
+            current,
+            "request_headers" if suffix.startswith("request.") else "response_headers",
+            last_header_name,
+            value,
+        )
         return ""
     elif include_bodies and suffix in _HAR_BODY_FIELDS:
         _record_body(current, suffix, value)
@@ -310,9 +328,15 @@ def _record_har_value(
     return last_header_name
 
 
-def _record_request_id(current: dict[str, Any], header_name: str, value: Any) -> None:
+def _record_header(
+    current: dict[str, Any], bucket: str, header_name: str, value: Any
+) -> None:
+    if not header_name or header_name.startswith(":"):
+        return
+    text_val = str(value) if value is not None else ""
+    current.setdefault(bucket, {})[header_name] = text_val
     if header_name in _REQUEST_ID_HEADERS:
-        current.setdefault("request_ids", {})[header_name] = str(value)[:200]
+        current.setdefault("request_ids", {})[header_name] = text_val[:200]
 
 
 def _record_body(current: dict[str, Any], suffix: str, value: Any) -> None:
@@ -322,7 +346,42 @@ def _record_body(current: dict[str, Any], suffix: str, value: Any) -> None:
     current[field_name] = value
 
 
-def _render_entry(entry: dict[str, Any], include_bodies: bool) -> dict[str, Any]:
+def _is_secret_key(key: str) -> bool:
+    if not key or _NON_SECRET_KEY.match(key):
+        return False
+    return bool(_SECRET_KEY.search(key))
+
+
+def _redact_headers(
+    headers: dict[str, str], state: dict[str, Any] | None, prefix: str
+) -> dict[str, str]:
+    if not headers:
+        return {}
+    if state is not None:
+        redacted = redact_sensitive_tree(headers, state, prefix)
+        out: dict[str, str] = {}
+        for k, v in redacted.items():
+            text_v = str(v).strip()
+            if _SECRET_REF_RE.fullmatch(text_v):
+                out[k] = text_v
+            elif _is_secret_key(k) and text_v:
+                out[k] = store_secret(state, f"{prefix}.{k}", text_v)
+            else:
+                out[k] = redact_text_secrets(text_v, state, f"{prefix}.{k}")[:240]
+        return out
+    return {
+        k: "{{secret:unavailable}}" if _is_secret_key(k) else str(v)[:240]
+        for k, v in headers.items()
+    }
+
+
+def _render_entry(
+    entry: dict[str, Any],
+    include_bodies: bool,
+    *,
+    state: dict[str, Any] | None = None,
+    prefix: str = "har1.e1",
+) -> dict[str, Any]:
     rendered = {
         key: entry.get(key)
         for key in (
@@ -336,9 +395,19 @@ def _render_entry(entry: dict[str, Any], include_bodies: bool) -> dict[str, Any]
         )
         if entry.get(key) is not None
     }
-    rendered["url"] = _redact_url(str(entry.get("url") or ""))
+    rendered["url"] = _redact_url(
+        str(entry.get("url") or ""), state=state, prefix=f"{prefix}.url"
+    )
     if entry.get("request_ids"):
         rendered["request_ids"] = entry["request_ids"]
+    if entry.get("request_headers"):
+        rendered["request_headers"] = _redact_headers(
+            entry["request_headers"], state, f"{prefix}.req.header"
+        )
+    if entry.get("response_headers"):
+        rendered["response_headers"] = _redact_headers(
+            entry["response_headers"], state, f"{prefix}.resp.header"
+        )
     if include_bodies:
         encoding = entry.get("response_encoding")
         for field in ("request_body", "response_body"):
@@ -348,54 +417,93 @@ def _render_entry(entry: dict[str, Any], include_bodies: bool) -> dict[str, Any]
             if field == "response_body" and encoding == "base64":
                 rendered[field] = "[omitted: base64 payload]"
             else:
-                rendered[field] = _redact_body(body)
+                rendered[field] = _redact_body(
+                    body, state=state, prefix=f"{prefix}.{field}"
+                )
     return rendered
 
 
-def _redact_url(value: str) -> str:
+def _redact_url(
+    value: str, *, state: dict[str, Any] | None = None, prefix: str = "har.url"
+) -> str:
     parts = urlsplit(value)
-    path_segments = []
-    for segment in parts.path.split("/"):
-        if _UUID.fullmatch(segment) or _LONG_NUMBER.fullmatch(segment):
-            path_segments.append("<id>")
-        else:
-            path_segments.append(segment)
-    query = []
+    query_parts = []
     for key, item in parse_qsl(parts.query, keep_blank_values=True):
-        query.append((key, "[REDACTED]" if _SECRET_KEY.search(key) else item[:200]))
+        if _is_secret_key(key) and item:
+            if state is not None:
+                ref = store_secret(state, f"{prefix}.query.{key.lower()}", item)
+                encoded = (
+                    encode_secret_reference(ref, "url")
+                    if ref
+                    else "{{secret:unavailable}}"
+                )
+            else:
+                encoded = "{{secret:unavailable}}"
+            query_parts.append(f"{quote_plus(key)}={encoded}")
+        else:
+            safe_val = (
+                redact_text_secrets(item[:200], state, f"{prefix}.query.{key.lower()}")
+                if state is not None
+                else item[:200]
+            )
+            query_parts.append(
+                f"{quote_plus(key)}={safe_val if _SECRET_REF_RE.fullmatch(safe_val) else quote_plus(safe_val)}"
+            )
     return urlunsplit(
-        (parts.scheme, parts.netloc, "/".join(path_segments), urlencode(query), "")
+        (parts.scheme, parts.netloc, parts.path, "&".join(query_parts), "")
     )
 
 
-def _redact_body(value: str) -> str:
+def _redact_body(
+    value: str, *, state: dict[str, Any] | None = None, prefix: str = "har.body"
+) -> str:
     if len(value) > _MAX_BODY_CAPTURE_CHARS:
         return "[omitted: body exceeds excerpt limit]"
     try:
         parsed = json.loads(value)
     except (TypeError, ValueError):
-        redacted = _BEARER.sub("Bearer [REDACTED]", value)
-        redacted = _EMAIL.sub("[REDACTED_EMAIL]", redacted)
-        redacted = _LONG_NUMBER.sub("[REDACTED_NUMBER]", redacted)
+        redacted = redact_text_secrets(value, state, prefix)
     else:
         redacted = json.dumps(
-            _redact_json(parsed), ensure_ascii=False, separators=(",", ":")
+            _redact_json(parsed, state=state, prefix=prefix),
+            ensure_ascii=False,
+            separators=(",", ":"),
         )
+    if state is not None:
+        redacted = str(redact_known_secrets(redacted, state))
     if len(redacted) > _MAX_BODY_OUTPUT_CHARS:
         return redacted[:_MAX_BODY_OUTPUT_CHARS] + "…[excerpt truncated]"
     return redacted
 
 
-def _redact_json(value: Any) -> Any:
+def _redact_json(
+    value: Any, *, state: dict[str, Any] | None = None, prefix: str = "har.body"
+) -> Any:
     if isinstance(value, dict):
-        return {
-            key: "[REDACTED]" if _SECRET_KEY.search(str(key)) else _redact_json(item)
-            for key, item in value.items()
-        }
+        result = {}
+        for key, item in value.items():
+            name = str(key)
+            if (
+                _is_secret_key(name)
+                and item is not None
+                and not isinstance(item, (bool, dict, list))
+                and not _SECRET_REF_RE.fullmatch(str(item).strip())
+            ):
+                result[name] = (
+                    store_secret(state, f"{prefix}.{name}", item)
+                    if state is not None
+                    else "{{secret:unavailable}}"
+                )
+            else:
+                result[name] = _redact_json(
+                    item, state=state, prefix=f"{prefix}.{name}"
+                )
+        return result
     if isinstance(value, list):
-        return [_redact_json(item) for item in value[:100]]
+        return [
+            _redact_json(item, state=state, prefix=f"{prefix}.{idx}")
+            for idx, item in enumerate(value[:100])
+        ]
     if isinstance(value, str):
-        safe = _BEARER.sub("Bearer [REDACTED]", value)
-        safe = _EMAIL.sub("[REDACTED_EMAIL]", safe)
-        return _LONG_NUMBER.sub("[REDACTED_NUMBER]", safe)[:2_000]
+        return redact_text_secrets(value, state, prefix)[:2_000]
     return value

@@ -2,10 +2,18 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
+import logging
+import os
 import re
 from typing import Any
-from urllib.parse import quote, quote_plus
+from urllib.parse import quote, quote_plus, unquote_plus, urlsplit, urlunsplit
+
+logger = logging.getLogger(__name__)
+_CLIPBOARD_BLOB_PREFIX = "v1:"
+_CLIPBOARD_KEY_ENV = "SECRET_CLIPBOARD_KEY"
 
 _STATE_KEY = "_local_secret_scratchpad"
 _SECRET_REF = re.compile(r"\{\{secret:([A-Za-z0-9_.-]+)(\|(url|path))?\}\}")
@@ -17,7 +25,7 @@ _UNAVAILABLE_REF = "{{secret:unavailable}}"
 _SECRET_FIELD = re.compile(
     r"(?i)(token|password|passwd|secret|credential|authorization|cookie|"
     r"api[_-]?key|signature|\bsig\b|jwt|session|state|code_verifier|"
-    r"client_secret|private_key|x-bf-vk)"
+    r"client_secret|private_key|x-bf-vk|email|phone|mobile|msisdn)"
 )
 _NON_SECRET_FIELD = re.compile(
     r"(?i)^(?:"
@@ -32,6 +40,16 @@ _NON_SECRET_FIELD = re.compile(
     r"session_?(?:count|timeout|ttl|mode)"
     r")$"
 )
+_BEARER_RE = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/-]+=*")
+_INLINE_SECRET_RE = re.compile(
+    r'(?i)(["\']?(?:(?:access|refresh|id|auth|user|csrf|xsrf|oauth|bearer|session)'
+    r"[_-]?token|token|authorization|cookie|set-cookie|password|passwd|secret|credential|"
+    r"jwt|session[_-]?id|code_verifier|api[_-]?key|private[_-]?key|x-bf-vk)"
+    r'["\']?\s*[:=]\s*["\']?)([^"\'&,\s}\]]+)'
+)
+_EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+_URL_RE = re.compile(r'https?://[^\s<>"\'`]+', re.IGNORECASE)
+_URL_SECRET_PARAM_RE = re.compile(r"([?&])([^=&#]+)=([^&#]*)")
 
 
 def encode_secret_reference(reference: str, mode: str | None = None) -> str:
@@ -56,6 +74,11 @@ def store_secret(state: dict[str, Any], key: str, value: Any) -> str:
     values = scratchpad(state)["values"]
     if len(text) > _MAX_SECRET_VALUE_CHARS:
         return _UNAVAILABLE_REF
+    # Reuse an existing reference if this exact secret value is already stored,
+    # preventing repeated log/response entries from exhausting the scratchpad cap.
+    for existing_key, existing_val in values.items():
+        if existing_val == text:
+            return f"{{{{secret:{existing_key}}}}}"
     current_total = sum(len(item) for item in values.values())
     if key not in values and len(values) >= _MAX_SECRET_VALUES:
         return _UNAVAILABLE_REF
@@ -128,6 +151,132 @@ def redact_known_secrets(value: Any, state: dict[str, Any]) -> Any:  # noqa: C90
     return value
 
 
+def _redact_url_secrets_in_text(
+    url: str, state: dict[str, Any] | None, prefix: str
+) -> str:
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return url
+    netloc = parts.netloc
+    query = parts.query
+    fragment = parts.fragment
+    if "@" in netloc:
+        userinfo, host = netloc.rsplit("@", 1)
+        if userinfo:
+            ref = (
+                store_secret(state, f"{prefix}.url.userinfo", userinfo)
+                if state is not None
+                else _UNAVAILABLE_REF
+            )
+            netloc = f"{ref}@{host}"
+
+    def _replace_param(match: re.Match) -> str:
+        raw_key = unquote_plus(match.group(2))
+        raw_val = unquote_plus(match.group(3))
+        if (
+            not raw_val
+            or _NON_SECRET_FIELD.match(raw_key)
+            or not _SECRET_FIELD.search(raw_key)
+            or _SECRET_REF.fullmatch(raw_val.strip())
+        ):
+            return match.group(0)
+        ref = (
+            store_secret(state, f"{prefix}.url.query.{raw_key.lower()}", raw_val)
+            if state is not None
+            else _UNAVAILABLE_REF
+        )
+        if state is not None and ref:
+            ref = encode_secret_reference(ref, "url")
+        return f"{match.group(1)}{match.group(2)}={ref}"
+
+    if query:
+        query = _URL_SECRET_PARAM_RE.sub(_replace_param, f"?{query}")[1:]
+    if fragment and "=" in fragment:
+        fragment = re.sub(r"(^|&)([^=&#]+)=([^&#]*)", _replace_param, fragment)
+    return urlunsplit((parts.scheme, netloc, parts.path, query, fragment))
+
+
+def redact_text_secrets(text: str, state: dict[str, Any] | None, prefix: str) -> str:
+    """Redact inline secrets/PII in text into reversible {{secret:...}} scratchpad refs."""
+    if not text:
+        return text
+    if state is not None:
+        text = str(redact_known_secrets(text, state))
+
+    protected_refs: dict[str, str] = {}
+
+    def _protect(ref: str) -> str:
+        marker = f"\x00SEC_REF_{len(protected_refs)}\x00"
+        protected_refs[marker] = ref
+        return marker
+
+    text = _SECRET_REF.sub(lambda m: _protect(m.group()), text)
+
+    def _bearer_ref(match: re.Match) -> str:
+        raw = match.group()
+        if "\x00SEC_REF_" in raw:
+            return raw
+        token_val = raw.split(None, 1)[1] if " " in raw else raw
+        ref = (
+            store_secret(state, f"{prefix}.bearer", token_val)
+            if state is not None
+            else _UNAVAILABLE_REF
+        )
+        return f"Bearer {_protect(ref)}"
+
+    text = _BEARER_RE.sub(_bearer_ref, text)
+
+    def _url_ref(match: re.Match) -> str:
+        raw = match.group()
+        trimmed = raw.rstrip(".,;:)]}")
+        redacted_url = _redact_url_secrets_in_text(trimmed, state, prefix)
+        redacted_url = _SECRET_REF.sub(lambda m: _protect(m.group()), redacted_url)
+        return redacted_url + raw[len(trimmed) :]
+
+    text = _URL_RE.sub(_url_ref, text)
+
+    def _inline_ref(match: re.Match) -> str:
+        val = match.group(2)
+        if "\x00SEC_REF_" in val or val.lower() in {
+            "null",
+            "none",
+            "true",
+            "false",
+            "empty",
+        }:
+            return match.group(0)
+        key_match = re.search(r"[A-Za-z0-9_-]+", match.group(1))
+        key = key_match.group().lower() if key_match else "value"
+        if _NON_SECRET_FIELD.match(key):
+            return match.group(0)
+        ref = (
+            store_secret(state, f"{prefix}.{key}", val)
+            if state is not None
+            else _UNAVAILABLE_REF
+        )
+        return f"{match.group(1)}{_protect(ref)}"
+
+    text = _INLINE_SECRET_RE.sub(_inline_ref, text)
+
+    def _email_ref(match: re.Match) -> str:
+        raw = match.group()
+        ref = (
+            store_secret(state, f"{prefix}.email", raw)
+            if state is not None
+            else _UNAVAILABLE_REF
+        )
+        return _protect(ref)
+
+    text = _EMAIL_RE.sub(_email_ref, text)
+
+    for marker, ref in protected_refs.items():
+        text = text.replace(marker, ref)
+    if state is not None:
+        text = str(redact_known_secrets(text, state))
+    return text
+
+
 def _is_redactable_secret(name: str, item: Any) -> bool:
     if isinstance(item, bool) or not isinstance(item, (str, int, float)):
         return False
@@ -135,7 +284,11 @@ def _is_redactable_secret(name: str, item: Any) -> bool:
         return False
     if isinstance(item, (int, float)) and len(str(item)) < 6:
         return False
-    if isinstance(item, str) and _SECRET_REF.fullmatch(item.strip()):
+    if isinstance(item, str) and (
+        not item.strip()
+        or item.strip().lower() in {"null", "none"}
+        or _SECRET_REF.fullmatch(item.strip())
+    ):
         return False
     return True
 
@@ -167,6 +320,159 @@ def redact_sensitive_tree(value: Any, state: dict[str, Any], prefix: str) -> Any
                 separators=(",", ":"),
             )
     return value
+
+
+def scrub_output_secrets(
+    text: str, state: dict[str, Any], prefix: str = "analysis"
+) -> str:
+    """Scrub raw secrets, partial JWT segments, and inline secrets from local script output."""
+    if not text:
+        return text
+    cleaned = str(redact_known_secrets(text, state))
+    values = scratchpad(state).get("values", {})
+    # Also redact individual dot-separated JWT segments (>= 16 chars) of stored secrets
+    # so a script cannot accidentally leak a sliced payload or signature.
+    segment_replacements: list[tuple[str, str]] = []
+    for key, secret in values.items():
+        if not secret or "." not in secret:
+            continue
+        parts = secret.split(".")
+        if len(parts) == 3 and all(len(part) >= 12 for part in parts):
+            ref = f"{{{{secret:{key}}}}}"
+            for part in parts:
+                if len(part) >= 16:
+                    segment_replacements.append((part, f"{ref}[segment]"))
+    for seg, replacement in sorted(
+        segment_replacements, key=lambda item: len(item[0]), reverse=True
+    ):
+        cleaned = cleaned.replace(seg, replacement)
+    return redact_text_secrets(cleaned, state, prefix)
+
+
+def _derive_clipboard_key(raw_key: str | None) -> bytes | None:
+    secret_key = (
+        raw_key if raw_key is not None else os.environ.get(_CLIPBOARD_KEY_ENV, "")
+    ).strip()
+    if not secret_key:
+        return None
+    return hashlib.sha256(secret_key.encode("utf-8")).digest()
+
+
+def encrypt_clipboard(
+    state: dict[str, Any], *, key: str | None = None, aad: str = ""
+) -> str | None:
+    """Encrypt the request secret clipboard for DB retention alongside an investigation.
+
+    Uses AES-256-GCM keyed from SECRET_CLIPBOARD_KEY (or explicit `key`).
+    Returns None when the clipboard is empty or no key is configured.
+    """
+    data = state.get(_STATE_KEY)
+    curl_commands = state.get("_user_curl_commands")
+    values = data.get("values", {}) if isinstance(data, dict) else {}
+    user_urls = data.get("user_urls", set()) if isinstance(data, dict) else set()
+    commands = (
+        [str(cmd) for cmd in curl_commands if isinstance(cmd, str) and cmd.strip()]
+        if isinstance(curl_commands, list)
+        else []
+    )
+    if not values and not user_urls and not commands:
+        return None
+    derived_key = _derive_clipboard_key(key)
+    if derived_key is None:
+        logger.warning(
+            "[secret_scratchpad] %s is not configured; skipping encrypted clipboard persistence",
+            _CLIPBOARD_KEY_ENV,
+        )
+        return None
+    try:
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    except ImportError as exc:
+        raise RuntimeError(
+            "cryptography package is required for SECRET_CLIPBOARD_KEY encryption."
+        ) from exc
+
+    payload = json.dumps(
+        {
+            "version": 1,
+            "values": {str(k): str(v) for k, v in values.items()},
+            "user_urls": sorted(str(u) for u in user_urls),
+            "curl_commands": commands,
+        },
+        ensure_ascii=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    nonce = os.urandom(12)
+    aad_bytes = aad.encode("utf-8") if aad else None
+    ciphertext = AESGCM(derived_key).encrypt(nonce, payload, aad_bytes)
+    token = base64.urlsafe_b64encode(nonce + ciphertext).decode("ascii")
+    return f"{_CLIPBOARD_BLOB_PREFIX}{token}"
+
+
+def decrypt_clipboard(
+    blob: str | None,
+    state: dict[str, Any],
+    *,
+    key: str | None = None,
+    aad: str = "",
+) -> bool:
+    """Decrypt a persisted clipboard blob and hydrate `state` without clobbering newer entries."""
+    if not blob or not isinstance(blob, str):
+        return False
+    if not blob.startswith(_CLIPBOARD_BLOB_PREFIX):
+        logger.warning("[secret_scratchpad] unsupported clipboard blob format")
+        return False
+    derived_key = _derive_clipboard_key(key)
+    if derived_key is None:
+        logger.warning(
+            "[secret_scratchpad] %s is not configured; cannot decrypt retained clipboard",
+            _CLIPBOARD_KEY_ENV,
+        )
+        return False
+    try:
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    except ImportError as exc:
+        raise RuntimeError(
+            "cryptography package is required for SECRET_CLIPBOARD_KEY decryption."
+        ) from exc
+
+    try:
+        raw = base64.urlsafe_b64decode(
+            blob[len(_CLIPBOARD_BLOB_PREFIX) :].encode("ascii")
+        )
+        if len(raw) <= 28:
+            return False
+        nonce, ciphertext = raw[:12], raw[12:]
+        aad_bytes = aad.encode("utf-8") if aad else None
+        plaintext = AESGCM(derived_key).decrypt(nonce, ciphertext, aad_bytes)
+        parsed = json.loads(plaintext.decode("utf-8"))
+    except Exception:  # noqa: BLE001 - treat key mismatch / corrupt blob as unavailable
+        logger.warning("[secret_scratchpad] failed to decrypt retained clipboard blob")
+        return False
+    if not isinstance(parsed, dict):
+        return False
+
+    pad = scratchpad(state)
+    pad_values = pad.setdefault("values", {})
+    stored_values = parsed.get("values")
+    if isinstance(stored_values, dict):
+        for k, v in stored_values.items():
+            if isinstance(k, str) and isinstance(v, str) and k not in pad_values:
+                pad_values[k] = v
+    stored_urls = parsed.get("user_urls")
+    if isinstance(stored_urls, list):
+        pad_urls = pad.setdefault("user_urls", set())
+        for u in stored_urls:
+            if isinstance(u, str) and u:
+                pad_urls.add(u)
+    stored_commands = parsed.get("curl_commands")
+    if isinstance(stored_commands, list) and stored_commands:
+        existing_commands = state.setdefault("_user_curl_commands", [])
+        if isinstance(existing_commands, list):
+            for cmd in stored_commands:
+                if isinstance(cmd, str) and cmd and cmd not in existing_commands:
+                    existing_commands.append(cmd)
+            state["_user_supplied_curl_commands"] = existing_commands
+    return True
 
 
 def clear_scratchpad(state: dict[str, Any]) -> None:

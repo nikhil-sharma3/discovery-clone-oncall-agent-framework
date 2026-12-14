@@ -2,8 +2,15 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import logging
+import os
 import re
+import shutil
+import subprocess
+import sys
+import tempfile
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
@@ -12,9 +19,15 @@ from src.agents.shared_findings import (
     shared_findings,
     upsert_shared_findings,
 )
+from src.agents.tools.secret_scratchpad import (
+    scratchpad,
+    scrub_output_secrets,
+)
 from src.agents.tools.tool_def import ToolDef
 from src.llm.evidence_compaction import evidence_slice
 from src.llm.run_context import current_request_context
+
+logger = logging.getLogger(__name__)
 
 CAPABILITY_PREFIXES = {
     "github_actions": ("github_actions_",),
@@ -38,6 +51,273 @@ _NON_EVIDENCE_TOOL_NAMES = {
 }
 
 _PROCESSED_EVIDENCE_MAX_CHARS = 20_000
+_PYTHON_OUTPUT_MAX_CHARS = 16_000
+_PYTHON_PACKAGE_SPEC_RE = re.compile(
+    r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}"
+    r"(?:\[[A-Za-z0-9,._-]{1,64}\])?"
+    r"(?:(?:==|!=|>=|<=|~=|===|>|<)[A-Za-z0-9._*+-]{1,32})?$"
+)
+_PYTHON_HARNESS_CODE = r"""
+import json, re, sys
+from urllib.parse import quote, quote_plus
+
+_payload = json.loads(sys.stdin.read())
+SECRETS = _payload.get("secrets") or {}
+_EVIDENCE = _payload.get("evidence") or {}
+SHARED_FINDINGS = _payload.get("shared_findings") or []
+_USER_CODE = _payload.get("code") or ""
+_SECRET_REF_RE = re.compile(r"\{\{secret:([A-Za-z0-9_.-]+)(\|(url|path))?\}\}")
+
+
+def list_secret_keys():
+    return sorted(SECRETS.keys())
+
+
+def get_secret(ref_or_key):
+    text = str(ref_or_key or "").strip()
+    m = _SECRET_REF_RE.fullmatch(text)
+    key = m.group(1) if m else text
+    if key not in SECRETS:
+        raise KeyError(f"Secret key not found in clipboard: {key}")
+    return SECRETS[key]
+
+
+def resolve_secrets(value):
+    if isinstance(value, str):
+        def _rep(match):
+            key = match.group(1)
+            if key not in SECRETS:
+                raise KeyError(f"Secret key not found in clipboard: {key}")
+            raw = SECRETS[key]
+            if match.group(3) == "url":
+                return quote_plus(raw, safe="")
+            if match.group(3) == "path":
+                return quote(raw, safe="")
+            return raw
+        return _SECRET_REF_RE.sub(_rep, value)
+    if isinstance(value, dict):
+        return {k: resolve_secrets(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [resolve_secrets(v) for v in value]
+    return value
+
+
+def list_evidence_ids():
+    return sorted(_EVIDENCE.keys())
+
+
+def get_evidence(evidence_id):
+    return _EVIDENCE.get(str(evidence_id))
+
+
+def get_evidence_json(evidence_id):
+    raw = _EVIDENCE.get(str(evidence_id))
+    if raw is None:
+        return None
+    return json.loads(raw)
+
+
+_exec_globals = {
+    "__name__": "__main__",
+    "SECRETS": SECRETS,
+    "SHARED_FINDINGS": SHARED_FINDINGS,
+    "list_secret_keys": list_secret_keys,
+    "get_secret": get_secret,
+    "resolve_secrets": resolve_secrets,
+    "list_evidence_ids": list_evidence_ids,
+    "get_evidence": get_evidence,
+    "get_evidence_json": get_evidence_json,
+}
+exec(compile(_USER_CODE, "<local_analysis>", "exec"), _exec_globals)
+"""
+
+
+def _ensure_python_packages(packages: list[str]) -> tuple[str | None, str | None]:
+    """Install requested PyPI packages into an isolated cached directory (no secrets in env)."""
+    cleaned: list[str] = []
+    for pkg in packages:
+        spec = str(pkg or "").strip()
+        if not spec:
+            continue
+        if not _PYTHON_PACKAGE_SPEC_RE.fullmatch(spec):
+            return None, f"Invalid package specifier: {spec!r}"
+        if spec not in cleaned:
+            cleaned.append(spec)
+    if not cleaned:
+        return None, None
+
+    cache_key = hashlib.sha256("\n".join(sorted(cleaned)).encode("utf-8")).hexdigest()[
+        :24
+    ]
+    target_dir = os.path.join(tempfile.gettempdir(), "core_oncall_py_deps", cache_key)
+    marker_file = os.path.join(target_dir, ".installed")
+    if os.path.isfile(marker_file):
+        return target_dir, None
+
+    os.makedirs(target_dir, exist_ok=True)
+    install_env = {
+        "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
+        "HOME": tempfile.gettempdir(),
+        "PIP_DISABLE_PIP_VERSION_CHECK": "1",
+        "PIP_NO_INPUT": "1",
+    }
+    for env_key in (
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "NO_PROXY",
+        "PIP_INDEX_URL",
+        "PIP_EXTRA_INDEX_URL",
+        "PIP_TRUSTED_HOST",
+        "SSL_CERT_FILE",
+        "REQUESTS_CA_BUNDLE",
+    ):
+        if os.environ.get(env_key):
+            install_env[env_key] = os.environ[env_key]
+
+    uv_bin = shutil.which("uv")
+    if uv_bin:
+        cmd = [
+            uv_bin,
+            "pip",
+            "install",
+            "--python",
+            sys.executable,
+            "--target",
+            target_dir,
+            "--quiet",
+            *cleaned,
+        ]
+    else:
+        cmd = [
+            sys.executable,
+            "-m",
+            "pip",
+            "install",
+            "--target",
+            target_dir,
+            "--no-input",
+            "--quiet",
+            *cleaned,
+        ]
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            env=install_env,
+            cwd=tempfile.gettempdir(),
+        )
+    except subprocess.TimeoutExpired:
+        return None, "Package installation timed out after 60s."
+    except OSError as exc:
+        return None, f"Package installation failed to start: {exc}"
+    if proc.returncode != 0:
+        err = (proc.stderr or proc.stdout or "unknown installer error").strip()[:600]
+        return None, f"Package installation failed: {err}"
+    try:
+        with open(marker_file, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(cleaned))
+    except OSError:
+        pass
+    return target_dir, None
+
+
+def _run_local_python(
+    state: dict,
+    code: str,
+    packages: list[str] | None = None,
+    timeout_seconds: int = 15,
+) -> str:
+    """Execute local Python analysis with clipboard + evidence access and scrubbed output."""
+    if not code or not code.strip():
+        return "Error: code must be a nonempty Python script."
+    timeout = max(1, min(int(timeout_seconds or 15), 30))
+
+    extra_site_dir = None
+    if packages:
+        extra_site_dir, pkg_error = _ensure_python_packages(packages)
+        if pkg_error:
+            return f"Error: {pkg_error}"
+
+    secret_values = dict(scratchpad(state).get("values") or {})
+    evidence_outputs = state.get("_evidence_outputs")
+    evidence_map = (
+        {
+            str(k): str(v)
+            for k, v in evidence_outputs.items()
+            if isinstance(v, str) and len(v) <= 2_000_000
+        }
+        if isinstance(evidence_outputs, dict)
+        else {}
+    )
+    stdin_payload = json.dumps(
+        {
+            "secrets": secret_values,
+            "evidence": evidence_map,
+            "shared_findings": shared_findings(state),
+            "code": code,
+        },
+        ensure_ascii=False,
+    )
+
+    with tempfile.TemporaryDirectory(prefix="core_py_run_") as workdir:
+        run_env = {
+            "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
+            "HOME": workdir,
+            "TMPDIR": workdir,
+            "PYTHONIOENCODING": "utf-8",
+            "PYTHONDONTWRITEBYTECODE": "1",
+        }
+        if extra_site_dir:
+            run_env["PYTHONPATH"] = extra_site_dir
+        try:
+            proc = subprocess.run(
+                [sys.executable, "-I", "-c", _PYTHON_HARNESS_CODE]
+                if not extra_site_dir
+                else [sys.executable, "-c", _PYTHON_HARNESS_CODE],
+                input=stdin_payload,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                env=run_env,
+                cwd=workdir,
+            )
+        except subprocess.TimeoutExpired:
+            return json.dumps(
+                {
+                    "ok": False,
+                    "error": f"Local Python execution timed out after {timeout}s.",
+                },
+                ensure_ascii=False,
+            )
+        except OSError as exc:
+            return json.dumps(
+                {
+                    "ok": False,
+                    "error": f"Could not start local Python runner: {exc}",
+                },
+                ensure_ascii=False,
+            )
+
+    raw_stdout = (proc.stdout or "")[: _PYTHON_OUTPUT_MAX_CHARS * 2]
+    raw_stderr = (proc.stderr or "")[: _PYTHON_OUTPUT_MAX_CHARS * 2]
+    safe_stdout = scrub_output_secrets(raw_stdout, state, prefix="python.stdout")
+    safe_stderr = scrub_output_secrets(raw_stderr, state, prefix="python.stderr")
+
+    stdout_truncated = len(safe_stdout) > _PYTHON_OUTPUT_MAX_CHARS
+    stderr_truncated = len(safe_stderr) > _PYTHON_OUTPUT_MAX_CHARS
+    result = {
+        "ok": proc.returncode == 0,
+        "returncode": proc.returncode,
+        "stdout": safe_stdout[:_PYTHON_OUTPUT_MAX_CHARS],
+        "stderr": safe_stderr[:_PYTHON_OUTPUT_MAX_CHARS],
+        "stdout_truncated": stdout_truncated,
+        "stderr_truncated": stderr_truncated,
+        "available_secret_keys": sorted(secret_values.keys()),
+        "available_evidence_ids": sorted(evidence_map.keys()),
+    }
+    return json.dumps(result, ensure_ascii=False)
 
 
 def _path_value(value, path: str):
@@ -313,6 +593,34 @@ class ProcessEvidenceInput(BaseModel):
         ge=1,
         le=100,
         description="Maximum records returned (1–100). Results are truncated to fit the response budget.",
+    )
+
+
+class RunLocalPythonInput(BaseModel):
+    code: str = Field(
+        min_length=1,
+        max_length=20_000,
+        description=(
+            "Python 3 script to run locally in an isolated subprocess. Pre-defined helpers: "
+            "list_secret_keys(), get_secret('{{secret:key}}'), resolve_secrets(val), "
+            "list_evidence_ids(), get_evidence(id), get_evidence_json(id), SHARED_FINDINGS. "
+            "Print only derived non-secret results (for example, equality booleans, JWT exp/iat/iss claims, "
+            "decoded non-PII protobuf/JSON fields, or aggregations); stdout/stderr are automatically scrubbed."
+        ),
+    )
+    packages: list[Annotated[str, Field(max_length=128)]] = Field(
+        default_factory=list,
+        max_length=8,
+        description=(
+            "Optional PyPI package specifiers (e.g. ['pyjwt', 'protobuf']) installed into an "
+            "isolated cache before executing the script if not already available in the runtime."
+        ),
+    )
+    timeout_seconds: int = Field(
+        default=15,
+        ge=1,
+        le=30,
+        description="Execution timeout in seconds (1–30). Default 15.",
     )
 
 
@@ -763,6 +1071,28 @@ def create_investigation_tools() -> list[ToolDef]:  # noqa: C901 - builds relate
                 )
             ),
             args_schema=ProcessEvidenceInput,
+            agent_roles=roles,
+        ),
+        ToolDef(
+            name="run_local_python",
+            description=(
+                "Run a local Python 3 script in an isolated subprocess to analyze cached evidence "
+                "and compare or inspect secret clipboard references without exposing raw secrets to the model. "
+                "Use this to compare {{secret:...}} values (e.g. request vs response x-hs-usertoken), "
+                "decode non-sensitive JWT claims (exp/iat/iss/aud), decode base64/protobuf payloads, "
+                "or aggregate large cached evidence. Pre-defined helpers: list_secret_keys(), "
+                "get_secret('{{secret:key}}'), resolve_secrets(val), list_evidence_ids(), "
+                "get_evidence(id), get_evidence_json(id), SHARED_FINDINGS. Optional `packages` installs "
+                "PyPI dependencies into an isolated cache before running. Stdout/stderr are automatically "
+                "scrubbed of raw secrets before returning."
+            ),
+            func=lambda code, packages=None, timeout_seconds=15: _run_local_python(
+                current_request_context.get().request_state,
+                code,
+                packages or [],
+                timeout_seconds,
+            ),
+            args_schema=RunLocalPythonInput,
             agent_roles=roles,
         ),
         ToolDef(
