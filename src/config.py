@@ -1,8 +1,7 @@
 import logging
 import re
-from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Protocol
 
 from src.settings import setting
 
@@ -118,7 +117,9 @@ class LLMConfig:
 
 LD_LLM_OVERRIDES_FLAG = "SERVING_AGENT_MODEL_IDS"
 
-EnvReader = Callable[[str, str], str]
+
+class EnvReader(Protocol):
+    def __call__(self, key: str, default: str = "") -> str: ...
 
 
 def _load_databases(get: EnvReader) -> list[DbConfig]:
@@ -164,9 +165,20 @@ def _load_databases(get: EnvReader) -> list[DbConfig]:
     ]
 
 
+_LLM_MODEL_ENV_KEYS: dict[str, str] = {
+    "model_id": "BIFROST_LLM_MODEL_ID",
+    "knowledge_model_id": "BIFROST_LLM_KNOWLEDGE_MODEL_ID",
+    "sql_model_id": "BIFROST_LLM_SQL_MODEL_ID",
+    "verification_model_id": "BIFROST_LLM_VERIFICATION_MODEL_ID",
+}
+
+
 def _load_llm(get: EnvReader) -> LLMConfig:
     model = get("BIFROST_LLM_MODEL_ID", DEFAULT_MODEL_ID)
-    model_ids = {field_name: model for field_name in LLM_MODEL_ID_FIELDS}
+    model_ids = {
+        field_name: get(_LLM_MODEL_ENV_KEYS[field_name], model) or model
+        for field_name in LLM_MODEL_ID_FIELDS
+    }
     return LLMConfig(
         **model_ids,
         base_url=get("BIFROST_LLM_BASE_URL", DEFAULT_BIFROST_BASE_URL),

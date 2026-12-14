@@ -2,6 +2,9 @@
 
 import logging
 import re
+import threading
+import time
+from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 from typing import Any, cast
 
@@ -139,8 +142,329 @@ def _learning_embedding_text(title: str, when_to_use: str, facts: list[dict]) ->
     )
 
 
+_MAX_EMBED_FACETS = 6
+_MAX_LEXICAL_TERMS = 512
+_MAX_ENTITY_PROBES = 24
+_SEARCH_CACHE_TTL_SECONDS = 15.0
+_SEARCH_CACHE_MAX_ENTRIES = 128
+
+_SEARCH_STOP_WORDS = frozenset(
+    {
+        "a",
+        "about",
+        "above",
+        "after",
+        "again",
+        "all",
+        "also",
+        "am",
+        "an",
+        "and",
+        "any",
+        "are",
+        "as",
+        "at",
+        "be",
+        "because",
+        "been",
+        "before",
+        "being",
+        "below",
+        "between",
+        "both",
+        "but",
+        "by",
+        "can",
+        "could",
+        "did",
+        "do",
+        "does",
+        "doing",
+        "down",
+        "during",
+        "each",
+        "few",
+        "for",
+        "from",
+        "further",
+        "had",
+        "has",
+        "have",
+        "having",
+        "he",
+        "her",
+        "here",
+        "hers",
+        "herself",
+        "him",
+        "himself",
+        "his",
+        "how",
+        "i",
+        "if",
+        "in",
+        "into",
+        "is",
+        "it",
+        "its",
+        "itself",
+        "me",
+        "more",
+        "most",
+        "my",
+        "myself",
+        "no",
+        "nor",
+        "not",
+        "of",
+        "off",
+        "on",
+        "once",
+        "only",
+        "or",
+        "other",
+        "our",
+        "ours",
+        "ourselves",
+        "out",
+        "over",
+        "own",
+        "please",
+        "same",
+        "she",
+        "should",
+        "so",
+        "some",
+        "such",
+        "than",
+        "that",
+        "the",
+        "their",
+        "theirs",
+        "them",
+        "themselves",
+        "then",
+        "there",
+        "these",
+        "they",
+        "this",
+        "those",
+        "through",
+        "to",
+        "too",
+        "under",
+        "until",
+        "up",
+        "user",
+        "assistant",
+        "very",
+        "was",
+        "we",
+        "were",
+        "what",
+        "when",
+        "where",
+        "which",
+        "while",
+        "who",
+        "whom",
+        "why",
+        "will",
+        "with",
+        "would",
+        "you",
+        "your",
+        "yours",
+        "yourself",
+    }
+)
+
+_SLACK_STYLE_PREFIX_RE = re.compile(
+    r"^\s*Write a clear Slack reply in plain, direct language\..*?Use Slack mrkdwn, not tables\.\s*",
+    re.DOTALL,
+)
+_TIME_PREFIX_RE = re.compile(
+    r"^\s*Current time:\s*\S+\.\s*Use this as the reference for relative time calculations.*?current evidence\.\s*",
+    re.DOTALL,
+)
+_THREAD_INTRO_RE = re.compile(
+    r"^\s*You are continuing a thread conversation\..*?Recheck source references for missing details\.\s*",
+    re.DOTALL,
+)
+_SYNTHESIS_PREFIX_RE = re.compile(
+    r"^\s*core:\s*Synthesize the evidence and resolve material gaps for:\s*",
+    re.IGNORECASE,
+)
+_TURN_SPLIT_RE = re.compile(r"\n?(?=\[(?:user|assistant)(?::[^\]]+)?\]:)")
+_SPEAKER_TAG_RE = re.compile(r"\[(?:user|assistant)(?::([^\]]+))?\]:")
+_MENTION_OR_URL_RE = re.compile(
+    r"<@[A-Z0-9]+>|<https?://([^|>]+)(?:\|([^>]+))?>|https?://\S+"
+)
+_JIRA_KEY_RE = re.compile(r"\b[A-Z]{2,10}-\d+\b")
+
+
+def _clean_urls_and_mentions(text: str) -> str:
+    def _repl(match: re.Match[str]) -> str:
+        raw_url, label = match.group(1), match.group(2)
+        keys = _JIRA_KEY_RE.findall(raw_url or "")
+        parts = [*keys, label or ""]
+        joined = " ".join(part.strip() for part in parts if part and part.strip())
+        return f" {joined} " if joined else " "
+
+    cleaned = _MENTION_OR_URL_RE.sub(_repl, text)
+    return _SPEAKER_TAG_RE.sub(
+        lambda m: f" {m.group(1)}: " if m.group(1) else " ", cleaned
+    )
+
+
+def _extract_search_facets(query: str) -> tuple[str, list[str]]:
+    """Strip synthetic boilerplate and return (full_clean_text, undiluted_embedding_facets).
+
+    Keeping each thread turn as its own embedding facet prevents multi-topic threads
+    (e.g. layout-service + rule-generator + auth-gateway) from averaging out specific
+    service signals, while preserving every single message and remark.
+    """
+    text = str(query or "").strip()
+    if not text:
+        return "", []
+    role_prefix = ""
+    role_match = re.match(r"^([a-z][a-z0-9 _-]{1,30}):\s+", text)
+    if role_match and role_match.group(1).lower() != "current time":
+        role_prefix = role_match.group(1).strip()
+        text = text[role_match.end() :]
+
+    text = _SYNTHESIS_PREFIX_RE.sub("", text)
+    text = _SLACK_STYLE_PREFIX_RE.sub("", text)
+    text = _TIME_PREFIX_RE.sub("", text)
+    text = _THREAD_INTRO_RE.sub("", text)
+
+    facets: list[str] = []
+    seen_facets: set[str] = set()
+
+    def add_facet(raw_piece: str) -> None:
+        cleaned = re.sub(r"\s+", " ", _clean_urls_and_mentions(raw_piece)).strip()
+        if not cleaned:
+            return
+        if (
+            role_prefix
+            and role_prefix.lower() != "core"
+            and not cleaned.lower().startswith(f"{role_prefix.lower()}:")
+        ):
+            facet_text = f"{role_prefix}: {cleaned}"
+        else:
+            facet_text = cleaned
+        key = facet_text.casefold()
+        if key not in seen_facets:
+            seen_facets.add(key)
+            facets.append(facet_text[:2000])
+
+    prior, marker, current = text.rpartition("## Current question")
+    if marker and current.strip():
+        add_facet(current)
+        prior_parts = re.split(
+            r"## Prior thread \(reference only\)\s*", prior, maxsplit=1
+        )
+        prior_section = prior_parts[1] if len(prior_parts) == 2 else prior
+        prior_section, _, _ = prior_section.partition("[latest investigation findings")
+        turns = [
+            turn.strip() for turn in _TURN_SPLIT_RE.split(prior_section) if turn.strip()
+        ]
+        # Newest turns get dedicated facets first; any older overflow turns are merged
+        # into the final facet so zero messages are ever lost.
+        recent_turns = list(reversed(turns))
+        dedicated_limit = max(1, _MAX_EMBED_FACETS - 2)
+        for turn in recent_turns[:dedicated_limit]:
+            add_facet(turn)
+        overflow = recent_turns[dedicated_limit:]
+        if overflow:
+            add_facet(" | ".join(reversed(overflow)))
+        full_clean = re.sub(
+            r"\s+",
+            " ",
+            f"{_clean_urls_and_mentions(current)} | {_clean_urls_and_mentions(prior_section)}",
+        ).strip()
+    else:
+        body, _, _ = text.partition("[latest investigation findings")
+        add_facet(body)
+        full_clean = re.sub(r"\s+", " ", _clean_urls_and_mentions(body)).strip()
+
+    if role_prefix and role_prefix.lower() != "core":
+        full_clean = f"{role_prefix}: {full_clean}"
+    return full_clean, facets[:_MAX_EMBED_FACETS]
+
+
+def _extract_lexical_and_entity_terms(
+    full_text: str, max_terms: int = _MAX_LEXICAL_TERMS
+) -> tuple[list[str], list[str]]:
+    """Extract all unique non-stopword tokens (plus compound parts) and high-signal identifiers."""
+    raw_tokens = re.findall(r"[\w.-]+", full_text, flags=re.UNICODE)
+    identifiers: list[str] = []
+    words: list[str] = []
+    seen: set[str] = set()
+
+    def add_token(tok: str, is_ident: bool) -> None:
+        cleaned = tok.strip("._-")
+        lowered = cleaned.casefold()
+        if len(cleaned) < 2 or lowered in _SEARCH_STOP_WORDS or lowered in seen:
+            return
+        seen.add(lowered)
+        if is_ident:
+            identifiers.append(cleaned)
+        else:
+            words.append(cleaned)
+
+    for token in raw_tokens:
+        cleaned = token.strip("._-")
+        if len(cleaned) < 2:
+            continue
+        has_sep = any(sep in cleaned for sep in ("-", "_", "."))
+        has_digit = any(ch.isdigit() for ch in cleaned)
+        is_acronym = cleaned.isalpha() and cleaned.isupper()
+        add_token(cleaned, is_ident=(has_sep or has_digit or is_acronym))
+        if has_sep:
+            for part in re.split(r"[-_./]+", cleaned):
+                if len(part) >= 3:
+                    add_token(part, is_ident=any(ch.isdigit() for ch in part))
+
+    all_terms = (identifiers + words)[:max_terms]
+    return all_terms, identifiers[:_MAX_ENTITY_PROBES]
+
+
+def _build_balanced_tsquery(text_config: Any, terms: list[str]) -> Any:
+    """Combine ``plainto_tsquery`` clauses in a balanced binary tree (O(log N) AST depth)."""
+    nodes = [func.plainto_tsquery(text_config, term) for term in terms]
+    if not nodes:
+        return func.plainto_tsquery(text_config, "")
+    while len(nodes) > 1:
+        next_level = []
+        for idx in range(0, len(nodes), 2):
+            if idx + 1 < len(nodes):
+                next_level.append(nodes[idx].op("||")(nodes[idx + 1]))
+            else:
+                next_level.append(nodes[idx])
+        nodes = next_level
+    return nodes[0]
+
+
 class LearningRepository(PostgresMemoryRepository):
     """Manage pending, approved, and rejected agent learnings."""
+
+    def _search_cache_state(
+        self,
+    ) -> tuple[OrderedDict[tuple, tuple[float, list[dict[str, Any]]]], threading.Lock]:
+        cache = getattr(self, "_knowledge_search_cache", None)
+        lock = getattr(self, "_knowledge_search_cache_lock", None)
+        if cache is None or lock is None:
+            cache = OrderedDict()
+            lock = threading.Lock()
+            self._knowledge_search_cache = cache
+            self._knowledge_search_cache_lock = lock
+        return cache, lock
+
+    def _invalidate_search_cache(self) -> None:
+        cache, lock = self._search_cache_state()
+        with lock:
+            cache.clear()
 
     @staticmethod
     def _existing(session, facts, db_key, category="knowledge", exclude_memory_id=None):
@@ -236,17 +560,19 @@ class LearningRepository(PostgresMemoryRepository):
                     "framework_refinement_reason": str(reason)[:500],
                 }
             )
-            record.question = _approved_title(title)
+            resolved_title = _approved_title(title)
+            record.question = resolved_title
             record.content = (
                 f"Observed at: {metadata.get('observed_at', 'unknown')}\n"
                 + facts_content(metadata["facts"], include_quotes=False)
             )
             record.context_type = category
             embed_text = _learning_embedding_text(
-                record.question, when_to_use, metadata["facts"]
+                resolved_title, when_to_use, metadata["facts"]
             )
             record.embedding_query = self._embed_one(embed_text)
             record.metadata_json = cast(Any, metadata)
+        self._invalidate_search_cache()
         logger.info(
             "[agent_memory_pg] approved learning refined in place: id=%s",
             memory_id,
@@ -310,6 +636,7 @@ class LearningRepository(PostgresMemoryRepository):
             session.flush()
             memory_id = str(record.memory_id)
 
+        self._invalidate_search_cache()
         logger.info(
             "[agent_memory_pg] saved learning (pending): db=%s, title=%s, id=%s",
             db_key,
@@ -318,7 +645,7 @@ class LearningRepository(PostgresMemoryRepository):
         )
         return memory_id
 
-    def search_knowledge(
+    def search_knowledge(  # noqa: C901
         self,
         query: str,
         db_key: str | None,
@@ -326,9 +653,31 @@ class LearningRepository(PostgresMemoryRepository):
         category: str | None = "knowledge",
     ) -> list[dict[str, Any]]:
         limit = self._bounded_limit(limit, maximum=100)
-        embedding = self._embed_one(query)
-        distance = AgentMemory.embedding_query.cosine_distance(embedding)
-        similarity = (1 - distance).label("similarity")
+        full_clean, facets = _extract_search_facets(query)
+        if not full_clean or not facets:
+            return []
+
+        cache, lock = self._search_cache_state()
+        cache_key = (" ".join(full_clean.split()), db_key, limit, category)
+        now = time.monotonic()
+        with lock:
+            cached = cache.get(cache_key)
+            if cached is not None:
+                expires_at, cached_results = cached
+                if expires_at > now:
+                    cache.move_to_end(cache_key)
+                    return [dict(item) for item in cached_results]
+                cache.pop(cache_key, None)
+
+        terms, entity_probes = _extract_lexical_and_entity_terms(full_clean)
+        candidate_limit = max(limit, 35)
+        embeddings = self._embed_many(facets)
+        distances = [
+            AgentMemory.embedding_query.cosine_distance(emb) for emb in embeddings
+        ]
+        best_distance = func.least(*distances) if len(distances) > 1 else distances[0]
+        similarity = (1 - best_distance).label("similarity")
+
         # Match schema.sql's expression index exactly; these are fixed SQL literals.
         text_config = literal_column("'simple'")
         searchable_text = func.to_tsvector(
@@ -346,20 +695,18 @@ class LearningRepository(PostgresMemoryRepository):
                 )
             ),
         )
-        terms = list(dict.fromkeys(re.findall(r"[\w.-]+", query, flags=re.UNICODE)))
-        text_terms = [func.plainto_tsquery(text_config, term) for term in terms]
         text_query = (
-            text_terms[0] if text_terms else func.plainto_tsquery(text_config, query)
+            _build_balanced_tsquery(text_config, terms)
+            if terms
+            else func.plainto_tsquery(text_config, full_clean[:512])
         )
-        for text_term in text_terms[1:]:
-            text_query = text_query.op("||")(text_term)
         text_rank = func.ts_rank_cd(searchable_text, text_query).label("text_rank")
 
         logger.debug(
-            "[hybrid_query] knowledge search: db=%s, query=%r, threshold=%s, limit=%s",
+            "[hybrid_query] knowledge search: db=%s, facets=%d, terms=%d, limit=%s",
             db_key,
-            query,
-            self.similarity_threshold,
+            len(facets),
+            len(terms),
             limit,
         )
         common_filters = [
@@ -374,41 +721,62 @@ class LearningRepository(PostgresMemoryRepository):
         if db_key:
             common_filters.append(AgentMemory.database_key == db_key)
 
+        base_columns = (
+            AgentMemory.memory_id,
+            AgentMemory.question,
+            AgentMemory.content,
+            AgentMemory.context_type,
+            AgentMemory.metadata_json["when_to_use"].astext.label("when_to_use"),
+            AgentMemory.metadata_json["graph_entities"].label("graph_entities"),
+        )
+
         with self._session() as session:
             semantic_rows = session.execute(
-                select(
-                    AgentMemory.memory_id,
-                    AgentMemory.question,
-                    AgentMemory.content,
-                    AgentMemory.context_type,
-                    AgentMemory.metadata_json["when_to_use"].astext.label(
-                        "when_to_use"
-                    ),
-                    similarity,
-                )
-                .where(
-                    *common_filters,
-                )
-                .order_by(distance)
-                .limit(limit)
-            ).all()
-            lexical_rows = session.execute(
-                select(
-                    AgentMemory.memory_id,
-                    AgentMemory.question,
-                    AgentMemory.content,
-                    AgentMemory.context_type,
-                    AgentMemory.metadata_json["when_to_use"].astext.label(
-                        "when_to_use"
-                    ),
-                    text_rank,
-                )
-                .where(*common_filters, searchable_text.op("@@")(text_query))
-                .order_by(text_rank.desc())
-                .limit(limit)
+                select(*base_columns, similarity)
+                .where(*common_filters)
+                .order_by(best_distance)
+                .limit(candidate_limit)
             ).all()
 
+            lexical_rows = (
+                session.execute(
+                    select(*base_columns, text_rank)
+                    .where(*common_filters, searchable_text.op("@@")(text_query))
+                    .order_by(text_rank.desc())
+                    .limit(candidate_limit)
+                ).all()
+                if terms
+                else []
+            )
+
+            entity_rows = []
+            if entity_probes:
+                entity_clauses = []
+                for probe in entity_probes:
+                    escaped = (
+                        probe.replace("\\", "\\\\")
+                        .replace("%", "\\%")
+                        .replace("_", "\\_")
+                    )
+                    pattern = f"%{escaped}%"
+                    entity_clauses.append(
+                        AgentMemory.question.ilike(pattern, escape="\\")
+                    )
+                    entity_clauses.append(
+                        AgentMemory.metadata_json["graph_entities"].astext.ilike(
+                            pattern, escape="\\"
+                        )
+                    )
+                entity_rows = session.execute(
+                    select(*base_columns, similarity)
+                    .where(*common_filters, or_(*entity_clauses))
+                    .order_by(best_distance)
+                    .limit(candidate_limit)
+                ).all()
+
         ranked: dict[str, dict[str, Any]] = {}
+        query_terms_folded = {term.casefold() for term in terms}
+        identifier_terms_folded = {term.casefold() for term in entity_probes}
 
         def add_ranked(rows, rank_key: str) -> None:
             for position, row in enumerate(rows, start=1):
@@ -424,20 +792,81 @@ class LearningRepository(PostgresMemoryRepository):
                         "similarity": 0.0,
                         "hybrid_score": 0.0,
                         "match_signals": [],
+                        "_graph_entities": row.graph_entities or [],
                     },
                 )
-                entry["hybrid_score"] += 1.0 / (60 + position)
-                if rank_key == "similarity":
-                    entry["similarity"] = float(row.similarity)
-                    entry["match_signals"].append("embedding")
-                else:
+                weight = (
+                    1.35
+                    if rank_key == "similarity"
+                    else (1.25 if rank_key == "entity_probe" else 1.0)
+                )
+                entry["hybrid_score"] += weight / (60 + position)
+                if rank_key in {"similarity", "entity_probe"}:
+                    entry["similarity"] = max(
+                        entry["similarity"], float(row.similarity)
+                    )
+                    if "embedding" not in entry["match_signals"]:
+                        entry["match_signals"].append("embedding")
+                if rank_key == "text_rank" and "keyword" not in entry["match_signals"]:
                     entry["match_signals"].append("keyword")
+                if (
+                    rank_key == "entity_probe"
+                    and "entity" not in entry["match_signals"]
+                ):
+                    entry["match_signals"].append("entity")
 
         add_ranked(semantic_rows, "similarity")
         add_ranked(lexical_rows, "text_rank")
+        add_ranked(entity_rows, "entity_probe")
+
+        for entry in ranked.values():
+            entities = entry.pop("_graph_entities", None) or []
+            title_and_hint = (
+                f"{entry['title'] or ''} {entry['when_to_use'] or ''}".casefold()
+            )
+            title_hits = sum(1 for term in query_terms_folded if term in title_and_hint)
+            title_id_hits = sum(
+                1 for ident in identifier_terms_folded if ident in title_and_hint
+            )
+            if title_hits:
+                entry["hybrid_score"] += min(title_hits, 6) * 0.012
+            if title_id_hits:
+                entry["hybrid_score"] += min(title_id_hits, 4) * 0.03
+
+            entity_hits = 0
+            for entity in entities:
+                if not isinstance(entity, dict):
+                    continue
+                name = " ".join(str(entity.get("name") or "").split()).casefold()
+                if name and (
+                    name in query_terms_folded
+                    or any(
+                        ident in name
+                        for ident in identifier_terms_folded
+                        if len(ident) >= 3
+                    )
+                ):
+                    entity_hits += 1
+            if entity_hits:
+                entry["hybrid_score"] += min(entity_hits, 4) * 0.03
+                if "entity" not in entry["match_signals"]:
+                    entry["match_signals"].append("entity")
+
         results = sorted(
-            ranked.values(), key=lambda item: item["hybrid_score"], reverse=True
-        )
+            ranked.values(),
+            key=lambda item: (item["hybrid_score"], item["similarity"]),
+            reverse=True,
+        )[:limit]
+
+        with lock:
+            cache[cache_key] = (
+                time.monotonic() + _SEARCH_CACHE_TTL_SECONDS,
+                [dict(item) for item in results],
+            )
+            cache.move_to_end(cache_key)
+            while len(cache) > _SEARCH_CACHE_MAX_ENTRIES:
+                cache.popitem(last=False)
+
         logger.debug(
             "[agent_memory_pg] search_knowledge: found %d approved articles",
             len(results),
@@ -621,19 +1050,21 @@ class LearningRepository(PostgresMemoryRepository):
                 metadata["approved_at"] = datetime.now(timezone.utc).isoformat(
                     timespec="seconds"
                 )
-                record.question = _approved_title(record.question)
+                resolved_title = _approved_title(record.question or "")
+                record.question = resolved_title
                 record.content = (
                     f"Observed at: {metadata.get('observed_at', 'unknown')}\n"
                     + facts_content(facts, include_quotes=False)
                 )
                 when_to_use = str(metadata.get("when_to_use") or "")
                 embed_text = _learning_embedding_text(
-                    record.question, when_to_use, facts
+                    resolved_title, when_to_use, facts
                 )
                 record.embedding_query = self._embed_one(embed_text)
             metadata["status"] = status
             record.metadata_json = cast(Any, metadata)
 
+        self._invalidate_search_cache()
         logger.info(
             "[agent_memory_pg] learning status updated: id=%s, status=%s",
             memory_id,
@@ -1001,19 +1432,20 @@ class LearningRepository(PostgresMemoryRepository):
                 }
             else:
                 metadata["refinement"] = refinement
-            record.question = str(draft["title"])
+            resolved_title = str(draft["title"])
+            record.question = resolved_title
             record.content = str(draft["content"])
             record.context_type = str(draft["category"])
+            facts = [
+                dict(fact)
+                for fact in metadata.get("facts", [])
+                if isinstance(fact, dict)
+            ]
             if original_status == "approved":
                 if not metadata.get("evidence_checked"):
                     raise ValueError(
                         "The suggested revision has no validated source evidence"
                     )
-                facts = [
-                    dict(fact)
-                    for fact in metadata.get("facts", [])
-                    if isinstance(fact, dict)
-                ]
                 for fact in facts:
                     if fact.get("kind") == "inference":
                         fact["proposed_kind"] = "inference"
@@ -1027,16 +1459,18 @@ class LearningRepository(PostgresMemoryRepository):
                                 )
                 metadata["facts"] = facts
                 metadata["approved_at"] = approved_at
-                record.question = _approved_title(record.question)
+                resolved_title = _approved_title(resolved_title)
+                record.question = resolved_title
                 record.content = (
                     f"Observed at: {metadata.get('observed_at', 'unknown')}\n"
                     + facts_content(facts, include_quotes=False)
                 )
             when_to_use = str(metadata.get("when_to_use") or "")
             record.embedding_query = self._embed_one(
-                _learning_embedding_text(record.question, when_to_use, facts)
+                _learning_embedding_text(resolved_title, when_to_use, facts)
             )
             record.metadata_json = cast(Any, metadata)
+            self._invalidate_search_cache()
             return {
                 "memory_id": str(record.memory_id),
                 "title": record.question,
@@ -1354,6 +1788,7 @@ class LearningRepository(PostgresMemoryRepository):
             )
             deleted = getattr(result, "rowcount", 0) > 0
 
+        self._invalidate_search_cache()
         if deleted:
             logger.info("[agent_memory_pg] deleted learning: id=%s", memory_id)
         return deleted

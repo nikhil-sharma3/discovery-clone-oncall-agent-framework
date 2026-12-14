@@ -21,7 +21,7 @@ def existing_learning_message(memory_id, status):
     )
 
 
-def fingerprint(facts, db_key, category="knowledge"):
+def fingerprint(facts, db_key, category: str | None = "knowledge"):
     canonical = []
     for fact in facts:
         citations = [

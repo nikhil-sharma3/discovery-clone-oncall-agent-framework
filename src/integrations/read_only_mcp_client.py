@@ -139,6 +139,22 @@ _SLACK_READS = {
 }
 
 
+def _format_mcp_error(exc: BaseException) -> str:
+    """Format nested anyio/TaskGroup exceptions so HTTP/transport errors surface clearly."""
+    sub_exceptions = getattr(exc, "exceptions", None)
+    if isinstance(sub_exceptions, (tuple, list)):
+        parts: list[str] = []
+        for sub in sub_exceptions:
+            if isinstance(sub, BaseException):
+                formatted = _format_mcp_error(sub)
+                if formatted and formatted not in parts:
+                    parts.append(formatted)
+        if parts:
+            return "; ".join(parts)
+    detail = str(exc).strip()
+    return f"{type(exc).__name__}: {detail}" if detail else repr(exc)
+
+
 class ReadOnlyMcpClient:
     """Discover one MCP server and expose only read-only tools within scope."""
 
@@ -146,10 +162,11 @@ class ReadOnlyMcpClient:
         self.config = config
         mcp_connection(config.server, False)
         self._session: ClientSession | None = None
-        self._session_entered = False
-        self._transport_cm = None
-        self._transport_entered = False
         self._available_tools: list[Any] = []
+        self._closed = False
+        self._shutdown: asyncio.Event | None = None
+        self._manager_task: asyncio.Task[None] | None = None
+        self._active_attempt_task: asyncio.Task[None] | None = None
         self._loop = asyncio.new_event_loop()
         self._thread = threading.Thread(
             target=self._loop.run_forever,
@@ -158,12 +175,16 @@ class ReadOnlyMcpClient:
         )
         self._thread.start()
         try:
-            asyncio.run_coroutine_threadsafe(self._connect(), self._loop).result(
+            asyncio.run_coroutine_threadsafe(self._start(), self._loop).result(
                 timeout=_MCP_DISCOVERY_TIMEOUT_SECONDS
             )
             atexit.register(self.close)
         except Exception as exc:  # noqa: BLE001 - report unavailable optional MCP
-            logger.error("[%s_mcp] connection failed: %r", config.server, exc)
+            logger.error(
+                "[%s_mcp] connection failed: %s",
+                config.server,
+                _format_mcp_error(exc),
+            )
             self.close()
 
     @property
@@ -181,42 +202,20 @@ class ReadOnlyMcpClient:
             reason,
         )
 
-    async def _connect(self) -> None:
-        for attempt in range(1, _MCP_DISCOVERY_ATTEMPTS + 1):
-            try:
-                await self._connect_once()
-                return
-            except Exception as exc:
-                await self._reset_connection()
-                if attempt == _MCP_DISCOVERY_ATTEMPTS:
-                    logger.error(
-                        "[%s_mcp] discovery failed after %d attempts: %r",
-                        self.config.server,
-                        attempt,
-                        exc,
-                    )
-                    raise
-                logger.warning(
-                    "[%s_mcp] discovery attempt %d/%d failed: %r; retrying",
-                    self.config.server,
-                    attempt,
-                    _MCP_DISCOVERY_ATTEMPTS,
-                    exc,
-                )
-                await asyncio.sleep(attempt)
-
-    async def _connect_once(self) -> None:
-        self._transport_cm = streamablehttp_client(
-            self.config.base_url,
-            headers={self.config.api_key_header: self.config.api_key},
+    async def _start(self) -> None:
+        self._shutdown = asyncio.Event()
+        ready = asyncio.Event()
+        self._manager_task = asyncio.create_task(
+            self._manage_connection(ready),
+            name=f"{self.config.server}-mcp-manager",
         )
-        read_stream, write_stream, _ = await self._transport_cm.__aenter__()
-        self._transport_entered = True
-        self._session = ClientSession(read_stream, write_stream)
-        await self._session.__aenter__()
-        self._session_entered = True
-        await self._session.initialize()
-        self._available_tools = list((await self._session.list_tools()).tools)
+        await ready.wait()
+
+    async def _initialize_session(self, session: ClientSession) -> None:
+        await session.initialize()
+        tools_response = await session.list_tools()
+        self._available_tools = list(tools_response.tools)
+        self._session = session
         discovered = [tool.name for tool in self._available_tools]
         enabled = [
             tool.name
@@ -231,27 +230,76 @@ class ReadOnlyMcpClient:
             len(enabled),
         )
 
-    async def _reset_connection(self) -> None:
-        mcp_connection(self.config.server, False)
-        if self._session is not None and self._session_entered:
-            try:
-                await self._session.__aexit__(None, None, None)
-            except Exception as exc:  # noqa: BLE001 - best-effort retry cleanup
-                logger.debug(
-                    "[%s_mcp] session cleanup failed: %r", self.config.server, exc
+    async def _connect_once(self) -> None:
+        """Single-shot connection helper preserved for unit tests and direct probes."""
+        transport_cm = streamablehttp_client(
+            self.config.base_url,
+            headers={self.config.api_key_header: self.config.api_key},
+        )
+        read_stream, write_stream, _ = await transport_cm.__aenter__()
+        session = ClientSession(read_stream, write_stream)
+        await session.__aenter__()
+        await self._initialize_session(session)
+
+    async def _run_attempt(self, ready: asyncio.Event, shutdown: asyncio.Event) -> None:
+        """Keep transport and session context managers inside one isolated task."""
+        try:
+            async with streamablehttp_client(
+                self.config.base_url,
+                headers={self.config.api_key_header: self.config.api_key},
+            ) as (read_stream, write_stream, _):
+                async with ClientSession(read_stream, write_stream) as session:
+                    await self._initialize_session(session)
+                    ready.set()
+                    await shutdown.wait()
+        finally:
+            mcp_connection(self.config.server, False)
+            self._session = None
+            self._available_tools = []
+
+    async def _manage_connection(self, ready: asyncio.Event) -> None:
+        shutdown = self._shutdown
+        assert shutdown is not None
+        try:
+            for attempt in range(1, _MCP_DISCOVERY_ATTEMPTS + 1):
+                if shutdown.is_set():
+                    return
+                attempt_task = asyncio.create_task(
+                    self._run_attempt(ready, shutdown),
+                    name=f"{self.config.server}-mcp-attempt-{attempt}",
                 )
-        if self._transport_cm is not None and self._transport_entered:
-            try:
-                await self._transport_cm.__aexit__(None, None, None)
-            except Exception as exc:  # noqa: BLE001 - best-effort retry cleanup
-                logger.debug(
-                    "[%s_mcp] transport cleanup failed: %r", self.config.server, exc
-                )
-        self._session = None
-        self._session_entered = False
-        self._transport_cm = None
-        self._transport_entered = False
-        self._available_tools = []
+                self._active_attempt_task = attempt_task
+                try:
+                    await attempt_task
+                    return
+                except (Exception, asyncio.CancelledError) as exc:
+                    if shutdown.is_set():
+                        return
+                    detail = _format_mcp_error(exc)
+                    if attempt == _MCP_DISCOVERY_ATTEMPTS:
+                        logger.error(
+                            "[%s_mcp] connection failed after %d attempts: %s",
+                            self.config.server,
+                            attempt,
+                            detail,
+                        )
+                        return
+                    logger.warning(
+                        "[%s_mcp] discovery attempt %d/%d failed: %s; retrying",
+                        self.config.server,
+                        attempt,
+                        _MCP_DISCOVERY_ATTEMPTS,
+                        detail,
+                    )
+                    try:
+                        await asyncio.wait_for(shutdown.wait(), timeout=float(attempt))
+                        return
+                    except (TimeoutError, asyncio.TimeoutError):
+                        pass
+                finally:
+                    self._active_attempt_task = None
+        finally:
+            ready.set()
 
     def _approved_name(self, remote_name: str) -> str | None:
         canonical = _canonical_remote_name(self.config.server, remote_name)
@@ -321,18 +369,33 @@ class ReadOnlyMcpClient:
             return f"Error: {self.config.server} MCP call failed: {safe_error}"
 
     def close(self) -> None:
-        if not self._loop.is_running():
+        if self._closed:
             return
-        try:
-            asyncio.run_coroutine_threadsafe(self._close(), self._loop).result(
-                timeout=5
-            )
-        except Exception as exc:  # noqa: BLE001 - best effort shutdown
-            logger.debug("[%s_mcp] shutdown failed: %s", self.config.server, exc)
-        self._loop.call_soon_threadsafe(self._loop.stop)
+        self._closed = True
+        if self._loop.is_running():
+            try:
+                asyncio.run_coroutine_threadsafe(self._close(), self._loop).result(
+                    timeout=10
+                )
+            except Exception as exc:  # noqa: BLE001 - best effort shutdown
+                logger.debug("[%s_mcp] shutdown failed: %s", self.config.server, exc)
+            self._loop.call_soon_threadsafe(self._loop.stop)
+        if self._thread.is_alive() and self._thread is not threading.current_thread():
+            self._thread.join(timeout=2.0)
 
     async def _close(self) -> None:
-        await self._reset_connection()
+        if self._shutdown is not None:
+            self._shutdown.set()
+        if (
+            self._active_attempt_task is not None
+            and not self._active_attempt_task.done()
+        ):
+            self._active_attempt_task.cancel()
+        if self._manager_task is not None and not self._manager_task.done():
+            try:
+                await asyncio.wait_for(self._manager_task, timeout=8)
+            except (TimeoutError, asyncio.CancelledError):
+                self._manager_task.cancel()
 
 
 def _normalize_name(value: str) -> str:

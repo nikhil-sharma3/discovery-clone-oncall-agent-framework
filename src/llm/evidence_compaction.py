@@ -11,15 +11,23 @@ from typing import Any
 
 from agents.run_config import ModelInputData
 
-_COMPACTION_THRESHOLD_CHARS = 48_000
-_HISTORY_COMPACTION_THRESHOLD_CHARS = 24_000
+_COMPACTION_THRESHOLD_CHARS = 24_000
+_HISTORY_COMPACTION_THRESHOLD_CHARS = 16_000
 _COMPACTED_OUTPUT_CHARS = 2_400
-_MAX_INLINE_TOOL_RESULT_CHARS = 100_000
-_EVIDENCE_BATCH_CHARS = 20_000
+_MAX_INLINE_TOOL_RESULT_CHARS = 24_000
+_EVIDENCE_BATCH_CHARS = 12_000
 _MAX_EVIDENCE_ENTRY_CHARS = 2_000_000
 _MAX_PERSISTED_EVIDENCE_ENTRIES = 64
 _MAX_PERSISTED_EVIDENCE_TOTAL_CHARS = 4_000_000
 _RECENT_OUTPUT_COUNT = 4
+_BOOKKEEPING_TOOLS = frozenset(
+    {
+        "discover_tools",
+        "read_shared_findings",
+        "update_shared_findings",
+        "update_investigation",
+    }
+)
 _BATCH_MARKER = "[Large result batch; "
 _OLDER_RESULT_MARKER = "[Older result; "
 _TOKEN_PATTERN = re.compile(r"[a-z0-9]+(?:[._/-][a-z0-9]+)*")
@@ -662,10 +670,19 @@ def compact_model_input(data):  # noqa: C901 - integrates evidence, direction, a
         return _append_runtime_context(model_data, runtime_context)
     if not recommendation:
         return _append_runtime_context(model_data, runtime_context)
+    recommended_tool = recommendation["tool"]
+    if recommended_tool in _BOOKKEEPING_TOOLS:
+        prior_tools = {
+            call.get("tool")
+            for call in getattr(run, "tool_calls_log", []) or []
+            if isinstance(call, dict)
+        }
+        if recommended_tool in prior_tools:
+            return _append_runtime_context(model_data, runtime_context)
     state.setdefault("trace", []).append(
         {
             "event": "tool_recommendation",
-            "tool": recommendation["tool"],
+            "tool": recommended_tool,
             "probability": recommendation["probability"],
             "observations": recommendation["observations"],
         }
@@ -680,10 +697,13 @@ def compact_model_input(data):  # noqa: C901 - integrates evidence, direction, a
     if tool_guidance is not None:
         try:
             cache = state.setdefault("_tool_guidance_cache", {})
-            key = (recommendation["provider"], recommendation["tool"])
+            delivered = state.setdefault("_tool_guidance_delivered", set())
+            key = (recommendation["provider"], recommended_tool)
             if key not in cache:
                 cache[key] = tool_guidance.guidance_for(*key)
-            procedural_guidance = cache[key]
+            if key not in delivered and cache[key]:
+                procedural_guidance = cache[key]
+                delivered.add(key)
         except Exception:
             import logging
 

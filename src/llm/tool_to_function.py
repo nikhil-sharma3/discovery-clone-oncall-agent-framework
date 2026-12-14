@@ -119,19 +119,19 @@ def to_function_tool(  # noqa: C901
         if provider in request_state.get("_mcp_blocked_providers", set()):
             return False
         selection = request_state.get("_mcp_tool_selection", {})
-        selected_anywhere = any(
-            tool.name in selected_names
-            for selected_names in selection.values()
-            if isinstance(selected_names, (set, list, tuple))
-        )
-        if selected_anywhere:
-            return True
         selected_names = selection.get(tool_selection_scope)
-        if selected_names is None:
-            selected_names = select_mcp_tool_names("", [tool.name])
-        # MCP selection and activation are request-wide. Every collaborator and
-        # verification can use schemas selected earlier, while provider blocks
-        # and read-only checks above still apply.
+        if selected_names is None or tool_selection_scope == "verification":
+            if any(
+                tool.name in names
+                for names in selection.values()
+                if isinstance(names, (set, list, tuple))
+            ):
+                return True
+            if selected_names is None:
+                selected_names = select_mcp_tool_names("", [tool.name])
+        # Keep per-scope discovery isolated for active service agents so one
+        # agent's search does not invalidate another agent's prompt cache, while
+        # verification and explicit activations remain shared request-wide.
         return tool.name in selected_names or tool.name in request_state.get(
             "_mcp_activated_tools", set()
         )

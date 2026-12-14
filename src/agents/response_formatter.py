@@ -10,7 +10,7 @@ from src.llm.progress import ProgressCallback
 
 def parse_response_envelope(text: str) -> dict | None:
     """Find a valid draft envelope even when the model adds prose or JSON snippets."""
-    decoder = json.JSONDecoder()
+    decoder = json.JSONDecoder(strict=False)
     for source in _response_candidates(text):
         envelope = _find_draft_envelope(source, decoder)
         if envelope is not None:
@@ -25,7 +25,7 @@ def _response_candidates(text: str) -> list[str]:
     candidate = text.strip()
     for _ in range(2):
         try:
-            decoded = json.loads(candidate)
+            decoded = json.loads(candidate, strict=False)
         except json.JSONDecodeError:
             break
         if not isinstance(decoded, str):

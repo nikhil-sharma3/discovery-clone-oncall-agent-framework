@@ -118,19 +118,25 @@ def create_tool_catalog(tools: list[ToolDef], scope: str) -> ToolDef:
         end = offset + page_size
         page = matches[offset:end]
 
-        # A focused search is also the activation request. Load only this small
-        # page of matching schemas for the next model turn, so agents can search
-        # and call a tool without a second exact-name activation step.
+        # A focused search only auto-activates high-relevance matches (up to 3)
+        # so weak keyword hits do not bloat the tool list or bust prompt caches.
+        # Weak matches remain visible in `tools` for explicit activation.
         auto_activate = (
-            [item["name"] for item in page] if needle and not activate else []
+            [
+                item["name"]
+                for item in page
+                if relevance(item["name"], permitted[item["name"]]) >= 5
+            ][:3]
+            if needle and not activate
+            else []
         )
         selected.update(activate)
         selected.update(auto_activate)
-        # Discovery is request-wide: a collaborating agent may need a schema
-        # first discovered by CORE or another teammate. Each agent still has
-        # its own bound tool set and access checks in to_function_tool.
-        state.setdefault("_mcp_activated_tools", set()).update(activate)
-        state["_mcp_activated_tools"].update(auto_activate)
+        # Share explicit activations request-wide, but keep speculative
+        # search auto-activations scoped to this agent so parallel teammates
+        # keep their cached prompt prefixes intact.
+        if activate:
+            state.setdefault("_mcp_activated_tools", set()).update(activate)
         # The model sees the discovery result before its next turn, when these
         # schemas are available. Attach guidance only for tools activated for
         # that turn so browsing unrelated catalogue pages stays inexpensive.
