@@ -55,6 +55,7 @@ src/llm/tool_call_runtime.py
 src/api/query_routes.py
   s_8e1c4b14055a48::t_0c93a3b12ebf86 52-59,358,446,488,523,1047,1121,1150
   s_8e1c4b14055a48::t_9f760c63f0426c 1024
+  s_8e1c4b14055a48::t_29d6fc1deac5ad 60-61
 src/agents/team_router.py
   s_8e1c4b14055a48::t_29ecb3ecf6bba6 1-30,32-36,41-45,48-54
   s_8e1c4b14055a48::t_63bc86ce304f9f 31,37-40,46-47
