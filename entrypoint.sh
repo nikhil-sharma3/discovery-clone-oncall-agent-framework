@@ -40,14 +40,22 @@ done
 setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs "$@" &
 app_pid=$!
 
+stopping=0
 stop_children() {
-    kill -TERM "$app_pid" "$worker_pid" 2>/dev/null || true
+    stopping=1
+    kill -TERM "$app_pid" 2>/dev/null || true
 }
 trap stop_children INT TERM
 
 set +e
 wait "$app_pid"
 status=$?
+if [ "$stopping" -eq 1 ]; then
+    # Wait for src.app to finish atexit cleanup (MCP clients, background indexer)
+    # after SIGTERM interrupted the first wait.
+    wait "$app_pid"
+    status=$?
+fi
 set -e
 kill -TERM "$worker_pid" 2>/dev/null || true
 wait "$worker_pid" 2>/dev/null || true

@@ -1,7 +1,7 @@
 services:
   playground-db:
     image: docker.io/pgvector/pgvector:pg16
-    mem_limit: 512m
+    mem_limit: 1g
     environment:
       POSTGRES_DB: agent
       POSTGRES_USER: agent

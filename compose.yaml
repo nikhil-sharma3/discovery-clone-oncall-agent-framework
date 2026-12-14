@@ -1,21 +1,21 @@
 services:
   postgres:
     profiles:
-    - database
+      - database
     image: docker.io/pgvector/pgvector:pg16
     environment:
       POSTGRES_DB: agent
       POSTGRES_USER: agent
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
     ports:
-    - 127.0.0.1:5433:5432
+      - 127.0.0.1:5433:5432
     volumes:
-    - postgres-data:/var/lib/postgresql/data
-    - ./schema.sql:/docker-entrypoint-initdb.d/001-schema.sql:ro,Z
+      - postgres-data:/var/lib/postgresql/data
+      - ./schema.sql:/docker-entrypoint-initdb.d/001-schema.sql:ro,Z
     healthcheck:
       test:
-      - CMD-SHELL
-      - pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}
+        - CMD-SHELL
+        - pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}
       interval: 5s
       timeout: 5s
       retries: 20
@@ -29,12 +29,16 @@ services:
       AGENT_TEAM_CONTEXT_DIR: ${AGENT_TEAM_CONTEXT_DIR:-/app/src/agents/context}
       CORE_ONCALL_AGENT_DB_PASSWORD: ${CORE_ONCALL_AGENT_DB_PASSWORD:-${POSTGRES_PASSWORD:-}}
       BIFROST_LLM_API_KEY: ${BIFROST_LLM_API_KEY:-}
+      BIFROST_LLM_KNOWLEDGE_MODEL_ID: ${BIFROST_LLM_KNOWLEDGE_MODEL_ID:-}
+      BIFROST_LLM_SQL_MODEL_ID: ${BIFROST_LLM_SQL_MODEL_ID:-}
+      BIFROST_LLM_VERIFICATION_MODEL_ID: ${BIFROST_LLM_VERIFICATION_MODEL_ID:-}
       BIFROST_ROVO_MCP_JIRA_API_KEY: ${BIFROST_ROVO_MCP_JIRA_API_KEY:-${BIFROST_ROVO_MCP_API_KEY:-}}
       BIFROST_ROVO_MCP_CONFLUENCE_API_KEY: ${BIFROST_ROVO_MCP_CONFLUENCE_API_KEY:-}
       BIFROST_GITHUB_MCP_API_KEY: ${BIFROST_GITHUB_MCP_API_KEY:-}
       GITHUB_PAT: ${GITHUB_PAT:-}
       BIFROST_SOURCEBOT_MCP_API_KEY: ${BIFROST_SOURCEBOT_MCP_API_KEY:-}
       BIFROST_HARNESS_MCP_API_KEY: ${BIFROST_HARNESS_MCP_API_KEY:-}
+      BIFROST_HARNESS_MCP_BASE_URL: ${BIFROST_HARNESS_MCP_BASE_URL:-}
       HARNESS_API_KEY: ${HARNESS_API_KEY:-}
       HARNESS_CA_BUNDLE: ${HARNESS_CA_BUNDLE:-/app/.local-certs/hive-ca-bundle.pem}
       REQUESTS_CA_BUNDLE: ${REQUESTS_CA_BUNDLE:-/app/.local-certs/hive-ca-bundle.pem}
@@ -48,6 +52,7 @@ services:
       LAYOUT_SERVICE_NGINX_BASE_URL_PP: ${LAYOUT_SERVICE_NGINX_BASE_URL_PP:-}
       BIFROST_EKS_MCP_API_KEY: ${BIFROST_EKS_MCP_API_KEY:-}
       SLACK_MCP_TOKEN: ${SLACK_MCP_TOKEN:-}
+      BIFROST_SLACK_MCP_BASE_URL: ${BIFROST_SLACK_MCP_BASE_URL:-}
       LAUNCHDARKLY_SDK_KEY: ${LAUNCHDARKLY_SDK_KEY:-}
       LAUNCHDARKLY_SERVICE_TOKEN: ${LAUNCHDARKLY_SERVICE_TOKEN:-${LAUNCHDARKLY_PCOMP_SERVICE_TOKEN:-}}
       SLACK_APP_TOKEN: ${SLACK_APP_TOKEN:-}
@@ -63,24 +68,24 @@ services:
       HIVE_CDN_LOAD: ${HIVE_CDN_LOAD:-}
       PYTHON_WORKER_URL: ${PYTHON_WORKER_URL:-http://127.0.0.1:8081/execute}
     ports:
-    - 127.0.0.1:8080:8080
-    - 127.0.0.1:9090:9090
+      - 127.0.0.1:8080:8080
+      - 127.0.0.1:9090:9090
     healthcheck:
       test:
-      - CMD
-      - python
-      - -m
-      - src.healthcheck
+        - CMD
+        - python
+        - -m
+        - src.healthcheck
       interval: 15s
       timeout: 7s
       retries: 5
       start_period: 90s
     volumes:
-    - ./.local-certs:/app/.local-certs:ro,z
-    - repository-cache:/app/repository-cache
-    - ./configs/default.yaml:/app/configs/default.yaml:ro,z
+      - ./.local-certs:/app/.local-certs:ro,z
+      - repository-cache:/app/repository-cache
+      - ./configs/default.yaml:/app/configs/default.yaml:ro,z
     tmpfs:
-    - /work:rw,noexec,nosuid,nodev,size=600m,mode=0700
+      - /work:rw,noexec,nosuid,nodev,size=600m,mode=0700
 volumes:
   postgres-data: null
   repository-cache: null
