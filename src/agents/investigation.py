@@ -112,7 +112,14 @@ def get_evidence_json(evidence_id):
     raw = _EVIDENCE.get(str(evidence_id))
     if raw is None:
         return None
-    return json.loads(raw)
+    try:
+        return json.loads(raw)
+    except (TypeError, ValueError):
+        stripped = raw.lstrip()
+        if stripped.startswith(("{", "[")):
+            parsed, _ = json.JSONDecoder().raw_decode(stripped)
+            return parsed
+        raise
 
 
 _exec_globals = {
@@ -341,7 +348,14 @@ def _process_cached_evidence(  # noqa: C901 - validates and processes bounded JS
     try:
         document = json.loads(raw)
     except (TypeError, json.JSONDecodeError):
-        return "Error: cached evidence is not a single JSON value; use read_investigation_evidence."
+        stripped = raw.lstrip() if isinstance(raw, str) else ""
+        if stripped.startswith(("{", "[")):
+            try:
+                document, _ = json.JSONDecoder().raw_decode(stripped)
+            except (TypeError, json.JSONDecodeError):
+                return "Error: cached evidence is not a single JSON value; use read_investigation_evidence."
+        else:
+            return "Error: cached evidence is not a single JSON value; use read_investigation_evidence."
 
     if collection_path:
         found, records = _path_value(document, collection_path)

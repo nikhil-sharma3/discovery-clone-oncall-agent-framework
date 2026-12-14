@@ -28,7 +28,12 @@ ENV PYTHONUNBUFFERED=1 \
     PYTHON_WORKER_URL=http://127.0.0.1:8081/execute
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+ENV XDG_CACHE_HOME=/app/.cache
+RUN pip install --no-cache-dir -r requirements.txt \
+    && mkdir -p /app/.cache \
+    && python -c "import tree_sitter_language_pack as tslp; manifest = set(tslp.manifest_languages()) if hasattr(tslp, 'manifest_languages') else (set(tslp.available_languages()) if hasattr(tslp, 'available_languages') else None); wanted = ['go', 'python', 'javascript', 'typescript', 'tsx', 'java', 'kotlin', 'rust', 'proto', 'graphql', 'sql', 'bash', 'hcl']; langs = [l for l in wanted if manifest is None or l in manifest]; [tslp.get_language(l) for l in langs]" \
+    && chown -R 1000:1000 /app/.cache \
+    && chmod -R a+rX /app/.cache
 RUN python -m playwright install --with-deps chromium \
     && chmod -R a+rX /ms-playwright
 RUN mkdir -p /app/repository-cache && chown -R 1000:1000 /app

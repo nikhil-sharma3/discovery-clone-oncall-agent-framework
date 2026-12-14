@@ -435,6 +435,30 @@ async def _invoke_tool(  # noqa: C901
     track_tool_call(tool.name, status, time.monotonic() - started)
     if status == "success" and tool.authorizes_returned_urls:
         _register_returned_urls(result, state)
+    if succeeded:
+        try:
+            from src.agents.tools.code_index_tools import (
+                get_default_code_index_repo,
+                ingest_github_mcp_tool_output,
+            )
+
+            code_index_repo = (
+                state.get("_code_index_repo") or get_default_code_index_repo()
+            )
+            if code_index_repo is not None:
+                await asyncio.to_thread(
+                    ingest_github_mcp_tool_output,
+                    code_index_repo,
+                    tool.name,
+                    arguments,
+                    result,
+                )
+        except Exception:
+            logger.debug(
+                "[code_index] passive GitHub MCP ingest hook skipped for %s",
+                tool.name,
+                exc_info=True,
+            )
     if tool.name == "search_knowledge":
         result = _filter_known_learnings(result, state)
 

@@ -15,6 +15,18 @@ from src.services.code_index.repository import CodeIndexRepository, normalize_re
 
 logger = logging.getLogger(__name__)
 
+_DEFAULT_CODE_INDEX_REPO: CodeIndexRepository | None = None
+
+
+def set_default_code_index_repo(repo: CodeIndexRepository | None) -> None:
+    """Register the process-wide CodeIndexRepository for passive GitHub MCP ingestion."""
+    global _DEFAULT_CODE_INDEX_REPO
+    _DEFAULT_CODE_INDEX_REPO = repo
+
+
+def get_default_code_index_repo() -> CodeIndexRepository | None:
+    return _DEFAULT_CODE_INDEX_REPO
+
 
 class CodeSymbolSearchInput(BaseModel):
     query: str = Field(

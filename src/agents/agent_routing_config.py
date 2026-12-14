@@ -186,7 +186,8 @@ _SERVICE_AGENT_GUIDELINES = (
         "means skip wiki, not broad keyword searches. Do not read all wiki pages. "
         "Use documented intent/decisions directly; inspect current source only for "
         "missing, conflicting or revision-sensitive implementation details. Wiki cannot "
-        "establish live config values. Prefer repository_search for discovery and "
+        "establish live config values. Prefer code_symbol_search, code_read_symbol, and "
+        "code_find_callers when locating or reading specific symbols, and repository_search for discovery and "
         "repository_read_files for batched targeted code reads. "
         "Use literal patterns to jump to config keys instead of paging through imports. "
         "The reader caches full files, so all ranges reuse that evidence. "
@@ -236,8 +237,15 @@ _SERVICE_AGENT_GUIDELINES = (
         "application metrics may use datacenter; Kubernetes resource metrics "
         "often use source_cluster and namespace. Service labels can vary "
         "by cluster. Query each requested target and correlate the same service and time "
-        "window. Choose the Coralogix connection matching the environment; infer log "
-        "time ranges from incident/deployment evidence and report the range searched.\n"
+        "window. Prefer server-side PromQL aggregation (sum, avg, max, count, or direct "
+        "PromQL ratios) before pulling high-cardinality per-pod series. When the user "
+        "asks for an estimate, heuristic, sizing proxy, or anomaly-filtered high point "
+        "and exact per-pod or all-call labels cannot be joined, compute the best-effort "
+        "service-wide or fleet-level estimate (with smoothing and explicit outlier "
+        "exclusion where requested) and state the proxy limitation concisely rather than "
+        "refusing to compute a number. Choose the Coralogix connection matching the "
+        "environment; infer log time ranges from incident/deployment evidence and report "
+        "the range searched.\n"
         "For live workload state and pod failures, use EKS MCP when exposed to inspect "
         "the exact cluster/namespace, running images, rollout and events. Use Harness for "
         "pipeline history/failures, inventory for intended configuration, and Coralogix "
@@ -254,16 +262,30 @@ _SERVICE_AGENT_GUIDELINES = (
     + ANSWER_STYLE
 )
 
+_CORALOGIX_ESTIMATION_GUIDANCE = (
+    "Prefer server-side PromQL aggregation (`sum`, `avg`, `max`, `count`, or direct "
+    "PromQL ratios) before pulling high-cardinality per-pod series; pull per-pod "
+    "series only when pod-level breakdown or skew is needed. When the user asks for "
+    "a heuristic, sizing/capacity estimate, ratio, or anomaly-filtered high point and "
+    "exact per-pod or all-call labels are unavailable, compute a best-effort "
+    "service-wide or fleet-level estimate using the closest available proxy (with "
+    "smoothing and explicit outlier exclusion where requested) and attach a concise "
+    "caveat rather than refusing to compute a number."
+)
+
 SERVICE_AGENT_PROMPTS: dict[AgentRole, str] = {
     role: "\n\n".join(
-        (
+        part
+        for part in (
             role_guidance(role),
+            _CORALOGIX_ESTIMATION_GUIDANCE if role == "coralogix" else "",
             ANSWER_STYLE
             if role in {"atlassian", "coralogix"}
             else _SERVICE_AGENT_GUIDELINES,
             SHARED_FINDINGS_RULES,
             SOURCE_FRESHNESS_RULES,
         )
+        if part
     )
     for role in AGENT_CATALOG
 }
@@ -319,6 +341,11 @@ CORE_PLANNING_PROMPT = (
     "identification to history discovery and defer code-change analysis until the measured condition is met. "
     "Start with nearby candidates and a short before/after baseline; expand when evidence requires it. "
     "Gate conditional source analysis on both the event identity and the measured effect. "
+    "When the user asks for a heuristic, sizing/capacity estimate, ratio, or anomaly-filtered "
+    "high point, frame the task to compute the best-effort service-wide or fleet-level estimate "
+    "using the closest available proxy (with smoothing and explicit outlier exclusion) and state "
+    "the proxy caveat concisely—do not instruct the agent to refuse if exact per-pod or all-call "
+    "labels cannot be joined. "
     "Preserve the user's temporal scope and conditional questions. In each task identify any assumption or "
     "cross-task finding that should trigger a check-in with CORE before deeper investigation. "
     "Tasks without dependencies run in parallel; add depends_on only when another task must "

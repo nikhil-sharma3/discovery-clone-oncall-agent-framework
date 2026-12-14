@@ -31,7 +31,12 @@ ENV CHARLES_CLI_PATH=/usr/bin/charles \
 
 COPY requirements.txt .
 COPY .local-certs/hive-ca-bundle.pem /tmp/local-ca-bundle.pem
+ENV XDG_CACHE_HOME=/app/.cache
 RUN pip install --cert /tmp/local-ca-bundle.pem --no-cache-dir -r requirements.txt \
+    && mkdir -p /app/.cache \
+    && REQUESTS_CA_BUNDLE=/tmp/local-ca-bundle.pem SSL_CERT_FILE=/tmp/local-ca-bundle.pem python -c "import tree_sitter_language_pack as tslp; manifest = set(tslp.manifest_languages()) if hasattr(tslp, 'manifest_languages') else (set(tslp.available_languages()) if hasattr(tslp, 'available_languages') else None); wanted = ['go', 'python', 'javascript', 'typescript', 'tsx', 'java', 'kotlin', 'rust', 'proto', 'graphql', 'sql', 'bash', 'hcl']; langs = [l for l in wanted if manifest is None or l in manifest]; [tslp.get_language(l) for l in langs]" \
+    && chown -R 1000:1000 /app/.cache \
+    && chmod -R a+rX /app/.cache \
     && rm /tmp/local-ca-bundle.pem
 COPY .local-certs/hive-ca-bundle.pem /tmp/local-ca-bundle.pem
 RUN NODE_EXTRA_CA_CERTS=/tmp/local-ca-bundle.pem python -m playwright install --with-deps chromium \

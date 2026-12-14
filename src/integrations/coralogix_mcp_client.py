@@ -59,7 +59,7 @@ _MAX_TRACE_EVIDENCE_RECORDS = 12
 _MAX_TRACE_EVIDENCE_MESSAGE_CHARS = 1200
 _MAX_SUMMARY_RECORDS = 12
 _MAX_SUMMARY_CHARS = 8000
-_MAX_METRIC_OUTPUT_CHARS = 24000
+_MAX_METRIC_OUTPUT_CHARS = 16000
 _MAX_METRIC_SERIES = 20
 _MAX_METRIC_SAMPLES = 50
 _MAX_PROMQL_POINTS = 5000
@@ -532,9 +532,8 @@ def _sanitize_discovered_tool_result(raw: str, *, remote_name: str = "") -> str:
     raw = re.sub(r"\n\[mcp-content-for-model:[a-f0-9]{24}\]", "", raw).strip()
     state = _request_state()
     content_type = "text"
-    try:
-        parsed = json.loads(raw)
-    except (TypeError, ValueError):
+    parsed, is_json = _parse_leading_json(raw)
+    if not is_json:
         full = redact_text_secrets(raw, state, "coralogix.discovered")
         if state is not None:
             full = str(redact_known_secrets(full, state))
@@ -661,13 +660,29 @@ def _parse_metric_time(value: str) -> tuple[datetime | None, str | None]:
     return parsed, None
 
 
+def _parse_leading_json(raw_text: str) -> tuple[Any, bool]:
+    """Parse JSON even when an MCP server appends trailing instructional text."""
+    try:
+        return json.loads(raw_text), True
+    except (TypeError, ValueError):
+        pass
+    stripped = (raw_text or "").lstrip()
+    if stripped.startswith(("{", "[")):
+        try:
+            parsed, _ = json.JSONDecoder().raw_decode(stripped)
+            if isinstance(parsed, (dict, list)):
+                return parsed, True
+        except (TypeError, ValueError):
+            pass
+    return None, False
+
+
 def _summarize_metric_evidence(raw_result: str) -> str:
     if raw_result.startswith("Error:"):
         return raw_result
     state = _request_state()
-    try:
-        parsed = json.loads(raw_result)
-    except (TypeError, ValueError):
+    parsed, is_json = _parse_leading_json(raw_result)
+    if not is_json:
         full = redact_text_secrets(
             repository_diagnostic(raw_result, max_chars=2_000_000),
             state,

@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import atexit
 import logging
+import re
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from dataclasses import replace
 from typing import Any
 
@@ -26,6 +29,10 @@ from src.agents.tool_recommender import OnlineToolRecommender
 from src.agents.tool_guidance import OnlineToolGuidance
 from src.agents.tools.api_tool_loader import load_api_tools
 from src.agents.tools.auth_context import create_auth_context_tools
+from src.agents.tools.code_index_tools import (
+    create_code_index_tools,
+    set_default_code_index_repo,
+)
 from src.agents.tools.coralogix_context import create_coralogix_context_tools
 from src.agents.tools.coralogix_tools import create_coralogix_tools
 from src.agents.tools.github_actions_tools import create_github_actions_tools
@@ -64,6 +71,10 @@ from src.integrations.rovo_mcp_client import RovoMcpClient
 from src.llm.agent_audit_hooks import LLMUsageAuditHooks
 from src.llm.tool_quotas import configured_quotas as _quotas_for
 from src.llm.tool_to_function import bind_tools
+from src.services.code_index.repository import (
+    BackgroundCodeIndexer,
+    CodeIndexRepository,
+)
 from src.services.online_learning_control import OnlineLearningControlService
 
 logger = logging.getLogger(__name__)
@@ -92,10 +103,31 @@ _NON_EVIDENCE_TOOLS = {
 }
 
 
+_SYNTHETIC_WRAPPER_RES = (
+    re.compile(
+        r"^\s*Write a clear Slack reply in plain, direct language\..*?Use Slack mrkdwn, not tables\.\s*",
+        re.DOTALL,
+    ),
+    re.compile(
+        r"^\s*Current time:\s*\S+\.\s*Use this as the reference for relative time calculations.*?current evidence\.\s*",
+        re.DOTALL,
+    ),
+    re.compile(
+        r"^\s*You are continuing a (?:thread|Playground) conversation\..*?(?:Recheck source references for missing details\.|instruction for this turn\.)\s*",
+        re.DOTALL,
+    ),
+)
+
+
 def _normalize_knowledge_queries(queries: list[str]) -> list[str]:
     normalized = []
     for query in queries:
-        value = " ".join(str(query or "").split())[-4_000:]
+        text = str(query or "")
+        for pattern in _SYNTHETIC_WRAPPER_RES:
+            text = pattern.sub("", text)
+        # Drop internal serialized findings JSON dumps while preserving all human messages/chatter.
+        text, _, _ = text.partition("[latest investigation findings")
+        value = " ".join(text.split())[:4_000]
         if value and value not in normalized:
             normalized.append(value)
     return normalized
@@ -178,6 +210,21 @@ class AgentTeam:
                     )
                 self._repository_sync.start()
                 atexit.register(self._repository_sync.close)
+        self._code_index_repo: CodeIndexRepository | None = None
+        self._code_index_indexer: BackgroundCodeIndexer | None = None
+        if session_factory is not None:
+            try:
+                self._code_index_repo = CodeIndexRepository(session_factory)
+                set_default_code_index_repo(self._code_index_repo)
+                if self._repository_cache is not None:
+                    self._code_index_indexer = BackgroundCodeIndexer(
+                        self._repository_cache,
+                        self._code_index_repo,
+                    )
+                    self._code_index_indexer.start()
+                    atexit.register(self._code_index_indexer.close)
+            except Exception as exc:
+                logger.warning("[code_index] background AST indexer disabled: %s", exc)
         self._hive_tools = create_hive_schema_tools(
             HiveSchemaClient(config.hive_cdn, ca_bundle=config.hive_cdn_ca_bundle)
         )
@@ -194,16 +241,16 @@ class AgentTeam:
             else None
         )
         nonprod_coralogix_config = config.coralogix_nonprod_mcp or config.coralogix_mcp
-        client_factories = {}
-        if config.rovo_mcp:
-            client_factories["rovo"] = lambda: RovoMcpClient(config.rovo_mcp)
-        if nonprod_coralogix_config:
-            client_factories["coralogix_nonprod"] = lambda: CoralogixMcpClient(
-                nonprod_coralogix_config
+        client_factories: dict[str, Callable[[], Any]] = {}
+        if config.rovo_mcp is not None:
+            client_factories["rovo"] = partial(RovoMcpClient, config.rovo_mcp)
+        if nonprod_coralogix_config is not None:
+            client_factories["coralogix_nonprod"] = partial(
+                CoralogixMcpClient, nonprod_coralogix_config
             )
-        if config.coralogix_prod_mcp:
-            client_factories["coralogix_prod"] = lambda: CoralogixMcpClient(
-                config.coralogix_prod_mcp
+        if config.coralogix_prod_mcp is not None:
+            client_factories["coralogix_prod"] = partial(
+                CoralogixMcpClient, config.coralogix_prod_mcp
             )
         remote_configs = {
             "github": config.github_mcp,
@@ -214,11 +261,9 @@ class AgentTeam:
         }
         client_factories.update(
             {
-                name: (
-                    lambda client_config=client_config: ReadOnlyMcpClient(client_config)
-                )
+                name: partial(ReadOnlyMcpClient, client_config)
                 for name, client_config in remote_configs.items()
-                if client_config
+                if client_config is not None
             }
         )
         with ThreadPoolExecutor(max_workers=max(1, len(client_factories))) as executor:
@@ -266,13 +311,20 @@ class AgentTeam:
                 sessions=self._repository_sessions,
             )
         )
+        if self._code_index_repo is not None:
+            self._mcp_tool_defs.extend(
+                create_code_index_tools(
+                    self._code_index_repo,
+                    self._repository_cache,
+                )
+            )
         self._mcp_tool_defs = [
             replace(tool, shared_read=True) for tool in self._mcp_tool_defs
         ]
         self._mcp_tool_defs.extend(create_python_execution_tools())
         self._mcp_tool_defs.extend(create_runtime_scope_tools())
         self._mcp_tool_defs.extend(create_investigation_tools())
-        self._direct_tool_defs = {
+        self._direct_tool_defs: dict[AgentRole, list[ToolDef]] = {
             agent_role: self._build_direct_tools(
                 agent_role,
                 config,
@@ -287,7 +339,7 @@ class AgentTeam:
             for agent_role in AGENT_ROLES
         }
         mcp_names = {tool.name for tool in self._mcp_tool_defs}
-        self._knowledge = {
+        self._knowledge: dict[AgentRole, KnowledgeAgent] = {
             agent_role: KnowledgeAgent(
                 config=config,
                 llm=llm,
@@ -304,7 +356,7 @@ class AgentTeam:
             )
             for agent_role in AGENT_ROLES
         }
-        self._direct_tools = {}
+        self._direct_tools: dict[AgentRole, list[Any]] = {}
         for agent_role, tool_defs in self._direct_tool_defs.items():
             quotas = _quotas_for(self._config, [tool.name for tool in tool_defs])
             self._direct_tools[agent_role] = bind_tools(

@@ -102,6 +102,13 @@ merely because a limit parameter exists. Trace code dependencies for inventory g
 
 Complete means the requested conclusion is supported, not merely that a disclaimer
 was added. Do not silently narrow the question to the subset of evidence gathered.
+When the user asks for an estimate, heuristic, sizing/capacity proxy, or anomaly-filtered
+high point and exact per-pod or all-call instrumentation is unavailable, accept a
+best-effort service-wide or fleet-level calculation using the closest available metric
+proxy (with smoothing and explicit outlier exclusion where requested) as long as the
+scope, method, and proxy limitation are stated concisely; do not reject a transparently
+labeled heuristic estimate merely because exact causal attribution or per-pod label
+joins are unavailable.
 When independent clues converge on a likely explanation, state it as an inference,
 explain which clues support it, and distinguish it from confirmed fact. Do not claim
 "no evidence" when clues support a likely conclusion; identify what remains unconfirmed

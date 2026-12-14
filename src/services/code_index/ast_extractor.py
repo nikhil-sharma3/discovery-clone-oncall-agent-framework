@@ -145,7 +145,7 @@ _FALLBACK_DECLARATION_RE = re.compile(
 )
 
 _FALLBACK_IMPORT_RE = re.compile(
-    r'^\s*(?:import|from|use|include|#include)\s+["\'<]?([A-Za-z0-9_./:@-]+)["\'>]?',
+    r'^\s*(?:import|from|use|include|#include)\s+["\'<]?([A-Za-z0-9_./:@-]+)["\'>]?' ,
     re.MULTILINE,
 )
 
@@ -191,11 +191,7 @@ class FileIndexResult:
 
 def git_blob_sha(content: bytes | str) -> str:
     """Compute a Git-compatible blob SHA-1 so remote GitHub files share the same key format."""
-    raw = (
-        content.encode("utf-8", errors="replace")
-        if isinstance(content, str)
-        else content
-    )
+    raw = content.encode("utf-8", errors="replace") if isinstance(content, str) else content
     header = f"blob {len(raw)}\0".encode("ascii")
     return hashlib.sha1(header + raw).hexdigest()
 
@@ -220,21 +216,83 @@ def detect_language(file_path: str) -> str:
     return suffix.lstrip(".") or "text"
 
 
+_TS_PACK: Any | None = None
+_LANGUAGE_ALIASES: dict[str, tuple[str, ...]] = {
+    "proto": ("proto", "protobuf"),
+}
+
+
+def _resolve_pack_instance(tslp: Any) -> Any | None:
+    global _TS_PACK
+    if _TS_PACK is not None:
+        return _TS_PACK
+    pack_cls = getattr(tslp, "Pack", None)
+    if pack_cls is None:
+        return None
+    for factory_name in ("default", "open", "from_cache"):
+        factory = getattr(pack_cls, factory_name, None)
+        if callable(factory):
+            try:
+                _TS_PACK = factory()
+                return _TS_PACK
+            except Exception:
+                continue
+    return None
+
+
 def _get_tree_sitter_parser(language: str) -> Any | None:
     if not language or language in {"text", "json", "yaml", "toml"}:
         return None
     try:
-        from tree_sitter_language_pack import get_parser
-
-        return get_parser(language)
+        import tree_sitter_language_pack as tslp
     except Exception:
         return None
 
+    candidates = _LANGUAGE_ALIASES.get(language, (language,))
+    has_lang = getattr(tslp, "has_language", None)
+    resolved_lang = language
+    if callable(has_lang):
+        for cand in candidates:
+            try:
+                if has_lang(cand):
+                    resolved_lang = cand
+                    break
+            except Exception:
+                continue
+
+    # Preferred 1.9+ / 2.x path: get_language() -> standalone tree_sitter.Parser(lang)
+    # so parsed nodes expose standard .type / .start_point / .start_byte attributes.
+    get_language = getattr(tslp, "get_language", None)
+    if callable(get_language):
+        try:
+            from tree_sitter import Parser
+
+            return Parser(get_language(resolved_lang))
+        except Exception:
+            pass
+
+    # Alternative 2.x Pack handle path (if get_language is absent)
+    pack = _resolve_pack_instance(tslp)
+    if pack is not None:
+        try:
+            from tree_sitter import Parser
+
+            return Parser(pack.language(resolved_lang))
+        except Exception:
+            pass
+
+    # Legacy 0.x fallback
+    get_parser = getattr(tslp, "get_parser", None)
+    if callable(get_parser):
+        try:
+            return get_parser(resolved_lang)
+        except Exception:
+            return None
+    return None
+
 
 def _node_text(source_bytes: bytes, node: Any) -> str:
-    return source_bytes[node.start_byte : node.end_byte].decode(
-        "utf-8", errors="replace"
-    )
+    return source_bytes[node.start_byte : node.end_byte].decode("utf-8", errors="replace")
 
 
 def _extract_node_name(source_bytes: bytes, node: Any) -> str:
@@ -250,9 +308,7 @@ def _extract_node_name(source_bytes: bytes, node: Any) -> str:
                 "simple_identifier",
             }:
                 return _node_text(source_bytes, child).strip()
-            nested = child.child_by_field_name(
-                "declarator"
-            ) or child.child_by_field_name("name")
+            nested = child.child_by_field_name("declarator") or child.child_by_field_name("name")
             if nested is not None:
                 text = _node_text(source_bytes, nested).strip()
                 if text:
@@ -368,9 +424,7 @@ def _extract_with_tree_sitter(
                 imp_path = tokens[1] if len(tokens) > 1 else raw_imp
             imp_path = imp_path.strip(";,").strip()[:200]
             alias = ""
-            alias_node = node.child_by_field_name("alias") or node.child_by_field_name(
-                "name"
-            )
+            alias_node = node.child_by_field_name("alias") or node.child_by_field_name("name")
             if alias_node is not None:
                 alias = _node_text(source_bytes, alias_node).strip()[:80]
             key = (imp_path, alias)
@@ -378,9 +432,7 @@ def _extract_with_tree_sitter(
                 seen_imports.add(key)
                 imports.append(ExtractedImport(imported_path=imp_path, alias=alias))
 
-        elif (
-            node_type in _DEFINITION_NODE_KINDS and len(symbols) < _MAX_SYMBOLS_PER_FILE
-        ):
+        elif node_type in _DEFINITION_NODE_KINDS and len(symbols) < _MAX_SYMBOLS_PER_FILE:
             # Skip root module node
             if node_type != "module" or node.parent is not None:
                 name = _extract_node_name(source_bytes, node)
@@ -397,9 +449,7 @@ def _extract_with_tree_sitter(
                     prefix_parts = [*scope_stack]
                     if receiver and (not prefix_parts or prefix_parts[-1] != receiver):
                         prefix_parts.append(receiver)
-                    qualified = (
-                        ".".join([*prefix_parts, name]) if prefix_parts else name
-                    )
+                    qualified = ".".join([*prefix_parts, name]) if prefix_parts else name
                     start_line = node.start_point[0] + 1
                     end_line = node.end_point[0] + 1
                     symbol_id = f"{file_path}::{qualified}"
@@ -458,11 +508,7 @@ def _extract_python_stdlib(source: str, file_path: str) -> FileIndexResult:
         return _extract_fallback_regex(source, file_path, "python")
 
     lines = source.splitlines()
-    module_summary = (
-        (ast.get_docstring(tree) or "").strip().splitlines()[0][:240]
-        if ast.get_docstring(tree)
-        else ""
-    )
+    module_summary = (ast.get_docstring(tree) or "").strip().splitlines()[0][:240] if ast.get_docstring(tree) else ""
     symbols: list[ExtractedSymbol] = []
     calls: list[ExtractedCall] = []
     imports: list[ExtractedImport] = []
@@ -471,38 +517,19 @@ def _extract_python_stdlib(source: str, file_path: str) -> FileIndexResult:
         pushed = False
         if isinstance(node, ast.Import) and len(imports) < _MAX_IMPORTS_PER_FILE:
             for alias in node.names:
-                imports.append(
-                    ExtractedImport(imported_path=alias.name, alias=alias.asname or "")
-                )
+                imports.append(ExtractedImport(imported_path=alias.name, alias=alias.asname or ""))
         elif isinstance(node, ast.ImportFrom) and len(imports) < _MAX_IMPORTS_PER_FILE:
             mod = node.module or ""
             for alias in node.names:
                 full = f"{mod}.{alias.name}" if mod else alias.name
-                imports.append(
-                    ExtractedImport(imported_path=full, alias=alias.asname or "")
-                )
-        elif (
-            isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
-            and len(symbols) < _MAX_SYMBOLS_PER_FILE
-        ):
-            kind = (
-                "class"
-                if isinstance(node, ast.ClassDef)
-                else ("method" if scope else "function")
-            )
+                imports.append(ExtractedImport(imported_path=full, alias=alias.asname or ""))
+        elif isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and len(symbols) < _MAX_SYMBOLS_PER_FILE:
+            kind = "class" if isinstance(node, ast.ClassDef) else ("method" if scope else "function")
             qualified = ".".join([*scope, node.name]) if scope else node.name
             start_line = getattr(node, "lineno", 1)
             end_line = getattr(node, "end_lineno", start_line) or start_line
-            sig = (
-                lines[start_line - 1].strip()[:240]
-                if 0 < start_line <= len(lines)
-                else node.name
-            )
-            doc = (
-                (ast.get_docstring(node) or "").strip().splitlines()[0][:280]
-                if ast.get_docstring(node)
-                else ""
-            )
+            sig = lines[start_line - 1].strip()[:240] if 0 < start_line <= len(lines) else node.name
+            doc = (ast.get_docstring(node) or "").strip().splitlines()[0][:280] if ast.get_docstring(node) else ""
             symbols.append(
                 ExtractedSymbol(
                     symbol_id=f"{file_path}::{qualified}",
@@ -523,11 +550,7 @@ def _extract_python_stdlib(source: str, file_path: str) -> FileIndexResult:
             if isinstance(func_node, ast.Name):
                 callee = func_node.id
             elif isinstance(func_node, ast.Attribute):
-                callee = (
-                    f"{func_node.value.id}.{func_node.attr}"
-                    if isinstance(func_node.value, ast.Name)
-                    else func_node.attr
-                )
+                callee = f"{func_node.value.id}.{func_node.attr}" if isinstance(func_node.value, ast.Name) else func_node.attr
             if callee:
                 calls.append(
                     ExtractedCall(
@@ -553,9 +576,7 @@ def _extract_python_stdlib(source: str, file_path: str) -> FileIndexResult:
     )
 
 
-def _extract_fallback_regex(
-    source: str, file_path: str, language: str
-) -> FileIndexResult:
+def _extract_fallback_regex(source: str, file_path: str, language: str) -> FileIndexResult:
     lines = source.splitlines()
     module_summary = next(
         (
@@ -576,11 +597,7 @@ def _extract_fallback_regex(
             else len(lines)
         )
         end_line = max(start_line, min(next_start, start_line + 120))
-        sig = (
-            lines[start_line - 1].strip()[:240]
-            if 0 < start_line <= len(lines)
-            else name
-        )
+        sig = lines[start_line - 1].strip()[:240] if 0 < start_line <= len(lines) else name
         symbols.append(
             ExtractedSymbol(
                 symbol_id=f"{file_path}::{name}",

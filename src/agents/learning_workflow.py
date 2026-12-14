@@ -491,8 +491,13 @@ def schedule_learning_review(
 ) -> None:
     evidence = _successful_evidence(tool_calls, evidence_tools)
     learning_findings = _learning_shared_findings(shared_findings)
-    if not evidence and not user_statements and not learning_findings:
-        logger.info("[learning] review skipped: no domain evidence or user statements")
+    new_findings = [
+        item for item in learning_findings if not item.get("carried_forward")
+    ]
+    if not evidence and not user_statements and not new_findings:
+        logger.info(
+            "[learning] review skipped: no new domain evidence, findings, or user statements"
+        )
         return
     review = _review_learning(
         knowledge_agent,
