@@ -32,7 +32,10 @@ from src.config import Config
 from src.llm.agent_runtime import run_agent, run_agent_in_event_loop
 from src.llm.agents_provider import build_agent
 from src.llm.async_runner import run_async
-from src.llm.evidence_compaction import compact_model_input
+from src.llm.evidence_compaction import (
+    compact_model_input,
+    format_evidence_manifest,
+)
 from src.llm.progress import report_progress
 
 logger = logging.getLogger(__name__)
@@ -331,6 +334,11 @@ class ServiceAgent:
             + self._format_tool_log(ctx.tool_calls_log)
             + "\n"
             + format_shared_findings(ctx.request_state)
+            + (
+                "\n" + manifest
+                if (manifest := format_evidence_manifest(ctx.request_state))
+                else ""
+            )
             + "\nCheck status and coverage (finding text is listed above):\n"
             + investigation_summary(
                 ctx.request_state, omit_findings_for=included_findings
@@ -420,6 +428,11 @@ class ServiceAgent:
             + format_approved_learning_context(ctx.request_state)
             + "\n\n"
             + format_shared_findings(ctx.request_state)
+            + (
+                "\n\n" + manifest
+                if (manifest := format_evidence_manifest(ctx.request_state))
+                else ""
+            )
             + "\n\n"
             "Shared evidence checklist (reuse it; do not repeat completed checks):\n"
             + investigation_summary(ctx.request_state)
@@ -475,6 +488,8 @@ class ServiceAgent:
         ):
             parts.append(learning_context)
         parts.append(format_shared_findings(ctx.request_state))
+        if evidence_manifest := format_evidence_manifest(ctx.request_state):
+            parts.append(evidence_manifest)
         parts.append(
             "Evidence checklist (reuse and update, never restart):\n"
             + investigation_summary(

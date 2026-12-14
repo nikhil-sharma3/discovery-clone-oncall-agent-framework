@@ -139,6 +139,8 @@ class PlaygroundConversations:
                     self._local.pop(str(key), None)
                     self._local_timestamps.pop(str(key), None)
                     return None
+                if not messages:
+                    return None
                 return messages
 
         session = self._session_factory()
@@ -148,6 +150,8 @@ class PlaygroundConversations:
                 if record is not None:
                     session.delete(record)
                     session.commit()
+                return None
+            if not record.messages:
                 return None
             return record.messages
         finally:
@@ -177,6 +181,8 @@ class PlaygroundConversations:
                     if expires_ts <= now_ts:
                         self._local.pop(key_str, None)
                         self._local_timestamps.pop(key_str, None)
+                        continue
+                    if not messages:
                         continue
                     if not _matches_query(key_str, messages, needle):
                         continue
@@ -211,7 +217,10 @@ class PlaygroundConversations:
 
         session = self._session_factory()
         try:
-            filters: list[Any] = [PlaygroundConversationRecord.expires_at > now]
+            filters: list[Any] = [
+                PlaygroundConversationRecord.expires_at > now,
+                func.jsonb_array_length(PlaygroundConversationRecord.messages) > 0,
+            ]
             if normalized_query:
                 pattern = f"%{_escape_like(normalized_query)}%"
                 filters.append(

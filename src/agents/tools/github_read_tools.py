@@ -12,6 +12,7 @@ from src.agents.tools.tool_def import ToolDef
 from src.agents.tools.repository_tools import cached_github_file, remember_github_file
 from src.integrations.repository_diagnostics import repository_diagnostic
 from src.integrations.github_read_client import pat_repo_denied
+from src.llm.evidence_compaction import store_evidence
 from src.llm.run_context import current_request_context
 
 
@@ -88,7 +89,16 @@ def create_github_read_tools(client, mcp_tools):
             context = current_request_context.get(None)
             key = "github-rest-" + hashlib.sha256(raw.encode()).hexdigest()[:24]
             if context is not None:
-                context.request_state.setdefault("_evidence_outputs", {})[key] = raw
+                store_evidence(
+                    context.request_state,
+                    key,
+                    raw,
+                    source_tool="github_read",
+                    summary=f"{args.get('repo', '')} {args.get('resource', '')} ref={args.get('ref', 'HEAD')}",
+                    content_type="json"
+                    if raw.lstrip().startswith(("{", "["))
+                    else "text",
+                )
             return json.dumps(
                 {
                     "provider": "github_pat",
@@ -180,7 +190,14 @@ def _file_or_metadata_evidence(raw, provider):
     run = current_request_context.get(None)
     evidence_id = "github-rest-" + hashlib.sha256(raw.encode()).hexdigest()[:24]
     if run is not None:
-        run.request_state.setdefault("_evidence_outputs", {})[evidence_id] = raw
+        store_evidence(
+            run.request_state,
+            evidence_id,
+            raw,
+            source_tool="github_pat",
+            summary=f"GitHub {provider} response",
+            content_type="json" if raw.lstrip().startswith(("{", "[")) else "text",
+        )
     if len(raw) <= 12000:
         return raw
     return json.dumps(

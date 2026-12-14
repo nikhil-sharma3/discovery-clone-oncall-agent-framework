@@ -15,7 +15,13 @@ from agents import RunContextWrapper
 from src.agents.agent_context import planned_task_id
 from src.agents.tool_selection import is_discovered_mcp_tool, mcp_provider_for_tool
 from src.agents.tool_guidance import input_contract_for_tool
+from src.agents.tools.secret_scratchpad import (
+    redact_known_secrets,
+    redact_sensitive_tree,
+    redact_text_secrets,
+)
 from src.agents.tools.tool_def import ToolDef
+from src.llm.evidence_compaction import store_evidence
 from src.llm.progress import report_progress
 from src.llm.run_context import AgentRunContext, current_request_context
 from src.services.metrics import track_tool_call
@@ -47,6 +53,41 @@ _LEARNING_TITLE_RE = re.compile(r"(?m)^##\s+(.+?)\s*$")
 _LEARNING_SEPARATOR = "\n\n---\n\n"
 _API_RETURNED_URLS_KEY = "_api_returned_urls"
 _HTTP_URL_RE = re.compile(r"https?://[^\s<>\"'`]+", re.IGNORECASE)
+_AUTO_PERSIST_MIN_CHARS = 2_000
+_AUTO_PERSIST_SKIP_TOOLS = frozenset(
+    {
+        "update_investigation",
+        "read_investigation_evidence",
+        "process_investigation_evidence",
+        "read_shared_findings",
+        "update_shared_findings",
+        "discover_tools",
+        "run_local_python",
+        "save_learning",
+        "search_knowledge",
+        "get_current_time",
+        "epoch_to_time",
+        "time_to_epoch",
+        "resolve_runtime_scope",
+    }
+)
+
+
+def _tokenize_evidence_payload(raw: str, state: dict[str, Any], *, prefix: str) -> str:
+    """Replace sensitive values with {{secret:...}} clipboard refs before KV persistence."""
+    stripped = raw.lstrip()
+    if stripped.startswith(("{", "[")):
+        try:
+            parsed = json.loads(raw)
+        except (TypeError, ValueError):
+            parsed = None
+        if isinstance(parsed, (dict, list)):
+            tokenized = redact_sensitive_tree(parsed, state, prefix)
+            rendered = json.dumps(
+                tokenized, ensure_ascii=False, default=str, separators=(",", ":")
+            )
+            return str(redact_known_secrets(rendered, state))
+    return redact_text_secrets(raw, state, prefix)
 
 
 def _cache_key(tool_name: str, arguments: dict[str, Any]) -> str:
@@ -348,15 +389,48 @@ async def _invoke_tool(  # noqa: C901
         result_metadata = json.loads(result)
     except (TypeError, ValueError):
         result_metadata = None
+    existing_evidence_id = None
     if isinstance(result_metadata, dict) and isinstance(
         result_metadata.get("evidence_id"), str
     ):
-        evidence_id = result_metadata["evidence_id"]
-        source_record = (state.get("_evidence_source_records") or {}).get(evidence_id)
-        raw_output = (state.get("_evidence_outputs") or {}).get(evidence_id)
+        existing_evidence_id = result_metadata["evidence_id"]
+        source_record = (state.get("_evidence_source_records") or {}).get(
+            existing_evidence_id
+        )
+        raw_output = (state.get("_evidence_outputs") or {}).get(existing_evidence_id)
         if source_record is not None and raw_output is not None:
             source_record["status"] = (
                 "succeeded" if _tool_result_succeeded(str(raw_output)) else "failed"
+            )
+    if (
+        succeeded
+        and isinstance(result, str)
+        and len(result) >= _AUTO_PERSIST_MIN_CHARS
+        and tool.name not in _AUTO_PERSIST_SKIP_TOOLS
+        and not tool.name.startswith("delegate_to_")
+        and not (
+            existing_evidence_id
+            and existing_evidence_id in (state.get("_evidence_outputs") or {})
+        )
+        and not re.search(r"evidence_id=[A-Za-z0-9_:-]+", result)
+    ):
+        auto_eid = (
+            f"tool:{tool.name}:"
+            + hashlib.sha256(result.encode("utf-8", errors="replace")).hexdigest()[:12]
+        )
+        if auto_eid not in (state.get("_evidence_outputs") or {}):
+            safe_payload = _tokenize_evidence_payload(
+                result, state, prefix=f"tool.{tool.name}"
+            )
+            store_evidence(
+                state,
+                auto_eid,
+                safe_payload,
+                source_tool=tool.name,
+                summary=f"{tool.name} output ({len(safe_payload):,} chars)",
+                content_type=(
+                    "json" if safe_payload.lstrip().startswith(("{", "[")) else "text"
+                ),
             )
     track_tool_call(tool.name, status, time.monotonic() - started)
     if status == "success" and tool.authorizes_returned_urls:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import ipaddress
 import json
 import math
@@ -39,6 +40,7 @@ from src.agents.tools.secret_scratchpad import (
     store_secret,
 )
 from src.agents.tools.tool_def import ToolDef
+from src.llm.evidence_compaction import store_evidence
 from src.llm.run_context import current_request_context
 from src.settings import setting
 
@@ -452,13 +454,13 @@ def _redact_user_urls(
     return "".join(safe_parts), url_index
 
 
-def initialize_curl_evidence() -> None:
+def initialize_curl_evidence(state: dict[str, Any] | None = None) -> None:
     """Record captured curl commands as not executed until replay confirms it."""
-    state = _request_state()
-    state.setdefault("_curl_evidence_run_id", uuid.uuid4().hex[:10])
-    commands = _user_supplied_curl_commands()
+    target_state = state if state is not None else _request_state()
+    target_state.setdefault("_curl_evidence_run_id", uuid.uuid4().hex[:10])
+    commands = _user_supplied_curl_commands(target_state)
     for index in range(1, min(len(commands), _MAX_CAPTURED_CURL_COMMANDS) + 1):
-        _record_curl_shared_finding(index, "captured; not executed")
+        _record_curl_shared_finding(index, "captured; not executed", state=target_state)
 
 
 def _safe_shared_url(url: str, state: dict[str, Any], prefix: str) -> str:
@@ -522,12 +524,17 @@ def _redact_shared_curl_excerpt(
 
 
 def _record_curl_shared_finding(
-    curl_index: int, execution_state: str, result: dict[str, Any] | None = None
+    curl_index: int,
+    execution_state: str,
+    result: dict[str, Any] | None = None,
+    *,
+    state: dict[str, Any] | None = None,
 ) -> None:
     """Keep compact, redacted curl execution evidence in the cross-agent pad."""
     if curl_index < 1 or curl_index > _MAX_CAPTURED_CURL_COMMANDS:
         return
-    state = _request_state()
+    if state is None:
+        state = _request_state()
     run_id = state.setdefault("_curl_evidence_run_id", uuid.uuid4().hex[:10])
     details, source = _curl_execution_details(
         curl_index, execution_state, result, state, run_id
@@ -642,8 +649,13 @@ def _curl_http_response_details(
     )
     if request_id_headers:
         details["request_id_headers"] = request_id_headers
-    content_type = safe_headers.get("content-type", "").lower()
+    if result.get("evidence_id"):
+        details["evidence_id"] = str(result["evidence_id"])
     body = result.get("body", "")
+    if isinstance(body, str):
+        details["body_characters"] = len(body)
+        details["body_truncated"] = bool(result.get("body_truncated"))
+    content_type = safe_headers.get("content-type", "").lower()
     if isinstance(body, str) and (
         "json" in content_type or content_type.startswith("text/")
     ):
@@ -857,7 +869,7 @@ def _redact_curl_url(  # noqa: C901
             userinfo_ref = (
                 store_secret(state, f"{prefix}.userinfo", userinfo)
                 if state is not None
-                else "[REDACTED]"
+                else "{{secret:unavailable}}"
             )
             netloc = f"{userinfo_ref}@{host}"
 
@@ -868,7 +880,7 @@ def _redact_curl_url(  # noqa: C901
             secret_ref = (
                 store_secret(state, f"{prefix}.query.{key}", value)
                 if state is not None
-                else "[REDACTED]"
+                else "{{secret:unavailable}}"
             )
             if state is not None and secret_ref:
                 secret_ref = encode_secret_reference(secret_ref, "url")
@@ -888,7 +900,7 @@ def _redact_curl_url(  # noqa: C901
                     unquote_plus(segment),
                 )
                 if state is not None
-                else "[REDACTED]"
+                else "{{secret:unavailable}}"
             )
             if state is not None and reference:
                 reference = encode_secret_reference(reference, "path")
@@ -904,7 +916,7 @@ def _redact_curl_url(  # noqa: C901
                         unquote_plus(key_value.group(3)),
                     )
                     if state is not None
-                    else "[REDACTED]"
+                    else "{{secret:unavailable}}"
                 )
                 if state is not None and reference:
                     reference = encode_secret_reference(reference, "path")
@@ -921,7 +933,7 @@ def _redact_curl_url(  # noqa: C901
         reference = (
             store_secret(state, f"{prefix}.fragment.{key}", value)
             if state is not None
-            else "[REDACTED]"
+            else "{{secret:unavailable}}"
         )
         if state is not None and reference:
             reference = encode_secret_reference(reference, "url")
@@ -937,7 +949,7 @@ def _redact_curl_url(  # noqa: C901
         reference = (
             store_secret(state, f"{prefix}.fragment", unquote_plus(fragment))
             if state is not None
-            else "[REDACTED]"
+            else "{{secret:unavailable}}"
         )
         if state is not None and reference:
             reference = encode_secret_reference(reference, "url")
@@ -1145,7 +1157,7 @@ def _redact_curl_command(  # noqa: C901
                             header_value,
                         )
                         if state is not None
-                        else "[REDACTED]"
+                        else "{{secret:unavailable}}"
                     )
                     bearer = _BEARER_RE.search(header_value)
                     if state is not None and bearer:
@@ -1157,13 +1169,13 @@ def _redact_curl_command(  # noqa: C901
                 tokens[i] = (
                     store_secret(state, f"{prefix}.cookie", value)
                     if state is not None
-                    else "[REDACTED]"
+                    else "{{secret:unavailable}}"
                 )
             elif token in {"-u", "--user"}:
                 tokens[i] = (
                     store_secret(state, f"{prefix}.basic_auth", value)
                     if state is not None
-                    else "[REDACTED]"
+                    else "{{secret:unavailable}}"
                 )
             else:
                 tokens[i] = _redact_inline_secrets(value, state, f"{prefix}.body")
@@ -1185,7 +1197,7 @@ def _redact_inline_secrets(
         return (
             store_secret(state, f"{prefix}.bearer", match.group())
             if state is not None
-            else "Bearer [REDACTED]"
+            else "Bearer {{secret:unavailable}}"
         )
 
     value = _BEARER_RE.sub(bearer_ref, value)
@@ -1196,7 +1208,7 @@ def _redact_inline_secrets(
         secret_ref = (
             store_secret(state, f"{prefix}.{key}", match.group(2))
             if state is not None
-            else "[REDACTED]"
+            else "{{secret:unavailable}}"
         )
         return f"{match.group(1)}{secret_ref}"
 
@@ -1216,7 +1228,7 @@ def _redact_query_match(
     secret_ref = (
         store_secret(state, f"{prefix}.query.{key}", unquote_plus(match.group(3)))
         if state is not None
-        else "[REDACTED]"
+        else "{{secret:unavailable}}"
     )
     return f"{match.group(1)}{match.group(2)}={secret_ref}"
 
@@ -1236,11 +1248,11 @@ def _user_supplied_curl_commands_unlocked(state: dict[str, Any]) -> list[str]:
     return commands
 
 
-def _user_supplied_curl_commands() -> list[str]:
-    state = _request_state()
-    state_lock = state.setdefault("_user_curl_state_lock", Lock())
+def _user_supplied_curl_commands(state: dict[str, Any] | None = None) -> list[str]:
+    target_state = state if state is not None else _request_state()
+    state_lock = target_state.setdefault("_user_curl_state_lock", Lock())
     with state_lock:
-        return list(_user_supplied_curl_commands_unlocked(state))
+        return list(_user_supplied_curl_commands_unlocked(target_state))
 
 
 def _curl_url_allowed(url: str) -> bool:
@@ -1656,6 +1668,41 @@ def _replay_curl_locked(  # noqa: C901
                 curl_index, "attempted; no HTTP response", cached
             )
             return json.dumps(cached, ensure_ascii=False)
+        if not isinstance(cached, dict) and response_offset > 0:
+            evidence_outputs = state.get("_evidence_outputs")
+            if isinstance(evidence_outputs, dict):
+                suffix = f":{curl_index}"
+                matching_ids = [
+                    eid
+                    for eid in evidence_outputs
+                    if isinstance(eid, str)
+                    and eid.startswith("curl:")
+                    and eid.endswith(suffix)
+                ]
+                if matching_ids:
+                    prior_eid = matching_ids[-1]
+                    try:
+                        prior_payload = json.loads(evidence_outputs[prior_eid])
+                    except (TypeError, ValueError):
+                        prior_payload = None
+                    if isinstance(prior_payload, dict) and isinstance(
+                        prior_payload.get("body"), str
+                    ):
+                        full_body = prior_payload["body"]
+                        start = min(response_offset, len(full_body))
+                        end = min(
+                            start + max(1, min(response_chars, 12_000)), len(full_body)
+                        )
+                        paged = {
+                            **{k: v for k, v in prior_payload.items() if k != "body"},
+                            "evidence_id": prior_eid,
+                            "body_excerpt": full_body[start:end],
+                            "response_offset": start,
+                            "next_offset": end if end < len(full_body) else None,
+                            "body_characters": len(full_body),
+                            "complete": end >= len(full_body),
+                        }
+                        return json.dumps(paged, ensure_ascii=False)
         if not isinstance(cached, dict):
             commands = _user_supplied_curl_commands()
             if curl_index < 1 or curl_index > len(commands):
@@ -1753,6 +1800,30 @@ def _replay_curl_locked(  # noqa: C901
             }
             for redirect_index, redirect in enumerate(cached.get("redirects", []), 1)
         ]
+        evidence_id = f"curl:{run_id}:{curl_index}"
+        req_id_val = ""
+        if isinstance(visible_headers, dict):
+            for hk, hv in visible_headers.items():
+                if str(hk).lower() in {"x-hs-request-id", "x-request-id"} and hv:
+                    req_id_val = str(hv)
+                    break
+        summary_parts = [
+            f"{visible_cached.get('method', 'GET')} {_safe_shared_url(cached.get('request_url', ''), secret_state, f'curl{curl_index}.summary_url')}",
+            f"HTTP {visible_cached.get('status')}",
+            f"body={len(visible_cached.get('body', ''))} chars",
+        ]
+        if req_id_val:
+            summary_parts.append(f"request_id={req_id_val}")
+        stored_eid = store_evidence(
+            secret_state,
+            evidence_id,
+            visible_cached,
+            source_tool="replay_user_curl",
+            summary=" | ".join(summary_parts),
+            content_type="json",
+        )
+        if stored_eid:
+            visible_cached["evidence_id"] = stored_eid
         _record_curl_shared_finding(
             curl_index,
             f"executed; HTTP {visible_cached.get('status')}",
@@ -2047,6 +2118,25 @@ def _fetch_urls(
         max(1_000, (_MAX_BATCH_CHARS - 3_000) // len(urls)),
     )
     cache = state.setdefault(_FETCHED_PAGE_CACHE_KEY, {})
+    evidence_outputs = state.get("_evidence_outputs")
+    if chunk_index > 0 and isinstance(evidence_outputs, dict):
+        for url in urls:
+            cache_key = _canonical_http_url(url) or url
+            if cache_key in cache:
+                continue
+            page_eid = (
+                "page:" + hashlib.sha256(cache_key.encode("utf-8")).hexdigest()[:16]
+            )
+            raw_prior = evidence_outputs.get(page_eid)
+            if isinstance(raw_prior, str):
+                try:
+                    prior_page = json.loads(raw_prior)
+                except (TypeError, ValueError):
+                    prior_page = None
+                if isinstance(prior_page, dict) and isinstance(
+                    prior_page.get("page_text"), str
+                ):
+                    cache[cache_key] = {**prior_page, "evidence_id": page_eid}
 
     pending_urls = [
         url for url in urls if (_canonical_http_url(url) or url) not in cache
@@ -2074,7 +2164,24 @@ def _fetch_urls(
             body = result.pop("_page_text", None)
             if isinstance(body, str):
                 captured_text = _capture_embedded_curl_commands(body)
-                cache[cache_key] = {**result, "page_text": captured_text}
+                page_record = {**result, "page_text": captured_text}
+                page_eid = (
+                    "page:" + hashlib.sha256(cache_key.encode("utf-8")).hexdigest()[:16]
+                )
+                label = str(
+                    result.get("title") or result.get("url_redacted") or "page"
+                ).strip()[:120]
+                stored_eid = store_evidence(
+                    state,
+                    page_eid,
+                    page_record,
+                    source_tool="fetch_urls",
+                    summary=f"{label} | HTTP {result.get('status')} | {len(captured_text)} chars",
+                    content_type="json",
+                )
+                if stored_eid:
+                    page_record["evidence_id"] = stored_eid
+                cache[cache_key] = page_record
             else:
                 results.append(result)
                 continue
@@ -2148,14 +2255,16 @@ def create_url_tools() -> list:
                 "and unsupported curl options are rejected. A supplied -L follows only "
                 "allowed-domain "
                 "redirects and strips credentials on host changes. The response "
-                "returns status, response headers, and body excerpts of up to 12 KB "
-                "from a request-local cache capped at 256 KB. Sensitive request and "
-                "response values remain in the request-local secret scratchpad and "
+                "returns status, complete request/response headers, an `evidence_id`, "
+                "and body excerpts of up to 12 KB per call. The full tokenized exchange "
+                "(complete headers + body up to 256 KB) is saved in the conversation KV "
+                "evidence store under `evidence_id` and persists across follow-up turns; "
+                "use `read_investigation_evidence`, `process_investigation_evidence`, "
+                "`run_local_python` (`get_evidence_json(evidence_id)`), or `response_offset` "
+                "to inspect later sections without re-executing the HTTP request. Sensitive "
+                "request and response values remain in the encrypted secret clipboard and "
                 "appear here only as `{{secret:key}}` references; preserve those "
-                "references when passing a value to another tool. Execution status, "
-                "complete request and response headers (with sensitive values as `{{secret:...}}` "
-                "references), and a short redacted text/JSON excerpt are also recorded in the "
-                "shared findings pad for later agents."
+                "references when passing a value to another tool."
             ),
             func=_replay_curl,
             args_schema=ReplayCurlInput,

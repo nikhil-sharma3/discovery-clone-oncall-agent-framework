@@ -76,19 +76,44 @@ class QueryJobs:
         self._jobs: dict[str, QueryJob] = {}
         self._lock = threading.Lock()
         self._wake = threading.Event()
+        self._stop = threading.Event()
+        self._workers: list[threading.Thread] = []
         self._worker_started = False
+
+    def _open_session(self):
+        session_factory = self._session_factory
+        if session_factory is None:
+            raise RuntimeError("Job persistence requires a configured session_factory.")
+        return session_factory()
 
     def register_handler(self, job_type: str, handler: Callable) -> None:
         self._handlers[job_type] = handler
-        if self._session_factory is not None and not self._worker_started:
+        if (
+            self._session_factory is not None
+            and not self._worker_started
+            and not self._stop.is_set()
+        ):
             self._worker_started = True
             for index in range(self._max_active):
-                threading.Thread(
+                worker = threading.Thread(
                     target=self._worker_loop,
                     name=f"async-jobs-{index + 1}",
                     daemon=True,
-                ).start()
+                )
+                self._workers.append(worker)
+                worker.start()
         self._wake.set()
+
+    def close(self, timeout: float = 2.0) -> None:
+        """Stop background durable-job worker threads cleanly."""
+        self._stop.set()
+        self._wake.set()
+        deadline = time.monotonic() + max(0.0, timeout)
+        for worker in list(self._workers):
+            if worker is threading.current_thread():
+                continue
+            remaining = max(0.0, deadline - time.monotonic())
+            worker.join(timeout=remaining)
 
     def start(
         self,
@@ -117,7 +142,7 @@ class QueryJobs:
     def _persist_start(
         self, job_id, job_type, fingerprint, payload, *, exclusive=False
     ):
-        session = self._session_factory()
+        session = self._open_session()
         try:
             with session.begin():
                 session.execute(select(func.pg_advisory_xact_lock(33954002)))
@@ -248,7 +273,7 @@ class QueryJobs:
 
     def _worker_loop(self):
         retry_delay = 1
-        while True:
+        while not self._stop.is_set():
             try:
                 claimed = self._claim_one()
                 if claimed:
@@ -256,6 +281,8 @@ class QueryJobs:
                     self._run_durable(*claimed)
                     continue
             except Exception:
+                if self._stop.is_set():
+                    break
                 logger.exception("[async_jobs] worker iteration failed")
                 self._wake.wait(timeout=retry_delay)
                 self._wake.clear()
@@ -270,7 +297,7 @@ class QueryJobs:
             return None
         now = datetime.now(timezone.utc)
         owner = str(uuid.uuid4())
-        session = self._session_factory()
+        session = self._open_session()
         try:
             with session.begin():
                 session.execute(select(func.pg_advisory_xact_lock(33954002)))
@@ -337,7 +364,7 @@ class QueryJobs:
                     )
                     or 0
                 )
-                if active >= self._max_active:
+                if not isinstance(active, int) or active >= self._max_active:
                     return None
                 row = session.execute(
                     select(AsyncJobRecord)
@@ -379,7 +406,7 @@ class QueryJobs:
         def heartbeat():
             interval = max(5, self._lease_seconds // 3)
             while not heartbeat_stop.wait(interval):
-                session = self._session_factory()
+                session = self._open_session()
                 try:
                     session.query(AsyncJobRecord).filter_by(
                         job_id=uuid.UUID(job_id), status="running", lease_owner=owner
@@ -440,7 +467,7 @@ class QueryJobs:
 
     def _finish(self, job_id, owner, *, status, result=None, error=None):
         now = datetime.now(timezone.utc)
-        session = self._session_factory()
+        session = self._open_session()
         try:
             with session.begin():
                 row = session.execute(
@@ -515,7 +542,7 @@ class QueryJobs:
 
     def snapshot(self, job_id: str, after: int = 0) -> dict | None:
         if self._session_factory is not None:
-            session = self._session_factory()
+            session = self._open_session()
             try:
                 row = session.get(AsyncJobRecord, uuid.UUID(job_id))
                 if row is None:
@@ -591,7 +618,7 @@ class QueryJobs:
     ) -> None:
         """Persist progress and wait at safe boundaries while paused or aborting."""
         while True:
-            session = self._session_factory()
+            session = self._open_session()
             try:
                 with session.begin():
                     row = session.execute(
@@ -658,7 +685,7 @@ class QueryJobs:
         """Request a safe pause, resume, or abort for a durable job."""
         if action not in {"pause", "resume", "abort"}:
             raise ValueError("action must be pause, resume, or abort")
-        session = self._session_factory()
+        session = self._open_session()
         try:
             with session.begin():
                 row = session.execute(

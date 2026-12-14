@@ -11,9 +11,16 @@ from src.agents.tools.remote_mcp_tools import (
     _contains_open_objects,
     _model_from_json_schema,
 )
+from src.agents.tools.secret_scratchpad import (
+    redact_known_secrets,
+    redact_sensitive_tree,
+    redact_text_secrets,
+)
 from src.agents.tools.tool_def import ToolDef
 from src.integrations.read_only_mcp_client import _canonical_remote_name
 from src.integrations.rovo_mcp_client import RovoMcpClient, RovoResult
+from src.llm.evidence_compaction import store_evidence
+from src.llm.run_context import current_request_context
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +72,7 @@ _COMPACTION_POLICIES = {
 
 _LABELED_LINE_RE = re.compile(r"^([A-Za-z][A-Za-z0-9_-]{0,30}):\s*(.*)$")
 _MCP_CONTENT_REF_RE = re.compile(r"\n\[mcp-content-for-model:[a-f0-9]{24}\]")
+_ROVO_PERSIST_MIN_CHARS = 2_000
 
 
 class SearchAtlassianInput(BaseModel):
@@ -201,12 +209,77 @@ def _compact_labeled_text(raw: str, *, lookup: bool) -> str:
     return f"snippet: {raw[:excerpt_limit].strip()}" if raw.strip() else ""
 
 
+def _tokenize_rovo_payload(raw: str, state: dict, *, source: str) -> str:
+    """Replace sensitive values with {{secret:...}} refs before persisting raw Rovo output."""
+    stripped = raw.lstrip()
+    prefix = f"rovo.{source}"
+    if stripped.startswith(("{", "[")):
+        try:
+            parsed = json.loads(raw)
+        except (TypeError, ValueError):
+            parsed = None
+        if isinstance(parsed, (dict, list)):
+            tokenized = redact_sensitive_tree(parsed, state, prefix)
+            rendered = json.dumps(
+                tokenized, ensure_ascii=False, default=str, separators=(",", ":")
+            )
+            return str(redact_known_secrets(rendered, state))
+    return redact_text_secrets(raw, state, prefix)
+
+
+def _persist_full_rovo_source(
+    source: str, raw: str, compacted: str, *, lookup: bool
+) -> str | None:
+    """Persist full tokenized Atlassian payload in Store 2 whenever shortened or substantial."""
+    context = current_request_context.get(None)
+    if context is None:
+        return None
+    clean_raw = _MCP_CONTENT_REF_RE.sub("", (raw or "")).strip()
+    if not clean_raw:
+        return None
+    shortened = (
+        len(clean_raw) > len(compacted)
+        or "[Item excerpt shortened;" in compacted
+        or "additional search results not shown;" in compacted
+        or "[Atlassian result preview shortened;" in compacted
+    )
+    if not shortened and len(clean_raw) < _ROVO_PERSIST_MIN_CHARS:
+        return None
+    state = context.request_state
+    safe_payload = _tokenize_rovo_payload(clean_raw, state, source=source)
+    rovo_eid = (
+        f"rovo:{source}:"
+        + hashlib.sha256(safe_payload.encode("utf-8", errors="replace")).hexdigest()[
+            :12
+        ]
+    )
+    return store_evidence(
+        state,
+        rovo_eid,
+        safe_payload,
+        source_tool=f"rovo_{source}",
+        summary=(
+            f"Atlassian {source} ({'lookup' if lookup else 'search'}, "
+            f"{len(safe_payload):,} chars)"
+        ),
+        content_type="json" if safe_payload.lstrip().startswith(("{", "[")) else "text",
+    )
+
+
 def _render(result: RovoResult, *, lookup: bool) -> str:
-    parts = [
-        f"[source: {source}]\n{compacted}"
-        for source, raw in result.sources.items()
-        if (compacted := _compact(raw, lookup=lookup))
-    ]
+    parts: list[str] = []
+    for source, raw in result.sources.items():
+        compacted = _compact(raw, lookup=lookup)
+        if not compacted:
+            continue
+        stored_eid = _persist_full_rovo_source(source, raw, compacted, lookup=lookup)
+        section = f"[source: {source}]\n{compacted}"
+        if stored_eid:
+            section += (
+                f"\n[full {source} payload stored as evidence_id={stored_eid}; "
+                "use read_investigation_evidence, process_investigation_evidence, or run_local_python]"
+            )
+        parts.append(section)
     if result.errors:
         parts.append(
             "[source errors]\n"

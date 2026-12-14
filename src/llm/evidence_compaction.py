@@ -6,6 +6,8 @@ import hashlib
 import json
 import math
 import re
+from datetime import datetime, timezone
+from typing import Any
 
 from agents.run_config import ModelInputData
 
@@ -14,6 +16,9 @@ _HISTORY_COMPACTION_THRESHOLD_CHARS = 24_000
 _COMPACTED_OUTPUT_CHARS = 2_400
 _MAX_INLINE_TOOL_RESULT_CHARS = 100_000
 _EVIDENCE_BATCH_CHARS = 20_000
+_MAX_EVIDENCE_ENTRY_CHARS = 2_000_000
+_MAX_PERSISTED_EVIDENCE_ENTRIES = 64
+_MAX_PERSISTED_EVIDENCE_TOTAL_CHARS = 4_000_000
 _RECENT_OUTPUT_COUNT = 4
 _BATCH_MARKER = "[Large result batch; "
 _OLDER_RESULT_MARKER = "[Older result; "
@@ -371,9 +376,181 @@ def _evidence_page(evidence_id: str, output: str, offset: int = 0) -> str:
     )
 
 
-def cache_large_tool_output(state: dict, evidence_id: str, output: str) -> str:
-    """Keep an oversized tool result request-scoped and return its first page."""
-    state.setdefault("_evidence_outputs", {})[evidence_id] = output
+def store_evidence(
+    state: dict[str, Any] | None,
+    evidence_id: str,
+    payload: Any,
+    *,
+    source_tool: str = "",
+    summary: str = "",
+    content_type: str = "json",
+) -> str | None:
+    """Store a complete tokenized artifact in the conversation KV evidence store."""
+    if state is None or not evidence_id:
+        return None
+    if isinstance(payload, str):
+        text = payload
+    else:
+        text = json.dumps(
+            payload, ensure_ascii=False, default=str, separators=(",", ":")
+        )
+    if len(text) > _MAX_EVIDENCE_ENTRY_CHARS:
+        return None
+    outputs = state.setdefault("_evidence_outputs", {})
+    outputs[evidence_id] = text
+    meta = state.setdefault("_evidence_meta", {})
+    meta[evidence_id] = {
+        "source_tool": str(source_tool or "")[:80],
+        "summary": re.sub(r"\s+", " ", str(summary or "")).strip()[:240],
+        "size_chars": len(text),
+        "content_type": str(content_type or "text")[:32],
+        "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+    return evidence_id
+
+
+def export_evidence_store(
+    state: dict[str, Any],
+    *,
+    max_entries: int = _MAX_PERSISTED_EVIDENCE_ENTRIES,
+    max_total_chars: int = _MAX_PERSISTED_EVIDENCE_TOTAL_CHARS,
+) -> dict[str, Any] | None:
+    """Export bounded tokenized KV evidence entries for conversation persistence."""
+    outputs = state.get("_evidence_outputs")
+    if not isinstance(outputs, dict) or not outputs:
+        return None
+    meta_map = state.get("_evidence_meta")
+    if not isinstance(meta_map, dict):
+        meta_map = {}
+
+    # Preserve newest entries first if total size exceeds the persistence budget.
+    ordered_items = list(outputs.items())
+    selected: list[tuple[str, dict[str, Any]]] = []
+    total_chars = 0
+    for evidence_id, raw in reversed(ordered_items):
+        if len(selected) >= max_entries:
+            break
+        if not isinstance(evidence_id, str) or not isinstance(raw, str):
+            continue
+        if evidence_id.startswith("thread-"):
+            continue
+        if not raw or len(raw) > _MAX_EVIDENCE_ENTRY_CHARS:
+            continue
+        if total_chars + len(raw) > max_total_chars:
+            continue
+        raw_meta = meta_map.get(evidence_id)
+        entry_meta = (
+            dict(raw_meta)
+            if isinstance(raw_meta, dict)
+            else {
+                "source_tool": "",
+                "summary": "",
+                "size_chars": len(raw),
+                "content_type": "json"
+                if raw.lstrip().startswith(("{", "["))
+                else "text",
+                "created_at": "",
+            }
+        )
+        entry_meta["size_chars"] = len(raw)
+        selected.append((evidence_id, {"payload": raw, "meta": entry_meta}))
+        total_chars += len(raw)
+
+    if not selected:
+        return None
+    selected.reverse()
+    return {"version": 1, "entries": dict(selected)}
+
+
+def hydrate_evidence_store(
+    state: dict[str, Any], snapshot: dict[str, Any] | None
+) -> int:
+    """Hydrate conversation KV evidence into request_state without clobbering newer entries."""
+    if not isinstance(snapshot, dict):
+        return 0
+    entries = snapshot.get("entries")
+    if not isinstance(entries, dict):
+        return 0
+    outputs = state.setdefault("_evidence_outputs", {})
+    meta_map = state.setdefault("_evidence_meta", {})
+    hydrated = 0
+    for evidence_id, item in entries.items():
+        if not isinstance(evidence_id, str) or not isinstance(item, dict):
+            continue
+        payload = item.get("payload")
+        if not isinstance(payload, str):
+            continue
+        if evidence_id not in outputs:
+            outputs[evidence_id] = payload
+            hydrated += 1
+        meta = item.get("meta")
+        if isinstance(meta, dict) and evidence_id not in meta_map:
+            meta_map[evidence_id] = {
+                **meta,
+                "size_chars": len(payload),
+                "carried_forward": True,
+            }
+    return hydrated
+
+
+def format_evidence_manifest(state: dict[str, Any], *, max_entries: int = 32) -> str:
+    """Render a compact table of contents for cached KV evidence (no raw payloads)."""
+    outputs = state.get("_evidence_outputs")
+    if not isinstance(outputs, dict) or not outputs:
+        return ""
+    meta_map = state.get("_evidence_meta")
+    if not isinstance(meta_map, dict):
+        meta_map = {}
+    items = list(outputs.items())[-max_entries:]
+    lines = [
+        "Available cached evidence artifacts (tokenized originals with `{{secret:...}}` refs; "
+        "pull on demand via `read_investigation_evidence`, `process_investigation_evidence`, or "
+        "`run_local_python` `get_evidence(id)` / `get_evidence_json(id)` instead of re-fetching):"
+    ]
+    for evidence_id, raw in items:
+        if not isinstance(raw, str):
+            continue
+        meta = (
+            meta_map.get(evidence_id)
+            if isinstance(meta_map.get(evidence_id), dict)
+            else {}
+        )
+        source_tool = meta.get("source_tool") or "tool"
+        size_chars = meta.get("size_chars") or len(raw)
+        ctype = meta.get("content_type") or (
+            "json" if raw.lstrip().startswith(("{", "[")) else "text"
+        )
+        summary = meta.get("summary") or ""
+        hist = " [prior turn]" if meta.get("carried_forward") else ""
+        desc = f": {summary}" if summary else ""
+        lines.append(
+            f"- `{evidence_id}` ({source_tool}, {size_chars:,} chars, {ctype}){hist}{desc}"
+        )
+    if len(outputs) > max_entries:
+        lines.append(
+            f"- ... ({len(outputs) - max_entries} earlier artifact(s); call list_evidence_ids() in run_local_python to inspect all)"
+        )
+    return "\n".join(lines)
+
+
+def cache_large_tool_output(
+    state: dict,
+    evidence_id: str,
+    output: str,
+    *,
+    source_tool: str = "",
+    summary: str = "",
+) -> str:
+    """Keep an oversized tool result in the KV evidence store and return its first page."""
+    ctype = "json" if output.lstrip().startswith(("{", "[")) else "text"
+    store_evidence(
+        state,
+        evidence_id,
+        output,
+        source_tool=source_tool,
+        summary=summary,
+        content_type=ctype,
+    )
     return _evidence_page(evidence_id, output)
 
 
@@ -583,6 +760,13 @@ def _compact_model_input(data):  # noqa: C901
         and item.get("type") == "function_call"
         and item.get("call_id")
     }
+    call_names = {
+        item.get("call_id"): str(item.get("name") or "")
+        for item in items
+        if isinstance(item, dict)
+        and item.get("type") == "function_call"
+        and item.get("call_id")
+    }
 
     # Page large outputs immediately, including the newest result, so a large
     # tool response is never passed to the model as one oversized input.
@@ -600,8 +784,17 @@ def _compact_model_input(data):  # noqa: C901
             continue
         cached = cache.get(key)
         if cached is None:
-            cache[key] = output
-            cached = output
+            store_evidence(
+                run.request_state,
+                key,
+                output,
+                source_tool=call_names.get(key, ""),
+                summary="Compacted large tool output",
+                content_type="json"
+                if output.lstrip().startswith(("{", "["))
+                else "text",
+            )
+            cached = cache.setdefault(key, output)
         batch_data = evidence_batches.get(key)
         if batch_data is None:
             batch_data = _record_batches(
@@ -649,6 +842,17 @@ def _compact_model_input(data):  # noqa: C901
         key = item.get("call_id")
         if not key:
             continue
+        if key not in cache:
+            store_evidence(
+                run.request_state,
+                key,
+                output,
+                source_tool=call_names.get(key, ""),
+                summary="Compacted prior tool output",
+                content_type="json"
+                if output.lstrip().startswith(("{", "["))
+                else "text",
+            )
         original = cache.setdefault(key, output)
         batch_data = evidence_batches.get(key)
         if batch_data is None:
@@ -703,6 +907,7 @@ def clear_request_evidence_cache(state: dict) -> None:
     """Release request-local source payload caches when their owning run ends."""
     for key in (
         "_evidence_outputs",
+        "_evidence_meta",
         "_evidence_source_records",
         "_evidence_batches",
         "_evidence_batched_calls",

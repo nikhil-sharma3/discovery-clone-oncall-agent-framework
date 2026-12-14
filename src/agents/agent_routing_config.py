@@ -35,13 +35,15 @@ SHARED_FINDINGS_RULES = (
     "stable IDs when updating an existing item. Write checkable evidence links, not private "
     "chain-of-thought. Unreviewed teammate summaries are leads; inspect their source results "
     "before marking them supported. Updates are immediately visible to every teammate and CORE."
-    " Large tool results can be request-cached: for structured JSON use "
+    " Tool results and curl/page captures are stored in the conversation KV evidence store "
+    "(listed in the cached evidence manifest, including `[prior turn]` artifacts): for structured JSON use "
     "process_investigation_evidence with evidence_id to filter records and project only needed fields; "
     "for unstructured text use read_investigation_evidence with the returned evidence_id and "
-    "next_offset (or next_batch) to retrieve needed content. Continue paging while another page "
-    "exists before making completeness or absence claims; do not "
-    "repeat the provider call solely to retrieve omitted pages. read_shared_findings is also "
-    "paginated; use next_offset when relevant findings may be on later pages."
+    "next_offset (or next_batch) to retrieve needed content; for cross-artifact analysis or comparing "
+    "`{{secret:...}}` references use run_local_python (`get_evidence(id)` / `get_evidence_json(id)`). "
+    "Continue paging while another page exists before making completeness or absence claims; do not "
+    "repeat the provider call solely to retrieve omitted pages or prior-turn artifacts. read_shared_findings "
+    "is also paginated; use next_offset when relevant findings may be on later pages."
 )
 
 LOCAL_SECRET_REFERENCE_RULES = (

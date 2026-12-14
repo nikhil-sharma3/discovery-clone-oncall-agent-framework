@@ -829,11 +829,12 @@ def guidance_from_stats(  # noqa: C901 - renders the compact procedural guide
                 "extract only relevant fields or records locally."
             )
         parts.append(
-            "When the framework compacts structured JSON to an `evidence_id`, use "
+            "When the framework stores or compacts structured JSON to an `evidence_id`, use "
             "`process_investigation_evidence` to filter records and project only needed fields "
-            "locally. For unstructured text or non-JSON cached output, use "
+            "locally, or `run_local_python` (`get_evidence_json(id)` / `get_secret(ref)`) for "
+            "custom analysis. For unstructured text or non-JSON cached output, use "
             "`read_investigation_evidence` to fetch only the needed excerpt or batch. "
-            "`run_python` processes attachments, not this request-local evidence cache."
+            "`run_python` processes raw attachments; use `run_local_python` for the conversation KV evidence store."
         )
     elif collection_sizes:
         parts.append(

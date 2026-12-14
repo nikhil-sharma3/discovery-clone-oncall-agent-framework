@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import atexit
+import hashlib
+import json
 import logging
 import re
 from dataclasses import dataclass, field
@@ -10,6 +12,11 @@ from typing import Any
 from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 
+from src.agents.tools.secret_scratchpad import (
+    redact_known_secrets,
+    redact_sensitive_tree,
+    redact_text_secrets,
+)
 from src.config import RovoMcpConfig
 from src.integrations.read_only_mcp_client import (
     _render_result,
@@ -18,6 +25,7 @@ from src.integrations.read_only_mcp_client import (
 )
 from src.integrations.rovo_mcp_payload import extract_cloud_uuid, extract_text
 from src.llm.async_runner import run_async
+from src.llm.evidence_compaction import store_evidence
 from src.llm.run_context import current_request_context
 from src.services.metrics import call_mcp, mcp_connection
 
@@ -105,10 +113,58 @@ class RovoMcpClient:
         refs = _MCP_CONTENT_REF_RE.findall(text)
         text = _MCP_CONTENT_REF_RE.sub("", text).strip()
         if len(text) > _MAX_DISCOVERED_RESULT_CHARS:
+            evidence_note = ""
+            context = current_request_context.get(None)
+            if context is not None and len(text) <= 2_000_000:
+                state = context.request_state
+                prefix = f"rovo.{server}.{remote_name}"
+                content_type = "text"
+                if text.lstrip().startswith(("{", "[")):
+                    try:
+                        parsed = json.loads(text)
+                    except (TypeError, ValueError):
+                        parsed = None
+                    if isinstance(parsed, (dict, list)):
+                        content_type = "json"
+                        tokenized = redact_sensitive_tree(parsed, state, prefix)
+                        serialized = json.dumps(
+                            tokenized,
+                            ensure_ascii=False,
+                            default=str,
+                            separators=(",", ":"),
+                        )
+                        safe_full = redact_text_secrets(serialized, state, prefix)
+                    else:
+                        safe_full = redact_text_secrets(text, state, prefix)
+                else:
+                    safe_full = redact_text_secrets(text, state, prefix)
+                rovo_eid = (
+                    f"rovo:{server}:"
+                    + hashlib.sha256(
+                        safe_full.encode("utf-8", errors="replace")
+                    ).hexdigest()[:12]
+                )
+                stored_eid = store_evidence(
+                    state,
+                    rovo_eid,
+                    safe_full,
+                    source_tool=f"rovo_{server}_{remote_name}",
+                    summary=(
+                        f"Full Rovo {server} {remote_name} response "
+                        f"({len(safe_full):,} chars)"
+                    ),
+                    content_type=content_type,
+                )
+                if stored_eid:
+                    evidence_note = (
+                        f" Full response stored as evidence_id={stored_eid}; "
+                        "use read_investigation_evidence, process_investigation_evidence, "
+                        "or run_local_python."
+                    )
             return (
                 text[:_MAX_DISCOVERED_RESULT_CHARS]
                 + "\n[Atlassian MCP result shortened at 30000 characters; use focused issue/page reads "
-                "or tool pagination for more.]" + "".join(refs)
+                f"or tool pagination for more.{evidence_note}]" + "".join(refs)
             )
         return text + "".join(refs)
 

@@ -29,6 +29,7 @@ from src.agents.verification_runtime import (
 from src.config import Config
 from src.llm.agent_runtime import run_agent
 from src.llm.agents_provider import build_agent
+from src.llm.evidence_compaction import format_evidence_manifest
 
 logger = logging.getLogger(__name__)
 
@@ -210,6 +211,7 @@ class VerificationAgent:
             and not ctx.request_state.get("_research_budget_exhausted")
             and not (ctx.verifications and ctx.verifications[-1].get("correction_only"))
         )
+        manifest = format_evidence_manifest(ctx.request_state)
         message = build_verification_message(
             query=ctx.query,
             agent_role=ctx.agent_role,
@@ -251,6 +253,7 @@ class VerificationAgent:
             maximum_followups=self._maximum,
             tool_context=(
                 shared_evidence(ctx.tool_calls_log)
+                + (f"\n\n{manifest}" if manifest else "")
                 + "\n\nEvidence checklist:\n"
                 + investigation_summary(ctx.request_state)
             ),

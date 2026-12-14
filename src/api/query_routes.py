@@ -10,7 +10,7 @@ import queue
 import re
 import threading
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -53,7 +53,7 @@ _MAX_FALLBACK_CLIPBOARDS = 200
 
 
 def _ensure_secret_clipboard_column(session_factory) -> None:
-    """Idempotently add secret_clipboard_blob to existing PostgreSQL deployments."""
+    """Idempotently add secret_clipboard_blob and evidence_store_blob to existing PostgreSQL deployments."""
     if session_factory is None:
         return
     try:
@@ -64,12 +64,90 @@ def _ensure_secret_clipboard_column(session_factory) -> None:
                     "ADD COLUMN IF NOT EXISTS secret_clipboard_blob TEXT"
                 )
             )
+            session.execute(
+                text(
+                    "ALTER TABLE playground_conversations "
+                    "ADD COLUMN IF NOT EXISTS evidence_store_blob TEXT"
+                )
+            )
             session.commit()
     except Exception:
         logger.debug(
-            "[playground_conversation] skipped secret_clipboard_blob auto-migration",
+            "[playground_conversation] skipped conversation store column auto-migration",
             exc_info=True,
         )
+
+
+def _load_evidence_store(
+    session_factory,
+    conversation_id: str | None,
+    fallback_store: dict[str, str],
+    fallback_lock: threading.Lock,
+) -> str | None:
+    if not conversation_id:
+        return None
+    if session_factory is not None:
+        try:
+            conv_uuid = uuid.UUID(str(conversation_id))
+            with session_factory() as session:
+                blob = session.execute(
+                    select(PlaygroundConversationRecord.evidence_store_blob).where(
+                        PlaygroundConversationRecord.conversation_id == conv_uuid
+                    )
+                ).scalar_one_or_none()
+                if isinstance(blob, str) and blob:
+                    return blob
+        except Exception:
+            logger.warning(
+                "[playground_conversation] failed to load evidence store conversation_id=%s",
+                conversation_id,
+                exc_info=True,
+            )
+    with fallback_lock:
+        return fallback_store.get(str(conversation_id))
+
+
+def _save_evidence_store(
+    session_factory,
+    conversation_id: str | None,
+    blob: str | None,
+    fallback_store: dict[str, str],
+    fallback_lock: threading.Lock,
+    ttl_seconds: int = 30 * 24 * 60 * 60,
+) -> None:
+    if not conversation_id or not blob:
+        return
+    with fallback_lock:
+        fallback_store[str(conversation_id)] = blob
+        while len(fallback_store) > _MAX_FALLBACK_CLIPBOARDS:
+            fallback_store.pop(next(iter(fallback_store)))
+    if session_factory is not None:
+        try:
+            conv_uuid = uuid.UUID(str(conversation_id))
+            now = datetime.now(timezone.utc)
+            expires_at = now + timedelta(seconds=max(60, int(ttl_seconds)))
+            with session_factory() as session:
+                record = session.get(PlaygroundConversationRecord, conv_uuid)
+                if record is None:
+                    session.add(
+                        PlaygroundConversationRecord(
+                            conversation_id=conv_uuid,
+                            messages=[],
+                            evidence_store_blob=blob,
+                            expires_at=expires_at,
+                        )
+                    )
+                else:
+                    record.evidence_store_blob = blob
+                    record.updated_at = now
+                    record.expires_at = expires_at
+                session.commit()
+        except Exception:
+            logger.warning(
+                "[playground_conversation] failed to persist evidence store conversation_id=%s",
+                conversation_id,
+                exc_info=True,
+            )
 
 
 def _load_secret_clipboard(
@@ -107,6 +185,7 @@ def _save_secret_clipboard(
     blob: str | None,
     fallback_store: dict[str, str],
     fallback_lock: threading.Lock,
+    ttl_seconds: int = 30 * 24 * 60 * 60,
 ) -> None:
     if not conversation_id or not blob:
         return
@@ -117,12 +196,23 @@ def _save_secret_clipboard(
     if session_factory is not None:
         try:
             conv_uuid = uuid.UUID(str(conversation_id))
+            now = datetime.now(timezone.utc)
+            expires_at = now + timedelta(seconds=max(60, int(ttl_seconds)))
             with session_factory() as session:
-                session.execute(
-                    update(PlaygroundConversationRecord)
-                    .where(PlaygroundConversationRecord.conversation_id == conv_uuid)
-                    .values(secret_clipboard_blob=blob)
-                )
+                record = session.get(PlaygroundConversationRecord, conv_uuid)
+                if record is None:
+                    session.add(
+                        PlaygroundConversationRecord(
+                            conversation_id=conv_uuid,
+                            messages=[],
+                            secret_clipboard_blob=blob,
+                            expires_at=expires_at,
+                        )
+                    )
+                else:
+                    record.secret_clipboard_blob = blob
+                    record.updated_at = now
+                    record.expires_at = expires_at
                 session.commit()
         except Exception:
             logger.warning(
@@ -303,6 +393,8 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
     _ensure_secret_clipboard_column(session_factory)
     clipboard_fallback: dict[str, str] = {}
     clipboard_fallback_lock = threading.Lock()
+    evidence_fallback: dict[str, str] = {}
+    evidence_fallback_lock = threading.Lock()
 
     jobs = QueryJobs(
         ttl_seconds=max(1, int(setting("PLAYGROUND_JOB_TTL_SECONDS", "1800"))),
@@ -314,11 +406,12 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
         ),
     )
     app.extensions["core_query_jobs"] = jobs
+    conversation_ttl_seconds = max(
+        60, int(setting("PLAYGROUND_CONVERSATION_TTL_SECONDS", "2592000"))
+    )
     conversations = PlaygroundConversations(
         session_factory=session_factory,
-        ttl_seconds=max(
-            60, int(setting("PLAYGROUND_CONVERSATION_TTL_SECONDS", "2592000"))
-        ),
+        ttl_seconds=conversation_ttl_seconds,
     )
     app.extensions["core_playground_conversations"] = conversations
 
@@ -338,10 +431,20 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
             clipboard_fallback,
             clipboard_fallback_lock,
         )
+        prior_evidence = _load_evidence_store(
+            session_factory,
+            conversation_id,
+            evidence_fallback,
+            evidence_fallback_lock,
+        )
         updated_clipboard: dict[str, str | None] = {"blob": None}
+        updated_evidence: dict[str, str | None] = {"blob": None}
 
         def _capture_clipboard(blob: str | None) -> None:
             updated_clipboard["blob"] = blob
+
+        def _capture_evidence(blob: str | None) -> None:
+            updated_evidence["blob"] = blob
 
         try:
             publish({"type": "checkpoint"})
@@ -354,6 +457,8 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
                 conversation_id=conversation_id,
                 prior_secret_clipboard=prior_clipboard,
                 on_secret_clipboard=_capture_clipboard,
+                prior_evidence_store=prior_evidence,
+                on_evidence_store=_capture_evidence,
             ).to_dict()
             publish({"type": "checkpoint", "stage": "finalizing"})
         except JobAborted:
@@ -394,6 +499,16 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
                 updated_clipboard["blob"],
                 clipboard_fallback,
                 clipboard_fallback_lock,
+                ttl_seconds=conversation_ttl_seconds,
+            )
+        if conversation_id and updated_evidence["blob"]:
+            _save_evidence_store(
+                session_factory,
+                conversation_id,
+                updated_evidence["blob"],
+                evidence_fallback,
+                evidence_fallback_lock,
+                ttl_seconds=conversation_ttl_seconds,
             )
         token_usage = result.get("token_usage") or _EMPTY_TOKEN_USAGE
         try:
@@ -1025,7 +1140,14 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
             clipboard_fallback,
             clipboard_fallback_lock,
         )
+        prior_evidence = _load_evidence_store(
+            session_factory,
+            conversation_id,
+            evidence_fallback,
+            evidence_fallback_lock,
+        )
         updated_clipboard: dict[str, str | None] = {"blob": None}
+        updated_evidence: dict[str, str | None] = {"blob": None}
         logger.debug("[query] received chars=%d", len(question))
 
         try:
@@ -1038,6 +1160,10 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
                 on_secret_clipboard=lambda blob: updated_clipboard.__setitem__(
                     "blob", blob
                 ),
+                prior_evidence_store=prior_evidence,
+                on_evidence_store=lambda blob: updated_evidence.__setitem__(
+                    "blob", blob
+                ),
             ).to_dict()
             if conversation_id and updated_clipboard["blob"]:
                 _save_secret_clipboard(
@@ -1046,6 +1172,16 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
                     updated_clipboard["blob"],
                     clipboard_fallback,
                     clipboard_fallback_lock,
+                    ttl_seconds=conversation_ttl_seconds,
+                )
+            if conversation_id and updated_evidence["blob"]:
+                _save_evidence_store(
+                    session_factory,
+                    conversation_id,
+                    updated_evidence["blob"],
+                    evidence_fallback,
+                    evidence_fallback_lock,
+                    ttl_seconds=conversation_ttl_seconds,
                 )
             query_id = str(uuid.uuid4())
             token_usage = result.get("token_usage") or _EMPTY_TOKEN_USAGE
@@ -1128,7 +1264,14 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
                 clipboard_fallback,
                 clipboard_fallback_lock,
             )
+            prior_evidence = _load_evidence_store(
+                session_factory,
+                conversation_id,
+                evidence_fallback,
+                evidence_fallback_lock,
+            )
             updated_clipboard: dict[str, str | None] = {"blob": None}
+            updated_evidence: dict[str, str | None] = {"blob": None}
             try:
                 result = services.agent.process_query(
                     question,
@@ -1140,6 +1283,10 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
                     on_secret_clipboard=lambda blob: updated_clipboard.__setitem__(
                         "blob", blob
                     ),
+                    prior_evidence_store=prior_evidence,
+                    on_evidence_store=lambda blob: updated_evidence.__setitem__(
+                        "blob", blob
+                    ),
                 ).to_dict()
                 if conversation_id and updated_clipboard["blob"]:
                     _save_secret_clipboard(
@@ -1148,6 +1295,16 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
                         updated_clipboard["blob"],
                         clipboard_fallback,
                         clipboard_fallback_lock,
+                        ttl_seconds=conversation_ttl_seconds,
+                    )
+                if conversation_id and updated_evidence["blob"]:
+                    _save_evidence_store(
+                        session_factory,
+                        conversation_id,
+                        updated_evidence["blob"],
+                        evidence_fallback,
+                        evidence_fallback_lock,
+                        ttl_seconds=conversation_ttl_seconds,
                     )
                 token_usage = result.get("token_usage") or _EMPTY_TOKEN_USAGE
                 try:

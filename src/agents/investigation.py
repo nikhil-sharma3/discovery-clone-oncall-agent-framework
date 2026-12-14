@@ -44,8 +44,6 @@ _NON_EVIDENCE_TOOL_NAMES = {
     "time_to_epoch",
     "resolve_runtime_scope",
     "update_investigation",
-    "read_investigation_evidence",
-    "process_investigation_evidence",
     "read_shared_findings",
     "update_shared_findings",
 }

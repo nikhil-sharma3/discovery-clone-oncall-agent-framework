@@ -9,6 +9,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, model_validator
 
 from src.agents.launchdarkly_projects import SERVICE_PROJECTS
+from src.agents.shared_findings import shared_findings
 from src.agents.tools.tool_def import ToolDef
 from src.llm.run_context import current_request_context
 
@@ -143,6 +144,16 @@ def create_runtime_scope_tools() -> list[ToolDef]:
             .lower()
             .startswith(("error", "tool error", "mcp tool reported an error"))
         ]
+        # Also allow excerpts from persisted KV evidence and carried-forward shared findings
+        # so follow-up turns do not have to re-run Turn-1 discovery just to resolve scope.
+        cached_outputs = state.get("_evidence_outputs")
+        if isinstance(cached_outputs, dict):
+            evidence_sources.extend(
+                raw for raw in cached_outputs.values() if isinstance(raw, str)
+            )
+        for finding in shared_findings(state):
+            if isinstance(finding, dict) and finding.get("finding"):
+                evidence_sources.append(str(finding["finding"]))
         source_pool = [user_source] if basis == "user" else evidence_sources
         normalized_excerpt = _normalize_excerpt(source_excerpt)
         if not normalized_excerpt or not any(

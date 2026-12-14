@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import json
 import logging
 import time
 from collections.abc import Callable
@@ -29,7 +30,11 @@ from src.config import Config
 from src.integrations.mcp_auth import append_authentication_note, authentication_notes
 from src.integrations.read_only_mcp_client import _store_mcp_content
 from src.integrations.repository_sessions import close_repository_session
-from src.llm.evidence_compaction import clear_request_evidence_cache
+from src.llm.evidence_compaction import (
+    clear_request_evidence_cache,
+    export_evidence_store,
+    hydrate_evidence_store,
+)
 from src.llm.progress import ProgressCallback, report_progress
 from src.services.audit.capture import compact_tool_calls
 from src.services.llm.token_tracker import get_token_tracker, token_tracker_scope
@@ -99,6 +104,8 @@ class OrchestratorAgent:
         conversation_id: str | None = None,
         prior_secret_clipboard: str | None = None,
         on_secret_clipboard: Callable[[str | None], None] | None = None,
+        prior_evidence_store: str | None = None,
+        on_evidence_store: Callable[[str | None], None] | None = None,
     ) -> QueryResult:
         """Process a query with an isolated tracker when the caller has none.
 
@@ -119,6 +126,8 @@ class OrchestratorAgent:
                     conversation_id=conversation_id,
                     prior_secret_clipboard=prior_secret_clipboard,
                     on_secret_clipboard=on_secret_clipboard,
+                    prior_evidence_store=prior_evidence_store,
+                    on_evidence_store=on_evidence_store,
                 )
                 return result
             finally:
@@ -161,6 +170,8 @@ class OrchestratorAgent:
         conversation_id: str | None = None,
         prior_secret_clipboard: str | None = None,
         on_secret_clipboard: Callable[[str | None], None] | None = None,
+        prior_evidence_store: str | None = None,
+        on_evidence_store: Callable[[str | None], None] | None = None,
     ) -> QueryResult:
         (
             query,
@@ -259,6 +270,20 @@ class OrchestratorAgent:
                     conversation_id,
                     exc_info=True,
                 )
+        if prior_evidence_store:
+            try:
+                parsed_evidence = (
+                    json.loads(prior_evidence_store)
+                    if isinstance(prior_evidence_store, str)
+                    else prior_evidence_store
+                )
+                hydrate_evidence_store(ctx.request_state, parsed_evidence)
+            except Exception:
+                logger.warning(
+                    "[orchestrator] could not hydrate retained evidence store conversation_id=%s",
+                    conversation_id,
+                    exc_info=True,
+                )
         try:
             return self._run_investigation(
                 ctx, user_statements, prior_findings, attachment_entries
@@ -275,6 +300,23 @@ class OrchestratorAgent:
                 except Exception:
                     logger.warning(
                         "[orchestrator] could not persist encrypted secret clipboard conversation_id=%s",
+                        conversation_id,
+                        exc_info=True,
+                    )
+            if on_evidence_store is not None:
+                try:
+                    evidence_snapshot = export_evidence_store(ctx.request_state)
+                    if evidence_snapshot is not None:
+                        on_evidence_store(
+                            json.dumps(
+                                evidence_snapshot,
+                                ensure_ascii=False,
+                                separators=(",", ":"),
+                            )
+                        )
+                except Exception:
+                    logger.warning(
+                        "[orchestrator] could not persist conversation evidence store conversation_id=%s",
                         conversation_id,
                         exc_info=True,
                     )
@@ -301,7 +343,7 @@ class OrchestratorAgent:
         query = ctx.query
         progress_callback = ctx.progress_callback
         restore_shared_findings(ctx.request_state, prior_findings or [])
-        initialize_curl_evidence()
+        initialize_curl_evidence(ctx.request_state)
         if not attachment_entries and (reply := social_reply(query)):
             ctx.request_state["_short_circuit"] = "social_reply"
             report_progress(progress_callback, "complete", "Reply ready")

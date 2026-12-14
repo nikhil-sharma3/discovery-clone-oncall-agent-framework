@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -21,6 +22,7 @@ from src.agents.tools.secret_scratchpad import (
     store_secret,
 )
 from src.agents.tools.tool_def import ToolDef
+from src.llm.evidence_compaction import store_evidence
 from src.llm.run_context import current_request_context
 
 logger = logging.getLogger(__name__)
@@ -177,7 +179,36 @@ def create_har_analysis_tools() -> list[ToolDef]:
                         ),
                     }
                 )
-        return json.dumps({"files": results}, ensure_ascii=False)
+        payload: dict[str, Any] = {"files": results}
+        rendered = json.dumps(payload, ensure_ascii=False)
+        har_names = ", ".join(
+            str(r.get("filename") or "har") for r in results if isinstance(r, dict)
+        )[:80]
+        total_matches = sum(
+            int(r.get("total_matches") or 0)
+            for r in results
+            if isinstance(r, dict) and "error" not in r
+        )
+        har_eid = (
+            "har:"
+            + hashlib.sha256(rendered.encode("utf-8", errors="replace")).hexdigest()[
+                :16
+            ]
+        )
+        stored_eid = store_evidence(
+            state,
+            har_eid,
+            payload,
+            source_tool="analyze_har_attachments",
+            summary=(
+                f"{har_names} | matches={total_matches} "
+                f"(errors_only={errors_only}, url={url_contains or '*'}, offset={offset})"
+            ),
+            content_type="json",
+        )
+        if stored_eid:
+            payload["evidence_id"] = stored_eid
+        return json.dumps(payload, ensure_ascii=False)
 
     return [
         ToolDef(
@@ -189,8 +220,12 @@ def create_har_analysis_tools() -> list[ToolDef]:
                 "Complete request and response headers are returned, with cookies, "
                 "auth headers, tokens, query secrets, and sensitive body fields stored "
                 "in the local secret clipboard as `{{secret:...}}` references (usable "
-                "locally by run_local_python without exposing raw values). Bodies are "
-                "omitted unless requested and small enough to inspect safely."
+                "locally by run_local_python without exposing raw values). Parsed "
+                "results are also saved in the conversation KV evidence store under "
+                "`evidence_id` so follow-up turns can inspect them via "
+                "read_investigation_evidence, process_investigation_evidence, or "
+                "run_local_python even after the original attachment is no longer attached. "
+                "Bodies are omitted unless requested and small enough to inspect safely."
             ),
             func=analyze_har_attachments,
             args_schema=HarAnalysisInput,

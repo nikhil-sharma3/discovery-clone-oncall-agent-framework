@@ -27,6 +27,7 @@ from src.integrations.read_only_mcp_client import (
     is_read_only_tool_name,
 )
 from src.integrations.repository_diagnostics import repository_diagnostic
+from src.llm.evidence_compaction import store_evidence
 from src.llm.run_context import current_request_context
 from src.services.metrics import call_mcp, mcp_connection
 
@@ -225,7 +226,8 @@ class CoralogixMcpClient:
                 _resolve_linked_resources(self._session, result), self._loop
             ).result(timeout=30)
             return _sanitize_discovered_tool_result(
-                _render_result(result, content_store=content_store)
+                _render_result(result, content_store=content_store),
+                remote_name=remote_name,
             )
         except TimeoutError:
             logger.warning(
@@ -523,25 +525,55 @@ def _store_or_redact(value: Any, state: dict[str, Any] | None, key: str) -> str:
     return "{{secret:unavailable}}"
 
 
-def _sanitize_discovered_tool_result(raw: str) -> str:
+def _sanitize_discovered_tool_result(raw: str, *, remote_name: str = "") -> str:
     if not raw:
         return "(Coralogix MCP tool returned no text content)"
     refs = re.findall(r"\n\[mcp-content-for-model:[a-f0-9]{24}\]", raw)
     raw = re.sub(r"\n\[mcp-content-for-model:[a-f0-9]{24}\]", "", raw).strip()
     state = _request_state()
+    content_type = "text"
     try:
         parsed = json.loads(raw)
     except (TypeError, ValueError):
-        rendered = _safe_excerpt(raw, state=state, prefix="coralogix.discovered")[
-            :_MAX_METRIC_OUTPUT_CHARS
-        ]
+        full = redact_text_secrets(raw, state, "coralogix.discovered")
+        if state is not None:
+            full = str(redact_known_secrets(full, state))
+        rendered = full[:_MAX_METRIC_OUTPUT_CHARS]
+        if len(full) > _MAX_METRIC_OUTPUT_CHARS:
+            rendered += "…[result truncated]"
     else:
+        content_type = "json"
         safe = _sanitize_discovered_value(
-            parsed, state=state, prefix="coralogix.discovered"
+            parsed, state=state, prefix="coralogix.discovered", bounded=True
+        )
+        full = json.dumps(
+            _sanitize_discovered_value(
+                parsed, state=state, prefix="coralogix.discovered", bounded=False
+            ),
+            ensure_ascii=False,
+            default=str,
         )
         rendered = json.dumps(safe, ensure_ascii=False, default=str)
         if len(rendered) > _MAX_METRIC_OUTPUT_CHARS:
             rendered = rendered[:_MAX_METRIC_OUTPUT_CHARS] + "…[result truncated]"
+    if rendered != full and state is not None and len(full) <= 2_000_000:
+        key = (
+            "coralogix-"
+            + hashlib.sha256(full.encode("utf-8", errors="replace")).hexdigest()[:24]
+        )
+        stored_eid = store_evidence(
+            state,
+            key,
+            full,
+            source_tool=remote_name or "coralogix_discovered",
+            summary=f"Full Coralogix {remote_name or 'MCP'} response ({len(full):,} chars)",
+            content_type=content_type,
+        )
+        if stored_eid:
+            rendered += (
+                f"\n[Full Coralogix result stored as evidence_id={stored_eid}; "
+                "use read_investigation_evidence, process_investigation_evidence, or run_local_python]"
+            )
     return rendered + "".join(refs)
 
 
@@ -551,6 +583,7 @@ def _sanitize_discovered_value(
     *,
     state: dict[str, Any] | None = None,
     prefix: str = "coralogix.discovered",
+    bounded: bool = True,
 ) -> Any:
     if field_name and _is_sensitive_field(field_name):
         if isinstance(value, (dict, list)):
@@ -559,22 +592,31 @@ def _sanitize_discovered_value(
         return _store_or_redact(value, state, f"{prefix}.{field_name}")
     if isinstance(value, dict):
         result = {}
-        for key, item in list(value.items())[:100]:
+        items_iter = list(value.items())[:100] if bounded else value.items()
+        for key, item in items_iter:
             name = str(key)
             result[name] = _sanitize_discovered_value(
-                item, name, state=state, prefix=f"{prefix}.{name}"
+                item, name, state=state, prefix=f"{prefix}.{name}", bounded=bounded
             )
         return result
     if isinstance(value, list):
+        slice_items = value[:50] if bounded else value
         items = [
-            _sanitize_discovered_value(item, state=state, prefix=f"{prefix}.{idx}")
-            for idx, item in enumerate(value[:50])
+            _sanitize_discovered_value(
+                item, state=state, prefix=f"{prefix}.{idx}", bounded=bounded
+            )
+            for idx, item in enumerate(slice_items)
         ]
-        if len(value) > 50:
+        if bounded and len(value) > 50:
             items.append(f"[{len(value) - 50} additional items omitted]")
         return items
     if isinstance(value, str):
-        return _safe_excerpt(value, state=state, prefix=prefix)
+        if bounded:
+            return _safe_excerpt(value, state=state, prefix=prefix)
+        cleaned = redact_text_secrets(value, state, prefix)
+        if state is not None:
+            cleaned = str(redact_known_secrets(cleaned, state))
+        return cleaned
     return value
 
 
@@ -645,7 +687,14 @@ def _summarize_metric_evidence(raw_result: str) -> str:
         run = current_request_context.get(None)
         if run is not None and len(raw_result) <= 2_000_000 and len(full) <= 2_000_000:
             key = "metric-" + hashlib.sha256(full.encode()).hexdigest()[:24]
-            run.request_state.setdefault("_evidence_outputs", {})[key] = full
+            store_evidence(
+                run.request_state,
+                key,
+                full,
+                source_tool="coralogix_promql",
+                summary="Full Coralogix PromQL metric response",
+                content_type="json" if full.lstrip().startswith(("{", "[")) else "text",
+            )
             preview += (
                 f"\n[Metric preview shortened; full evidence_id={key}. Use read_investigation_evidence; "
                 "do not calculate full-period totals from this preview.]"
@@ -1009,7 +1058,18 @@ def _store_full_log_evidence(
         return None
     prefix = "trace-" if global_trace else "coralogix-"
     key = prefix + hashlib.sha256(full_json.encode()).hexdigest()[:24]
-    run.request_state.setdefault("_evidence_outputs", {})[key] = full_json
+    services = sorted(
+        {str(r.get("service") or "") for r in structured_records if r.get("service")}
+    )[:4]
+    svc_text = f" ({', '.join(services)})" if services else ""
+    store_evidence(
+        run.request_state,
+        key,
+        full_json,
+        source_tool="coralogix_trace_logs" if global_trace else "coralogix_logs",
+        summary=f"{len(structured_records)} {'trace' if global_trace else 'log'} records{svc_text}",
+        content_type="json",
+    )
     return key
 
 
@@ -1270,7 +1330,35 @@ def _summarize_plain_text(
     if len(parts) == 1:
         return "Log response was unreadable; no diagnostic fields extracted."
     heading = "Exact trace evidence: " if global_trace else "Coralogix log evidence: "
-    return (heading + "; ".join(parts))[:_MAX_SUMMARY_CHARS]
+    rendered = (heading + "; ".join(parts))[:_MAX_SUMMARY_CHARS]
+    if (
+        len(stripped) > _MAX_TRACE_EVIDENCE_MESSAGE_CHARS
+        and state is not None
+        and len(stripped) <= 2_000_000
+    ):
+        full_safe = redact_text_secrets(stripped, state, "coralogix.plain")
+        full_safe = str(redact_known_secrets(full_safe, state))
+        prefix_id = "trace-" if global_trace else "coralogix-"
+        key = (
+            prefix_id
+            + hashlib.sha256(full_safe.encode("utf-8", errors="replace")).hexdigest()[
+                :24
+            ]
+        )
+        stored_eid = store_evidence(
+            state,
+            key,
+            full_safe,
+            source_tool="coralogix_trace_logs" if global_trace else "coralogix_logs",
+            summary=f"Full Coralogix plain-text {'trace' if global_trace else 'log'} response ({len(full_safe):,} chars)",
+            content_type="text",
+        )
+        if stored_eid:
+            rendered += (
+                f"\n[Full plain-text log response saved under evidence_id={stored_eid}; "
+                "use read_investigation_evidence or run_local_python]"
+            )
+    return rendered
 
 
 def _resolve_window(

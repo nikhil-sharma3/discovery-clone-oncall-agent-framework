@@ -116,7 +116,13 @@ class ToolDef:
                     "is available to page it. Narrow the query and retry."
                 )
             evidence_id = f"tool-output-{uuid.uuid4().hex}"
-            page = cache_large_tool_output(context.request_state, evidence_id, result)
+            page = cache_large_tool_output(
+                context.request_state,
+                evidence_id,
+                result,
+                source_tool=self.name,
+                summary=f"{self.name} large output ({char_count:,} chars)",
+            )
             remember_cached_source(evidence_id)
             return page
         if context is not None:
