@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from typing import Any
 
 from src.agents.tools.knowledge_prompts import AGENTIC_PICKER_PROMPT
@@ -9,8 +10,70 @@ from src.agents.tools.knowledge_prompts import AGENTIC_PICKER_PROMPT
 logger = logging.getLogger(__name__)
 
 _MAX_CANDIDATES = 100
-_SUMMARY_CHARS = 400
+_SUMMARY_CHARS = 650
 _FULL_CONTENT_CHARS = 4_000
+
+
+_SYNTHETIC_WRAPPER_RES = (
+    re.compile(
+        r"^\s*Write a clear Slack reply in plain, direct language\..*?Use Slack mrkdwn, not tables\.\s*",
+        re.DOTALL,
+    ),
+    re.compile(
+        r"^\s*Current time:\s*\S+\.\s*Use this as the reference for relative time calculations.*?current evidence\.\s*",
+        re.DOTALL,
+    ),
+    re.compile(
+        r"^\s*You are continuing a (?:thread|Playground) conversation\..*?(?:Recheck source references for missing details\.|instruction for this turn\.)\s*",
+        re.DOTALL,
+    ),
+)
+
+
+def _compact_picker_queries(queries: list[str]) -> list[str]:
+    """Strip internal serialized state JSON and prompt wrappers while keeping all human text."""
+    cleaned: list[str] = []
+    for query in queries:
+        text = str(query or "")
+        for pattern in _SYNTHETIC_WRAPPER_RES:
+            text = pattern.sub("", text)
+        before, marker, rest = text.partition("## Compacted prior context")
+        if marker:
+            rest, _, _ = rest.partition("Latest structured investigation note")
+            rest, _, _ = rest.partition("[latest investigation findings")
+            parts: list[str] = []
+            if before.strip():
+                parts.append(before.strip())
+            orig_m = re.search(
+                r"Original request:\s*(.+?)(?=\n(?:Most recent prior clarification:|Latest response:)|$)",
+                rest,
+                re.DOTALL,
+            )
+            if orig_m:
+                parts.append(
+                    "Original request: " + " ".join(orig_m.group(1).split())[:800]
+                )
+            clar_m = re.search(
+                r"Most recent prior clarification:\s*(.+?)(?=\nLatest response:|$)",
+                rest,
+                re.DOTALL,
+            )
+            if clar_m:
+                parts.append(
+                    "Clarification: " + " ".join(clar_m.group(1).split())[:600]
+                )
+            resp_m = re.search(r"Latest response:\s*(.+)$", rest, re.DOTALL)
+            if resp_m:
+                plain_resp = resp_m.group(1).replace("|", " ")
+                plain_resp = " ".join(plain_resp.split())[:1_000]
+                if plain_resp:
+                    parts.append("Prior answer summary: " + plain_resp)
+            text = "\n".join(parts)
+        text, _, _ = text.partition("[latest investigation findings")
+        normalized = " ".join(text.split())[:4_000]
+        if normalized and normalized not in cleaned:
+            cleaned.append(normalized)
+    return cleaned or [str(q)[:1_000] for q in queries if str(q).strip()][:3]
 
 
 def _render_learning(
@@ -97,6 +160,7 @@ def search_vector(
     limit: int,
     db_key: str | None,
 ) -> str:
+    queries = _compact_picker_queries(queries)
     candidate_limit = min(_MAX_CANDIDATES, max(50, limit * 10))
     matches: dict[str, dict] = {}
     for query in queries:
@@ -146,6 +210,7 @@ def search_agentic(  # noqa: C901 - coordinates broad retrieval, reranking, and 
     *,
     picker_model_id: str,
 ) -> str:
+    queries = _compact_picker_queries(queries)
     candidate_limit = min(_MAX_CANDIDATES, max(50, limit * 10))
     by_id: dict[str, dict] = {}
     for query in queries:

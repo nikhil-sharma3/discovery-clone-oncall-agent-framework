@@ -19,12 +19,18 @@ class HarnessScopeInput(BaseModel):
     org_id: str = Field(
         default="",
         max_length=128,
-        description="Required Harness organization identifier.",
+        description=(
+            "Required exact case-sensitive Harness organization identifier "
+            "(YAML `orgIdentifier`, not a Git directory name)."
+        ),
     )
     project_id: str = Field(
         default="",
         max_length=128,
-        description="Required Harness project identifier.",
+        description=(
+            "Required exact case-sensitive Harness project identifier "
+            "(YAML `projectIdentifier`, e.g. `bff`, not a Git folder name like `Projects/BFF`)."
+        ),
     )
     account_id: str = Field(
         default="",
@@ -211,7 +217,8 @@ def create_harness_api_tools(  # noqa: C901
                 "pagination reports the fetched page range, returnedCount, and nextPage; check pagination.complete and "
                 "continue with the returned nextPage and pageSize when false. Leave statuses empty for deployment history "
                 "so failed, expired, "
-                "and rolled-back executions remain included. Provide exact org_id and project_id; "
+                "and rolled-back executions remain included. Provide exact case-sensitive org_id and project_id "
+                "from Harness YAML (`orgIdentifier`/`projectIdentifier`, e.g. `bff`, not Git folder names like `Projects/BFF`); "
                 "account_id is normally derived from the PAT. "
                 "This is a read-only query; it cannot execute, rerun, retry, approve, abort, or modify pipelines."
             ),
@@ -223,8 +230,9 @@ def create_harness_api_tools(  # noqa: C901
             name="local_harness_get_execution_details",
             description=(
                 "Read one Harness planExecutionId directly with HARNESS_API_KEY, independent of Harness MCP. "
-                "Returns compact execution metadata and stage outcomes from the execution graph. Provide exact org_id, "
-                "project_id, and execution_id; account_id is normally derived from the PAT. Sensitive fields, "
+                "Returns compact execution metadata and stage outcomes from the execution graph. Provide exact "
+                "case-sensitive org_id, project_id (from YAML `orgIdentifier`/`projectIdentifier`), and execution_id; "
+                "account_id is normally derived from the PAT. Sensitive fields, "
                 "inputs, scripts, YAML, and logs are omitted. This is read-only and cannot mutate pipeline state."
             ),
             func=read_execution_details,

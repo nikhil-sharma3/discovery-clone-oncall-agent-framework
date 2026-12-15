@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import logging
@@ -55,8 +56,9 @@ _PYTHON_PACKAGE_SPEC_RE = re.compile(
     r"(?:\[[A-Za-z0-9,._-]{1,64}\])?"
     r"(?:(?:==|!=|>=|<=|~=|===|>|<)[A-Za-z0-9._*+-]{1,32})?$"
 )
+_FENCED_JSON_RE = re.compile(r"```(?:json)?\s*([\s\S]*?)```", re.IGNORECASE)
 _PYTHON_HARNESS_CODE = r"""
-import json, re, sys
+import ast, json, re, sys
 from urllib.parse import quote, quote_plus
 
 _payload = json.loads(sys.stdin.read())
@@ -65,6 +67,7 @@ _EVIDENCE = _payload.get("evidence") or {}
 SHARED_FINDINGS = _payload.get("shared_findings") or []
 _USER_CODE = _payload.get("code") or ""
 _SECRET_REF_RE = re.compile(r"\{\{secret:([A-Za-z0-9_.-]+)(\|(url|path))?\}\}")
+_FENCED_JSON_RE = re.compile(r"```(?:json)?\s*([\s\S]*?)```", re.IGNORECASE)
 
 
 def list_secret_keys():
@@ -108,18 +111,82 @@ def get_evidence(evidence_id):
     return _EVIDENCE.get(str(evidence_id))
 
 
+def _parse_json_candidate(text):
+    # 1. Direct JSON (with one unwrap pass for double-encoded JSON strings)
+    try:
+        parsed = json.loads(text)
+        if isinstance(parsed, str):
+            inner = parsed.strip()
+            if inner.startswith(("{", "[")):
+                try:
+                    return True, json.loads(inner)
+                except (TypeError, ValueError):
+                    pass
+        return True, parsed
+    except (TypeError, ValueError):
+        pass
+
+    # 2. Markdown code fences (```json ... ```)
+    for match in _FENCED_JSON_RE.finditer(text):
+        block = match.group(1).strip()
+        if not block:
+            continue
+        try:
+            return True, json.loads(block)
+        except (TypeError, ValueError):
+            pass
+
+    # 3. Scan for embedded JSON objects/arrays (handles text prefixes like
+    #    "Filtered 16 Deployment in hs-core\n{...}", trailing notes, and NDJSON)
+    decoder = json.JSONDecoder()
+    values = []
+    cursor = 0
+    length = len(text)
+    while cursor < length:
+        next_obj = text.find("{", cursor)
+        next_arr = text.find("[", cursor)
+        starts = [idx for idx in (next_obj, next_arr) if idx >= 0]
+        if not starts:
+            break
+        start = min(starts)
+        try:
+            val, end = decoder.raw_decode(text, start)
+        except ValueError:
+            cursor = start + 1
+            continue
+        values.append(val)
+        cursor = end
+    if len(values) == 1:
+        return True, values[0]
+    if len(values) > 1:
+        return True, values
+
+    # 4. Python literal dict/list outputs (e.g. "{'input': ..., 'epoch': ...}")
+    stripped = text.strip()
+    if stripped.startswith(("{", "[")):
+        try:
+            lit = ast.literal_eval(stripped)
+            if isinstance(lit, (dict, list)):
+                return True, lit
+        except (SyntaxError, ValueError):
+            pass
+    return False, None
+
+
 def get_evidence_json(evidence_id):
     raw = _EVIDENCE.get(str(evidence_id))
     if raw is None:
         return None
-    try:
-        return json.loads(raw)
-    except (TypeError, ValueError):
-        stripped = raw.lstrip()
-        if stripped.startswith(("{", "[")):
-            parsed, _ = json.JSONDecoder().raw_decode(stripped)
-            return parsed
-        raise
+    if not isinstance(raw, str):
+        return raw
+    ok, parsed = _parse_json_candidate(raw)
+    if ok:
+        return parsed
+    preview = raw.strip().replace("\n", "\\n")[:200]
+    raise ValueError(
+        f"Evidence {evidence_id!r} could not be parsed as JSON; use get_evidence({evidence_id!r}) "
+        f"to inspect raw text. Preview: {preview!r}"
+    )
 
 
 _exec_globals = {
@@ -135,6 +202,66 @@ _exec_globals = {
 }
 exec(compile(_USER_CODE, "<local_analysis>", "exec"), _exec_globals)
 """
+
+
+def _extract_json_document(raw: object) -> tuple[bool, object]:
+    """Parse plain JSON, double-encoded JSON, fenced JSON, text-prefixed JSON, NDJSON, or Python literals."""
+    if not isinstance(raw, str):
+        return False, None
+    try:
+        parsed = json.loads(raw)
+        if isinstance(parsed, str):
+            inner = parsed.strip()
+            if inner.startswith(("{", "[")):
+                try:
+                    return True, json.loads(inner)
+                except (TypeError, ValueError):
+                    pass
+        return True, parsed
+    except (TypeError, ValueError):
+        pass
+
+    for match in _FENCED_JSON_RE.finditer(raw):
+        block = match.group(1).strip()
+        if not block:
+            continue
+        try:
+            return True, json.loads(block)
+        except (TypeError, ValueError):
+            pass
+
+    decoder = json.JSONDecoder()
+    values: list[object] = []
+    cursor = 0
+    length = len(raw)
+    while cursor < length:
+        next_obj = raw.find("{", cursor)
+        next_arr = raw.find("[", cursor)
+        starts = [idx for idx in (next_obj, next_arr) if idx >= 0]
+        if not starts:
+            break
+        start = min(starts)
+        try:
+            val, end = decoder.raw_decode(raw, start)
+        except ValueError:
+            cursor = start + 1
+            continue
+        values.append(val)
+        cursor = end
+    if len(values) == 1:
+        return True, values[0]
+    if len(values) > 1:
+        return True, values
+
+    stripped = raw.strip()
+    if stripped.startswith(("{", "[")):
+        try:
+            lit = ast.literal_eval(stripped)
+            if isinstance(lit, (dict, list)):
+                return True, lit
+        except (SyntaxError, ValueError):
+            pass
+    return False, None
 
 
 def _ensure_python_packages(packages: list[str]) -> tuple[str | None, str | None]:
@@ -345,17 +472,9 @@ def _process_cached_evidence(  # noqa: C901 - validates and processes bounded JS
     raw = state.get("_evidence_outputs", {}).get(evidence_id)
     if raw is None:
         return "Error: unknown evidence_id; use an ID from an older-result excerpt."
-    try:
-        document = json.loads(raw)
-    except (TypeError, json.JSONDecodeError):
-        stripped = raw.lstrip() if isinstance(raw, str) else ""
-        if stripped.startswith(("{", "[")):
-            try:
-                document, _ = json.JSONDecoder().raw_decode(stripped)
-            except (TypeError, json.JSONDecodeError):
-                return "Error: cached evidence is not a single JSON value; use read_investigation_evidence."
-        else:
-            return "Error: cached evidence is not a single JSON value; use read_investigation_evidence."
+    ok, document = _extract_json_document(raw)
+    if not ok:
+        return "Error: cached evidence is not parseable JSON; use read_investigation_evidence or run_local_python."
 
     if collection_path:
         found, records = _path_value(document, collection_path)
@@ -829,59 +948,86 @@ def completion_gap(ctx) -> dict | None:
     return None
 
 
+def _carried_forward_evidence_tools(state: dict) -> set[str]:
+    """Tool names already verified on carried-forward shared findings from earlier turns."""
+    tools: set[str] = set()
+    for item in shared_findings(state):
+        if not isinstance(item, dict):
+            continue
+        if item.get("carried_forward") or item.get("status") == "supported":
+            for name in item.get("evidence_tools", []) or []:
+                if (
+                    isinstance(name, str)
+                    and name
+                    and name not in _NON_EVIDENCE_TOOL_NAMES
+                ):
+                    tools.add(name)
+    return tools
+
+
 def create_investigation_tools() -> list[ToolDef]:  # noqa: C901 - builds related evidence tools
     def update(question_type, checks):
         run = current_request_context.get()
-        names = successful_evidence_tool_names(run.tool_calls_log)
+        current_names = successful_evidence_tool_names(run.tool_calls_log)
+        prior_names = _carried_forward_evidence_tools(run.request_state)
+        names = current_names | prior_names
         available = set(run.request_state.get("_available_tool_names", []))
         failed = {call.get("tool") for call in run.tool_calls_log if failed_call(call)}
         ids = [item["id"] for item in checks]
         if len(ids) != len(set(ids)):
             return "Error: check IDs must be unique."
-        for item in checks:
+
+        accepted_checks: list[dict] = []
+        deferred_notes: list[str] = []
+        for raw_item in checks:
+            item = dict(raw_item)
             numbers = item.get("evidence_call_numbers", [])
             if any(n < 1 or n > len(run.tool_calls_log) for n in numbers):
-                return "Error: cite only call numbers present in this investigation."
+                item["evidence_call_numbers"] = [
+                    n for n in numbers if 1 <= n <= len(run.tool_calls_log)
+                ]
+                numbers = item["evidence_call_numbers"]
             if numbers and item["status"] == "checked":
                 cited = [run.tool_calls_log[n - 1] for n in numbers]
-                if len(successful_calls(cited)) != len(cited) or set(
+                cited_ok = successful_evidence_tool_names(cited)
+                if len(successful_calls(cited)) != len(cited) or not set(
                     item["evidence_tools"]
-                ) != successful_evidence_tool_names(cited):
-                    return "Error: cited calls must support the listed evidence tools."
-            if item["status"] == "checked" and any(
-                name.casefold() in {"user", "user_request"}
-                for name in item["evidence_tools"]
-            ):
-                return (
-                    f"Error: checked item {item['id']} cannot cite the user as a tool. "
-                    "Treat user-provided scope as an input; cite only successful tools "
-                    "for source-backed findings."
+                ).issubset(cited_ok | prior_names):
+                    item["evidence_call_numbers"] = [
+                        n for n in numbers if not failed_call(run.tool_calls_log[n - 1])
+                    ]
+            if item["status"] == "checked":
+                cleaned_tools = [
+                    name
+                    for name in item.get("evidence_tools", [])
+                    if name.casefold() not in {"user", "user_request"} and name in names
+                ]
+                invalid_evidence = sorted(
+                    set(item.get("evidence_tools", [])) - set(cleaned_tools)
                 )
-            invalid_evidence = sorted(set(item["evidence_tools"]) - names)
-            if item["status"] == "checked" and (
-                not item["evidence_tools"] or invalid_evidence
-            ):
-                successful_names = ", ".join(sorted(names)) or "none yet"
-                if invalid_evidence:
-                    return (
-                        f"Error: check {item['id']} is not recorded yet; these citations have no "
-                        f"successful source result: {', '.join(invalid_evidence)}. "
-                        f"Successful evidence tools available now: {successful_names}. "
-                        "Keep the check open or cite only successful reads; retry the source "
-                        "if the missing evidence is still needed."
-                    )
-                return (
-                    f"Error: check {item['id']} is not recorded yet; checked findings need at least "
-                    "one successful source tool. Keep it open until a source read succeeds."
-                )
+                if cleaned_tools:
+                    item["evidence_tools"] = cleaned_tools
+                else:
+                    # Keep this single check open without rejecting the rest of the batch.
+                    item["status"] = "open"
+                    item["outcome"] = None
+                    successful_names = ", ".join(sorted(names)) or "none yet"
+                    if invalid_evidence:
+                        deferred_notes.append(
+                            f"{item['id']} kept open (unverified citations: {', '.join(invalid_evidence)}; "
+                            f"available: {successful_names})"
+                        )
+                    else:
+                        deferred_notes.append(
+                            f"{item['id']} kept open (needs at least one successful source tool)"
+                        )
             if (
                 item["status"] in {"blocked", "needs_clarification"}
                 and not item["finding"]
             ):
-                return (
-                    "Error: explain the specific access/source "
-                    "blocker or the clarification needed. An "
-                    "unattempted source is not unavailable."
+                item["status"] = "open"
+                deferred_notes.append(
+                    f"{item['id']} kept open (missing blocker/clarification explanation)"
                 )
             capability = item.get("missing_capability")
             if capability and item["status"] == "blocked":
@@ -891,24 +1037,23 @@ def create_investigation_tools() -> list[ToolDef]:  # noqa: C901 - builds relate
                     if name.startswith(CAPABILITY_PREFIXES[capability])
                 )
                 if matches:
-                    return (
-                        f"Error: {capability} is available through {matches}. "
-                        "Attempt the relevant reader; do not repeat a missing-tool claim."
+                    item["status"] = "open"
+                    deferred_notes.append(
+                        f"{item['id']} kept open ({capability} is available via {matches})"
                     )
-                continue
-            if item["status"] == "blocked" and (
+            elif item["status"] == "blocked" and (
                 not item["evidence_tools"]
                 or not any(
                     name in failed or name not in available
                     for name in item["evidence_tools"]
                 )
             ):
-                return (
-                    "Error: a source blocker must identify a "
-                    "failed tool or a tool absent from the "
-                    "available catalog. An unattempted available "
-                    "tool is not blocked."
+                item["status"] = "open"
+                deferred_notes.append(
+                    f"{item['id']} kept open (blocker must cite a failed or unavailable tool)"
                 )
+            accepted_checks.append(item)
+
         role = (
             run.active_agents[-1]
             if run.active_agents
@@ -916,7 +1061,7 @@ def create_investigation_tools() -> list[ToolDef]:  # noqa: C901 - builds relate
         )
         ledger = run.request_state.setdefault("_investigations", {})
         previous = {item["id"]: item for item in ledger.get(role, {}).get("checks", [])}
-        previous.update({item["id"]: item for item in checks})
+        previous.update({item["id"]: item for item in accepted_checks})
         if len(previous) > 16:
             return (
                 "Error: keep at most sixteen material checks per agent; update "
@@ -926,27 +1071,39 @@ def create_investigation_tools() -> list[ToolDef]:  # noqa: C901 - builds relate
             "question_type": question_type,
             "checks": list(previous.values()),
         }
-        return json.dumps(
-            {
-                "updated_checks": [item["id"] for item in checks],
-                "total_checks": len(previous),
-                "question_type": question_type,
-            },
-            ensure_ascii=False,
-        )
+        payload: dict[str, object] = {
+            "updated_checks": [item["id"] for item in accepted_checks],
+            "checked_count": sum(
+                1 for item in accepted_checks if item["status"] == "checked"
+            ),
+            "total_checks": len(previous),
+            "question_type": question_type,
+        }
+        if deferred_notes:
+            payload["notes"] = deferred_notes
+        return json.dumps(payload, ensure_ascii=False)
 
     def update_shared(findings):
         run = current_request_context.get()
-        successful = successful_evidence_tool_names(run.tool_calls_log)
+        successful = successful_evidence_tool_names(
+            run.tool_calls_log
+        ) | _carried_forward_evidence_tools(run.request_state)
         validated = [SharedFindingInput.model_validate(finding) for finding in findings]
-        # Formatting a timestamp is ancillary to the source that reported it.
-        # Never accept a conversion on its own or erase a failed/missing source read.
+        # Ancillary formatting and scoping tools are not primary evidence on their own,
+        # but when cited alongside real successful evidence tools, strip them cleanly
+        # rather than rejecting the whole finding update.
+        _ANCILLARY_TOOLS = {
+            "epoch_to_time",
+            "time_to_epoch",
+            "get_current_time",
+            "resolve_runtime_scope",
+        }
         for finding in validated:
             if successful.intersection(finding.evidence_tools):
                 finding.evidence_tools = [
                     name
                     for name in finding.evidence_tools
-                    if name not in {"epoch_to_time", "time_to_epoch"}
+                    if name not in _ANCILLARY_TOOLS
                 ]
         identifiers = [finding.id for finding in validated]
         if len(identifiers) != len(set(identifiers)):

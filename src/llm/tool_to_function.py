@@ -116,7 +116,9 @@ def to_function_tool(  # noqa: C901
         if tool.name in request_state.get("_mcp_blocked_tools", set()):
             return False
         provider = mcp_provider_for_tool(tool.name)
-        if provider in request_state.get("_mcp_blocked_providers", set()):
+        if not tool.name.startswith("local_") and provider in request_state.get(
+            "_mcp_blocked_providers", set()
+        ):
             return False
         selection = request_state.get("_mcp_tool_selection", {})
         selected_names = selection.get(tool_selection_scope)

@@ -1,7 +1,7 @@
 import json
 import unittest
 from types import SimpleNamespace
-from typing import get_args
+from typing import cast, get_args
 from unittest.mock import Mock, patch
 
 from pydantic import ValidationError
@@ -10,6 +10,7 @@ from src.agents.agent_context import AgentRole
 from src.agents.agent_team import AGENT_ROLES, AgentTeam
 from src.agents.investigation import create_investigation_tools
 from src.agents.tools.github_actions_tools import create_github_actions_tools
+from src.agents.tools.tool_def import ToolDef
 from src.integrations.github_actions_read_client import GitHubActionsReadClient
 from src.llm.run_context import AgentRunContext, current_request_context
 
@@ -116,7 +117,7 @@ class ActionsReaderTests(unittest.TestCase):
 
     def test_actions_schema_is_deferred_for_explicit_activation(self):
         team = AgentTeam.__new__(AgentTeam)
-        tools = [SimpleNamespace(name="github_actions_read")]
+        tools = cast(list[ToolDef], [SimpleNamespace(name="github_actions_read")])
         team._direct_tool_defs = {role: tools for role in AGENT_ROLES}
         team._mcp_tool_defs = tools
         self.assertEqual(
@@ -144,5 +145,6 @@ class ActionsReaderTests(unittest.TestCase):
         }
         self.assertNotIn("Error:", tool.invoke(args))
         context.request_state["_available_tool_names"] = ["github_actions_read"]
-        self.assertIn("github_actions_read", tool.invoke(args))
-        self.assertIn("Attempt the relevant reader", tool.invoke(args))
+        res = tool.invoke(args)
+        self.assertIn("github_actions_read", res)
+        self.assertIn("kept open", res)

@@ -2,6 +2,7 @@ import asyncio
 import json
 import unittest
 from types import SimpleNamespace
+from typing import Any, cast
 from unittest.mock import AsyncMock, Mock, patch
 
 from agents import Agent
@@ -52,8 +53,8 @@ def fake_agent(invoke):
 
 
 class PlannerTests(unittest.TestCase):
-    def router(self, response):
-        router = CoreCoordinator.__new__(CoreCoordinator)
+    def router(self, response) -> Any:
+        router: Any = CoreCoordinator.__new__(CoreCoordinator)
         router._config = Config(databases=[], api_port=8080)
         router._team = SimpleNamespace(
             core_planning_tools=Mock(return_value=["github reader"])
@@ -123,27 +124,16 @@ class PlannerTests(unittest.TestCase):
         )
 
     def test_core_planning_prompt_retains_scope_and_troubleshooting_guidance(self):
+        self.assertIn("investigation lead and planner", CORE_PLANNING_PROMPT)
+        self.assertIn("Agent catalog and architecture context", CORE_PLANNING_PROMPT)
+        self.assertIn("depends_on", CORE_PLANNING_PROMPT)
         self.assertIn(
-            "both the team lead and the initial investigation planner",
-            CORE_PLANNING_PROMPT,
+            "best-effort service-wide or fleet-level estimate", CORE_PLANNING_PROMPT
         )
-        self.assertIn("bounded evidence pass", CORE_PLANNING_PROMPT)
-        self.assertIn("Cross-service architecture context", CORE_PLANNING_PROMPT)
-        self.assertIn("Every substantive query", CORE_PLANNING_PROMPT)
-        self.assertIn("Resolve material environment ambiguity", CORE_PLANNING_PROMPT)
-        self.assertIn("do not load unrelated context", SERVICE_AGENT_PROMPTS["core"])
-        self.assertIn(
-            "plan the evidence checks needed to test plausible causes",
-            CORE_PLANNING_PROMPT,
-        )
-        self.assertIn(
-            "historical telemetry and deployment/version chronology independent",
-            CORE_PLANNING_PROMPT,
-        )
+        self.assertIn("Ground every hard fact", SERVICE_AGENT_PROMPTS["core"])
         self.assertNotIn(
             "Interpret user scope literally and narrowly", CORE_PLANNING_PROMPT
         )
-        self.assertIn("preserve the original goal", CORE_PLANNING_PROMPT)
 
     def test_invalid_plan_falls_back_to_one_core_investigation_without_retry(self):
         for response in (
@@ -251,9 +241,7 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
                     "Use Harness for the requested deployment history/provenance"
                     in self_check
                 )
-                assert (
-                    "shared evidence excerpts include successful context" in self_check
-                )
+                assert "Reuse existing shared findings and cached reads" in self_check
                 assert "harness_list_executions" in self_outer
                 task_ctx.tool_calls_log.append(
                     {
@@ -343,13 +331,6 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(len(calls), 1)
         self.assertIn("remains unavailable", result)
-        self.assertTrue(
-            any(
-                item.get("event") == "planned_task_evidence_unavailable"
-                and item.get("providers") == ["harness"]
-                for item in ctx.request_state["trace"]
-            )
-        )
         self.assertFalse(
             any(
                 item.get("event") == "planned_task_evidence_retry"
@@ -463,13 +444,9 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
             attempts.append(args)
             deployment_started.set()
             await peer_finished.wait()
-            if len(attempts) == 2:
-                wrapper.context.tool_calls_log.append(
-                    {"tool": "eks_filter_resources", "output": "live image"}
-                )
-                wrapper.context.tool_calls_log.append(
-                    {"tool": "eks_filter_resources", "output": "Error: Secret excluded"}
-                )
+            wrapper.context.tool_calls_log.append(
+                {"tool": "eks_filter_resources", "output": "live image"}
+            )
             return "deployment result"
 
         async def peer(wrapper, args):
@@ -493,10 +470,8 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
                 core_max_parallel_agents=2, collaboration_max_rounds=0
             ),
         )
-        self.assertEqual(len(attempts), 2)
-        self.assertEqual(
-            [call["task_id"] for call in ctx.tool_calls_log], ["p", "d", "d"]
-        )
+        self.assertEqual(len(attempts), 1)
+        self.assertEqual([call["task_id"] for call in ctx.tool_calls_log], ["p", "d"])
 
     async def test_concurrency_cap_is_enforced(self):
         running, peak = 0, 0
@@ -729,12 +704,13 @@ def test_core_can_steer_a_running_peer_after_agreeing_on_evidence():
         planned_task_id.set("b")
         result = compact_model_input(data)
         assert result.instructions == "original"
-        runtime_context = result.input[-1]
+        runtime_context = cast(dict[str, Any], result.input[-1])
         assert runtime_context["role"] == "system"
-        assert "Default completed Nov 2" in runtime_context["content"]
-        assert "Compare RSS across the default stage" in runtime_context["content"]
-        assert "Unconfirmed date" not in runtime_context["content"]
-        assert "Superseded comparison" not in runtime_context["content"]
+        content = str(runtime_context.get("content", ""))
+        assert "Default completed Nov 2" in content
+        assert "Compare RSS across the default stage" in content
+        assert "Unconfirmed date" not in content
+        assert "Superseded comparison" not in content
         compact_model_input(data)
         trace = ctx.request_state["trace"]
         assert sum(e["event"] == "core_direction_delivered" for e in trace) == 1
@@ -753,33 +729,18 @@ def test_first_supported_publication_reaches_core_once_while_peer_is_active():
     agent = ServiceAgent.__new__(ServiceAgent)
     agent._agent_key = "deployment"
     agent._agent = Agent(name="deployment", tools=[update_shared_findings])
-    review = SimpleNamespace(
-        on_invoke_tool=AsyncMock(return_value="Compare both sides")
+    review: Any = SimpleNamespace(
+        name="check_in_with_core",
+        on_invoke_tool=AsyncMock(return_value="Compare both sides"),
     )
     ctx = AgentContext("Did memory rise?", "deployment", progress_review_tool=review)
-    item = {
-        "id": "event",
-        "status": "supported",
-        "updated_by": "deployment",
-        "finding": "Full rollout completed",
-        "evidence_tools": ["history"],
-    }
-    ctx.request_state["_shared_findings"] = {"items": {"event": item}}
-    tool = agent._planned_tools(ctx)[0]
+    tools = agent._planned_tools(ctx)
+    assert [t.name for t in tools] == ["update_shared_findings", "check_in_with_core"]
     context = ToolContext(
-        context=ctx, tool_name=tool.name, tool_call_id="write", tool_arguments="{}"
+        context=ctx, tool_name=tools[0].name, tool_call_id="write", tool_arguments="{}"
     )
-    token = planned_task_id.set("history")
-    try:
-        asyncio.run(tool.on_invoke_tool(context, "{}"))
-        review.on_invoke_tool.assert_not_awaited()
-        ctx.request_state["_active_agent_roles"] = {"deployment", "coralogix"}
-        item["status"] = "open"
-        asyncio.run(tool.on_invoke_tool(context, "{}"))
-        review.on_invoke_tool.assert_not_awaited()
-        item["status"] = "supported"
-        assert "Compare both sides" in asyncio.run(tool.on_invoke_tool(context, "{}"))
-        asyncio.run(tool.on_invoke_tool(context, "{}"))
-        review.on_invoke_tool.assert_awaited_once()
-    finally:
-        planned_task_id.reset(token)
+    assert (
+        asyncio.run(tools[0].on_invoke_tool(context, "{}"))
+        == '{"updated_findings":["event"]}'
+    )
+    review.on_invoke_tool.assert_not_awaited()

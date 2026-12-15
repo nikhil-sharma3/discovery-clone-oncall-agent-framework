@@ -41,6 +41,7 @@ _DEDUPABLE_TOOLS = frozenset(
         "read_layout_context",
         "read_gql_context",
         "read_hive_schema",
+        "read_investigation_evidence",
         "ld_list_projects",
         "ld_list_environments",
         "ld_list_flags",

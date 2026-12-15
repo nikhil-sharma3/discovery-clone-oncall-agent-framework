@@ -35,7 +35,7 @@ BIFROST_GITHUB_MCP_API_KEY_HEADER: x-bf-vk
 BIFROST_SOURCEBOT_MCP_API_KEY_HEADER: x-bf-vk
 BIFROST_HARNESS_MCP_API_KEY_HEADER: x-bf-vk
 HARNESS_BASE_URL: https://app.harness.io
-HARNESS_ACCOUNT_ID: ''
+HARNESS_ACCOUNT_ID: ""
 GAMEPAD_NONPROD_BASE_URL: https://gamepad-dev.pp.hotstar-labs.com
 GAMEPAD_PROD_BASE_URL: https://gamepad.hotstar-labs.com
 # LS direct serving API endpoints by environment; tool endpoints add their own paths.
@@ -57,13 +57,13 @@ CORALOGIX_NONPROD_MCP_ENVIRONMENTS: dev,qa,pp,preprod,load
 CORALOGIX_PROD_MCP_BASE_URL: https://bifrost-llm-proxy-alb-0.cmd.hotstar-prod.com/mcp
 CORALOGIX_PROD_MCP_API_KEY_HEADER: x-bf-vk
 CORALOGIX_PROD_MCP_ENVIRONMENTS: prod-sgp,prod-mena
-COLLABORATION_MAX_ROUNDS: 3
-AGENT_MAX_TURNS: 24
+COLLABORATION_MAX_ROUNDS: 6
+AGENT_MAX_TURNS: 30
 # Optional per-investigation call caps. Zero disables the count cap; token/turn budgets still apply.
 ROVO_MAX_CALLS: 0
 SQL_MAX_CALLS: 0
 URL_FETCH_MAX_CALLS: 0
-INVESTIGATION_MAX_INPUT_TOKENS: 1200000
+INVESTIGATION_MAX_INPUT_TOKENS: 2500000
 TOKEN_RATE_LIMIT_ENABLED: false
 HIVE_CDN_PROD_SGP_URL: https://cdn.graphql-hive.com/artifacts/v1/715e72a5-e6b7-4abf-a021-73ed9d7e4e76/supergraph
 HIVE_CDN_PROD_MENA_URL: https://cdn.graphql-hive.com/artifacts/v1/15f43079-d1e8-41c7-baee-18c3d4366f49/supergraph
@@ -75,10 +75,10 @@ BIFROST_GITHUB_MCP_BASE_URL: https://bifrost-llm-proxy-alb-0.cmd.hotstar-prod.co
 BIFROST_SOURCEBOT_MCP_BASE_URL: https://bifrost-llm-proxy-alb-0.cmd.hotstar-prod.com/mcp
 BIFROST_HARNESS_MCP_BASE_URL: https://bifrost-llm-proxy-alb-0.cmd.hotstar-prod.com/mcp
 BIFROST_EKS_MCP_BASE_URL: https://bifrost-llm-proxy-alb-0.cmd.hotstar-prod.com/mcp
-HIVE_CDN_CA_BUNDLE: ''
-REQUESTS_CA_BUNDLE: ''
-HARNESS_CA_BUNDLE: ''
-POSTGRES_PORT: '5432'
+HIVE_CDN_CA_BUNDLE: ""
+REQUESTS_CA_BUNDLE: ""
+HARNESS_CA_BUNDLE: ""
+POSTGRES_PORT: "5432"
 POSTGRES_HOST: core-oncall-agent-framework-pp-postgres-aurora.cluster-cn2w2llmy7rq.ap-south-1.rds.amazonaws.com
 POSTGRES_DB: agent
 POSTGRES_USER: agent

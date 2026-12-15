@@ -528,7 +528,8 @@ class ServiceAgent:
                 "include the evidence and unresolved question. Check in again only for a new material decision."
             )
         parts.append(
-            'Investigate using the available tools and return a final draft JSON ({"draft": ...}).'
+            "Investigate using the available tools and return a clear, evidence-grounded answer "
+            '(either concise Markdown directly or JSON `{"draft": "..."}`).'
         )
         return "\n\n".join(parts)
 
@@ -561,57 +562,9 @@ class ServiceAgent:
 
     def _planned_tools(self, ctx: AgentContext) -> list:
         tools = list(self._agent.tools)
-        review = ctx.progress_review_tool
-        if not review:
-            return tools
-        for index, tool in enumerate(tools):
-            if tool.name != "update_shared_findings":
-                continue
-            publish = tool.on_invoke_tool
-
-            async def publish_and_review(context, arguments, publish=publish):
-                result = await publish(context, arguments)
-                task_id = planned_task_id.get()
-                state = ctx.request_state
-                peers = state.get("_active_agent_roles", set()) - {
-                    self._agent_key,
-                    "core",
-                }
-                if not peers or not task_id or not isinstance(result, str):
-                    return result
-                try:
-                    ids = json.loads(result)["updated_findings"]
-                except (ValueError, KeyError, TypeError):
-                    return result
-                supported = [
-                    f
-                    for f in shared_findings(state)
-                    if f["id"] in ids
-                    and f.get("updated_by") == self._agent_key
-                    and f.get("status") == "supported"
-                    and f.get("evidence_tools")
-                ]
-                reviewed = state.setdefault("_automatic_peer_review_tasks", set())
-                if not supported or task_id in reviewed:
-                    return result
-                reviewed.add(task_id)
-                direction = await review.on_invoke_tool(
-                    context,
-                    json.dumps(
-                        {
-                            "finding": "\n".join(
-                                f"{f['id']}: {f['finding']}" for f in supported
-                            ),
-                            "proposed_next_check": "Reconcile this new evidence with concurrent tasks. "
-                            "Steer the affected teammate now if it changes the timing, population or next check.",
-                        }
-                    ),
-                )
-                return result + "\nCORE review: " + str(direction)
-
-            tools[index] = replace(tool, on_invoke_tool=publish_and_review)
-            break
-        return [*tools, review]
+        if ctx.progress_review_tool:
+            return [*tools, ctx.progress_review_tool]
+        return tools
 
     async def run_in_event_loop(
         self,

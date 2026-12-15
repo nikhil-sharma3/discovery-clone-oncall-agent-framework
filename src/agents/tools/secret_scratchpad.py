@@ -22,6 +22,55 @@ _MAX_SECRET_VALUE_CHARS = 16_384
 _MAX_SECRET_TOTAL_CHARS = 256_000
 _MIN_REDACT_CHARS = 4
 _UNAVAILABLE_REF = "{{secret:unavailable}}"
+_NON_SECRET_LITERAL_VALUES = frozenset(
+    {
+        "null",
+        "none",
+        "nil",
+        "true",
+        "false",
+        "empty",
+        "undefined",
+        "unknown",
+        "redacted",
+        "omitted",
+        "string",
+        "int",
+        "integer",
+        "float",
+        "double",
+        "number",
+        "boolean",
+        "bool",
+        "id",
+        "uuid",
+        "json",
+        "object",
+        "array",
+        "list",
+        "map",
+        "any",
+        "void",
+        "unit",
+        "bytes",
+        "long",
+        "short",
+        "char",
+        "datetime",
+        "date",
+        "time",
+        "timestamp",
+        "url",
+        "uri",
+        "scalar",
+        "enum",
+        "input",
+        "type",
+        "interface",
+        "union",
+    }
+)
+_SCHEMA_TYPE_WRAPPER_RE = re.compile(r"^\[*([A-Za-z_][A-Za-z0-9_]*)[!\]]*$")
 _SECRET_FIELD = re.compile(
     r"(?i)(token|password|passwd|secret|credential|authorization|cookie|"
     r"api[_-]?key|signature|\bsig\b|jwt|session|state|code_verifier|"
@@ -47,9 +96,33 @@ _INLINE_SECRET_RE = re.compile(
     r"jwt|session[_-]?id|code_verifier|api[_-]?key|private[_-]?key|x-bf-vk)"
     r'["\']?\s*[:=]\s*["\']?)([^"\'&,\s}\]]+)'
 )
-_EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+_EMAIL_RE = re.compile(
+    r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECASE
+)
 _URL_RE = re.compile(r'https?://[^\s<>"\'`]+', re.IGNORECASE)
 _URL_SECRET_PARAM_RE = re.compile(r"([?&])([^=&#]+)=([^&#]*)")
+
+
+def _is_non_secret_schema_or_placeholder(value: str) -> bool:
+    """Exclude GraphQL/JSON schema type annotations (e.g. String!, [ID]!) and common literals."""
+    stripped = value.strip()
+    if not stripped or len(stripped) < _MIN_REDACT_CHARS:
+        return True
+    lowered = stripped.lower()
+    if lowered in _NON_SECRET_LITERAL_VALUES:
+        return True
+    # GraphQL / OpenAPI / Protobuf type annotations like String!, [String!], Int!, Boolean!
+    type_match = _SCHEMA_TYPE_WRAPPER_RE.fullmatch(stripped)
+    if type_match and type_match.group(1).lower() in _NON_SECRET_LITERAL_VALUES:
+        return True
+    # Placeholder markers like <token>, ${TOKEN}, [redacted]
+    if (
+        (stripped.startswith("<") and stripped.endswith(">"))
+        or (stripped.startswith("[") and stripped.endswith("]"))
+        or (stripped.startswith("${") and stripped.endswith("}"))
+    ):
+        return True
+    return False
 
 
 def encode_secret_reference(reference: str, mode: str | None = None) -> str:
@@ -179,6 +252,7 @@ def _redact_url_secrets_in_text(
             or _NON_SECRET_FIELD.match(raw_key)
             or not _SECRET_FIELD.search(raw_key)
             or _SECRET_REF.fullmatch(raw_val.strip())
+            or _is_non_secret_schema_or_placeholder(raw_val)
         ):
             return match.group(0)
         ref = (
@@ -218,6 +292,8 @@ def redact_text_secrets(text: str, state: dict[str, Any] | None, prefix: str) ->
         if "\x00SEC_REF_" in raw:
             return raw
         token_val = raw.split(None, 1)[1] if " " in raw else raw
+        if _is_non_secret_schema_or_placeholder(token_val):
+            return raw
         ref = (
             store_secret(state, f"{prefix}.bearer", token_val)
             if state is not None
@@ -238,13 +314,7 @@ def redact_text_secrets(text: str, state: dict[str, Any] | None, prefix: str) ->
 
     def _inline_ref(match: re.Match) -> str:
         val = match.group(2)
-        if "\x00SEC_REF_" in val or val.lower() in {
-            "null",
-            "none",
-            "true",
-            "false",
-            "empty",
-        }:
+        if "\x00SEC_REF_" in val or _is_non_secret_schema_or_placeholder(val):
             return match.group(0)
         key_match = re.search(r"[A-Za-z0-9_-]+", match.group(1))
         key = key_match.group().lower() if key_match else "value"
@@ -285,9 +355,8 @@ def _is_redactable_secret(name: str, item: Any) -> bool:
     if isinstance(item, (int, float)) and len(str(item)) < 6:
         return False
     if isinstance(item, str) and (
-        not item.strip()
-        or item.strip().lower() in {"null", "none"}
-        or _SECRET_REF.fullmatch(item.strip())
+        _SECRET_REF.fullmatch(item.strip())
+        or _is_non_secret_schema_or_placeholder(item)
     ):
         return False
     return True

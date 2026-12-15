@@ -23,12 +23,12 @@ class HiveSchemaArgs(BaseModel):
         ge=0,
         description="Read an exact line range instead of searching; 0 selects overview/search.",
     )
-    max_lines: int = Field(default=60, ge=1, le=120)
+    max_lines: int = Field(default=120, ge=1, le=500)
 
 
 def create_hive_schema_tools(client: HiveSchemaClient) -> list[ToolDef]:
     def read_hive_schema(
-        environment: str, query: str = "", start_line: int = 0, max_lines: int = 60
+        environment: str, query: str = "", start_line: int = 0, max_lines: int = 120
     ) -> str:
         try:
             schema = client.get(environment)
@@ -52,11 +52,11 @@ def create_hive_schema_tools(client: HiveSchemaClient) -> list[ToolDef]:
             selected = sorted(
                 {
                     j
-                    for i in matches[:12]
-                    for j in range(max(0, i - 2), min(len(lines), i + 4))
+                    for i in matches[:20]
+                    for j in range(max(0, i - 2), min(len(lines), i + 5))
                 }
             )[:max_lines]
-            header += f"Literal matches: {len(matches)}; showing bounded excerpts around up to 12 matches.\n"
+            header += f"Literal matches: {len(matches)}; showing bounded excerpts around up to 20 matches.\n"
         else:
             matches = [i for i, line in enumerate(lines) if "@join__graph(" in line]
             # Include multiline join__graph arguments as well as single-line enums.
@@ -80,8 +80,8 @@ def create_hive_schema_tools(client: HiveSchemaClient) -> list[ToolDef]:
         result = header + "\n".join(excerpts)
         return (
             result
-            if len(result) <= 14000
-            else result[:13800]
+            if len(result) <= 24_000
+            else result[:23_800]
             + "\n[Excerpt truncated; narrow the search or request a smaller line range.]"
         )
 

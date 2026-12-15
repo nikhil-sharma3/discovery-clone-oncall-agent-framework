@@ -17,6 +17,7 @@ from src.settings import setting
 # Execution graphs can include large internal Harness node payloads. Read them
 # only into the bounded local projector; tool responses remain capped at 28k.
 _MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+_MAX_ERROR_RESPONSE_BYTES = 4_096
 _MAX_OUTPUT_CHARS = 28_000
 _MAX_EXECUTION_ROWS = 100
 _MAX_AUTO_PAGES = 5
@@ -121,6 +122,60 @@ def _decode_chunks(response: requests.Response) -> bytes:
             )
         chunks.append(chunk)
     return b"".join(chunks)
+
+
+def _extract_error_detail(response: requests.Response, api_key: str = "") -> str:
+    """Extract a bounded, sanitized Harness error message/code from a 4xx/5xx body."""
+    chunks: list[bytes] = []
+    total = 0
+    try:
+        for chunk in response.iter_content(1024):
+            if not chunk:
+                continue
+            remaining = _MAX_ERROR_RESPONSE_BYTES - total
+            if remaining <= 0:
+                break
+            chunks.append(chunk[:remaining])
+            total += min(len(chunk), remaining)
+            if total >= _MAX_ERROR_RESPONSE_BYTES:
+                break
+    except Exception:
+        return ""
+    raw = b"".join(chunks).decode("utf-8", errors="replace").strip()
+    if not raw:
+        return ""
+    summary = ""
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        parsed = None
+    if isinstance(parsed, dict):
+        parts: list[str] = []
+        code = parsed.get("code")
+        if isinstance(code, str) and code.strip():
+            parts.append(f"code={code.strip()}")
+        for key in ("message", "detailedMessage", "error"):
+            val = parsed.get(key)
+            if isinstance(val, str) and val.strip():
+                parts.append(val.strip())
+                break
+        resp_messages = parsed.get("responseMessages")
+        if isinstance(resp_messages, list):
+            for entry in resp_messages[:3]:
+                if isinstance(entry, dict):
+                    msg = entry.get("message") or entry.get("code")
+                    if (
+                        isinstance(msg, str)
+                        and msg.strip()
+                        and msg.strip() not in parts
+                    ):
+                        parts.append(msg.strip())
+        summary = " | ".join(parts)
+    else:
+        summary = re.sub(r"\s+", " ", raw)
+    if api_key and api_key in summary:
+        summary = summary.replace(api_key, _REDACTED)
+    return summary[:400]
 
 
 def _first_value(source: dict, aliases: tuple[str, ...]) -> object | None:
@@ -338,10 +393,15 @@ def _pagination_data(result: object) -> tuple[dict, list]:  # noqa: C901 - norma
         for key in ("pageNumber", "pageSize", "offset", "paged", "unpaged"):
             if key in pageable and isinstance(pageable[key], (str, int, float, bool)):
                 meta.setdefault(key, pageable[key])
-    total_pages = meta.get("totalPages")
-    if not isinstance(total_pages, int):
+    raw_total_pages = meta.get("totalPages")
+    total_pages: int | None = None
+    if isinstance(raw_total_pages, bool):
+        total_pages = None
+    elif isinstance(raw_total_pages, int):
+        total_pages = raw_total_pages
+    elif isinstance(raw_total_pages, (str, float)):
         try:
-            total_pages = int(total_pages)
+            total_pages = int(raw_total_pages)
         except (TypeError, ValueError):
             total_pages = None
     if total_pages is None:
@@ -539,11 +599,20 @@ class ReadOnlyHarnessApiClient:
         try:
             if response.status_code not in (200, 201):
                 detail = {
+                    400: (
+                        "Check request parameters and exact case-sensitive org_id/project_id "
+                        "(use YAML orgIdentifier/projectIdentifier, not Git folder names)."
+                    ),
                     401: "Check the Harness PAT.",
                     403: "The Harness PAT may lack Pipeline execution read permissions.",
                     404: "Check the account, organization, project, pipeline, or execution identifier.",
                     429: "Harness rate limit reached; wait before retrying.",
                 }.get(response.status_code, "Check the Harness API and request scope.")
+                api_detail = _extract_error_detail(response, self._api_key)
+                if api_detail:
+                    raise ValueError(
+                        f"Harness API returned HTTP {response.status_code} ({api_detail}). {detail}"
+                    )
                 raise ValueError(
                     f"Harness API returned HTTP {response.status_code}. {detail}"
                 )
@@ -576,7 +645,7 @@ class ReadOnlyHarnessApiClient:
             raise ValueError(
                 "Provide both start_time and end_time in epoch milliseconds, or neither."
             )
-        if start_time is not None and end_time <= start_time:
+        if start_time is not None and end_time is not None and end_time <= start_time:
             raise ValueError("end_time must be later than start_time.")
         params = {
             **self._scope(org_id, project_id, account_id),
@@ -668,7 +737,9 @@ class ReadOnlyHarnessApiClient:
         preview_budget = _MAX_OUTPUT_CHARS // 2
         complete = False
         size = 10
+        pages_scanned = 0
         for page in range(page_limit):
+            pages_scanned = page + 1
             metadata, records = _pagination_data(
                 self.list_executions(**scope, page=page, size=size)
             )
@@ -712,9 +783,9 @@ class ReadOnlyHarnessApiClient:
             "scope": "Same project and time window, matching recorded service identifiers across pipelines. "
             "Verify the requested targets in execution details.",
             "executions": candidates,
-            "pagesScanned": page + 1,
+            "pagesScanned": pages_scanned,
             "complete": complete,
-            "nextProjectPage": None if complete else page + 1,
+            "nextProjectPage": None if complete else pages_scanned,
             "projectPageSize": size,
         }
 
@@ -737,6 +808,8 @@ class ReadOnlyHarnessApiClient:
 
     def read(self, **arguments) -> dict:  # noqa: C901 - dispatches bounded read-only Harness operations
         operation = arguments.pop("operation")
+        rows: list[dict] = []
+        result: dict[str, object] = {}
         if operation == "executions":
             fields = (
                 "org_id",
@@ -770,7 +843,6 @@ class ReadOnlyHarnessApiClient:
                 )
             first_page = query["page"]
             page_size = query["size"]
-            rows: list[dict] = []
             meta: dict = {}
             pages_fetched = 0
             has_more = True
@@ -962,11 +1034,12 @@ class ReadOnlyHarnessApiClient:
                             "error": f"Harness stage read failed ({type(error).__name__}).",
                         }
 
-            result = {"executions": []}
+            executions: list[dict] = []
+            result = {"executions": executions}
             for index, execution_id in enumerate(execution_ids):
                 item = stage_results[execution_id]
                 candidate = {
-                    "executions": [*result["executions"], item],
+                    "executions": [*executions, item],
                     "complete": False,
                     "nextExecutionIndex": index + 1,
                 }
@@ -977,7 +1050,7 @@ class ReadOnlyHarnessApiClient:
                     result["complete"] = False
                     result["nextExecutionIndex"] = index
                     break
-                result["executions"].append(item)
+                executions.append(item)
             else:
                 result["complete"] = True
         else:
@@ -994,6 +1067,8 @@ class ReadOnlyHarnessApiClient:
             raise ValueError(
                 f"Compact Harness result is still {len(rendered)} characters; reduce page size or batch size."
             )
+        if not isinstance(sanitized, dict):
+            raise TypeError("Expected sanitized Harness result to be a dict.")
         return sanitized
 
     def execution_graph(

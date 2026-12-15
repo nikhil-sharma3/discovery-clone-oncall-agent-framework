@@ -424,12 +424,20 @@ class OrchestratorAgent:
 
         try:
             findings = self._core.execute_plan(ctx, plan)
+            ctx.draft = findings or None
             report_progress(
                 progress_callback,
                 "collating",
                 "CORE is connecting the team's findings and checking material gaps",
             )
-            draft = self._core.collate(ctx, findings)
+            try:
+                draft = self._core.collate(ctx, findings)
+            except Exception as collate_err:
+                logger.warning(
+                    "[orchestrator] CORE collation interrupted (%s); preserving gathered team findings",
+                    collate_err,
+                )
+                draft = findings
             if not draft:
                 draft = findings or "No answer produced."
             ctx.draft = draft

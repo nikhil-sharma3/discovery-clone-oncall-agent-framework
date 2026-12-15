@@ -2,6 +2,7 @@ import asyncio
 import json
 import unittest
 from types import SimpleNamespace
+from typing import cast
 from unittest.mock import AsyncMock, patch
 
 from agents.exceptions import MaxTurnsExceeded
@@ -62,12 +63,12 @@ class DelegationTests(unittest.IsolatedAsyncioTestCase):
         )
         question = '{"input":"Compare the two commits"}'
         first = await delegate.on_invoke_tool(ctx, question)
-        self.assertEqual(await delegate.on_invoke_tool(ctx, question), first)
-        invoke.assert_not_awaited()
-        review.assert_awaited_once()
-        ctx.context.active_agents = ("core",)
-        self.assertEqual(await delegate.on_invoke_tool(ctx, question), "source finding")
-        review.assert_awaited_once()
+        self.assertEqual(first, "source finding")
+        review.assert_not_awaited()
+        invoke.assert_awaited_once()
+        second = await delegate.on_invoke_tool(ctx, question)
+        self.assertIn("already delegated with unchanged evidence", second)
+        self.assertIn("source finding", second)
         invoke.assert_awaited_once()
 
     async def test_task_learning_search_runs_before_agent_work(self):
@@ -172,7 +173,7 @@ class DelegationTests(unittest.IsolatedAsyncioTestCase):
         set_tracing_disabled(True)
         service = ServiceAgent.__new__(ServiceAgent)
         service._agent = Agent(name="deployment", instructions="Check image.")
-        service.config = SimpleNamespace(agent_max_turns=2)
+        service.config = Config(databases=[], api_port=8080, agent_max_turns=2)
         delegate = guarded_delegation(
             service.as_tool(
                 tool_name="delegate_to_deployment", tool_description="Check image"
@@ -210,7 +211,7 @@ class DelegationTests(unittest.IsolatedAsyncioTestCase):
         set_tracing_disabled(True)
         service = ServiceAgent.__new__(ServiceAgent)
         service._agent = Agent(name="deployment", instructions="Check image.")
-        service.config = SimpleNamespace(agent_max_turns=2)
+        service.config = Config(databases=[], api_port=8080, agent_max_turns=2)
         delegate = guarded_delegation(
             service.as_tool(
                 tool_name="delegate_to_deployment", tool_description="Check image"
@@ -490,6 +491,8 @@ class CollaborationDecisionTests(unittest.IsolatedAsyncioTestCase):
             },
         ):
             answer = verifier.verify(ctx, "Supported code finding.")
+        self.assertIsNotNone(answer)
+        assert answer is not None
         self.assertIn("Supported code finding.", answer)
         self.assertIn("Layout API credentials", answer)
         self.assertEqual(ctx.verifications[-1]["stop_reason"], "blocked")
@@ -510,6 +513,8 @@ class CollaborationDecisionTests(unittest.IsolatedAsyncioTestCase):
         ):
             self.assertIsNone(verifier.verify(ctx, "partial"))
             answer = verifier.verify(ctx, "partial")
+        self.assertIsNotNone(answer)
+        assert answer is not None
         self.assertIn("unchanged evidence", answer)
         self.assertEqual(ctx.request_state["collaboration_rounds_used"], 1)
 
@@ -532,6 +537,8 @@ class CollaborationDecisionTests(unittest.IsolatedAsyncioTestCase):
         ) as critic:
             answer = verifier.verify(ctx, "partial")
         self.assertEqual(critic.call_args.args[-1], 0)
+        self.assertIsNotNone(answer)
+        assert answer is not None
         self.assertIn("round limit", answer)
 
     def test_duplicate_reads_and_delegation_are_not_new_evidence(self):
@@ -551,9 +558,11 @@ class CollaborationDecisionTests(unittest.IsolatedAsyncioTestCase):
 
     def test_core_collates_with_its_registered_tools(self):
         core = ServiceAgent.__new__(ServiceAgent)
-        core.config = SimpleNamespace(agent_max_turns=6)
+        core.config = Config(databases=[], api_port=8080, agent_max_turns=6)
         core._agent_key = "core"
-        core._agent = SimpleNamespace(tools=["repository_search", "eks_list_clusters"])
+        core._agent = Agent(
+            name="core", tools=cast(list, ["repository_search", "eks_list_clusters"])
+        )
         ctx = AgentContext(
             query="question",
             agent_role="pcomp",

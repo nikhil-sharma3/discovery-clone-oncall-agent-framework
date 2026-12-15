@@ -123,9 +123,32 @@ def runtime_scope_error(name: str, arguments: dict, state: dict) -> str | None:
 
 
 def _normalize_excerpt(value: str) -> str:
-    """Ignore quote markup and whitespace differences, but retain the actual words."""
-    value = value.strip().strip("`\"'“”‘’>* ")
-    return re.sub(r"\s+", " ", value)
+    """Ignore quote/markdown table punctuation and whitespace differences, retaining actual tokens."""
+    value = value.strip().strip("`\"'“”‘’>*| ")
+    value = re.sub(r"[|`\"'“”‘’]+", " ", value)
+    return re.sub(r"\s+", " ", value).casefold()
+
+
+def _targets_grounded_in_sources(targets: list[dict], sources: list[str]) -> bool:
+    """Verify every declared runtime target (and namespace) appears in successful evidence."""
+    if not targets or not sources:
+        return False
+    combined = "\n".join(sources).casefold()
+    for item in targets:
+        provider = item.get("provider")
+        target = str(item.get("target") or "").strip().casefold()
+        if not target:
+            return False
+        if provider == "launchdarkly" and "/" in target:
+            project, env = target.split("/", 1)
+            if project not in combined or env not in combined:
+                return False
+        elif target not in combined:
+            return False
+        namespace = str(item.get("namespace") or "").strip().casefold()
+        if namespace and namespace not in combined:
+            return False
+    return True
 
 
 def create_runtime_scope_tools() -> list[ToolDef]:
@@ -156,16 +179,24 @@ def create_runtime_scope_tools() -> list[ToolDef]:
                 evidence_sources.append(str(finding["finding"]))
         source_pool = [user_source] if basis == "user" else evidence_sources
         normalized_excerpt = _normalize_excerpt(source_excerpt)
-        if not normalized_excerpt or not any(
+        excerpt_matched = bool(normalized_excerpt) and any(
             normalized_excerpt in _normalize_excerpt(source) for source in source_pool
-        ):
+        )
+        # When basis="evidence" and the agent summarizes a table/mapping instead of
+        # copying a contiguous substring verbatim, accept if every declared target
+        # (and namespace) is literally present in the successful evidence pool.
+        targets_grounded = basis == "evidence" and _targets_grounded_in_sources(
+            targets, evidence_sources
+        )
+        if not excerpt_matched and not targets_grounded:
             return (
                 "Error: Scope not resolved: source_excerpt must "
                 "match wording in the original user question or a successful "
-                "tool result. Use a short literal excerpt (whitespace and quote "
-                "formatting may differ); task-plan paraphrases are not user evidence. "
-                "If a name is unknown or misspelled, search the relevant catalog or "
-                "owning config first, then resolve the discovered exact target."
+                "tool result (or every declared target and namespace must appear "
+                "in successful evidence). Use a short literal excerpt; task-plan "
+                "paraphrases are not user evidence. If a name is unknown or "
+                "misspelled, search the relevant catalog or owning config first, "
+                "then resolve the discovered exact target."
             )
         previous = state.get("_runtime_scope", {}).get("targets", [])
         combined = {

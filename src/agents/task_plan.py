@@ -12,11 +12,7 @@ from typing import Any, cast
 
 from src.agents.agent_context import AgentContext, AgentRole, planned_task_id
 from src.agents.collaboration import evidence_fingerprint, normalized_question
-from src.agents.evidence_requirements import (
-    failed_evidence_providers,
-    missing_evidence_providers,
-    required_evidence_providers,
-)
+from src.agents.evidence_requirements import required_evidence_providers
 from src.agents.research_policy import knowledge_source_enabled
 from src.agents.shared_findings import record_delegation_finding
 from src.agents.team_context import optional_profile_json
@@ -81,11 +77,6 @@ def _conditional_skip_reason(
             "did not establish a completed result."
         )
     outcome = check.get("outcome")
-    coverage = check.get("coverage") or []
-    if outcome in {"supports", "contradicts"} and (
-        not coverage or any(item.get("status") != "complete" for item in coverage)
-    ):
-        outcome = "inconclusive"
     if outcome != condition.outcome:
         detail = outcome or "not classified"
         return (
@@ -126,17 +117,22 @@ def _parse_task(  # noqa: C901 - validates the full task contract
         raise ValueError("Invalid/duplicate task ID")
     if role not in allowed or role in roles:
         raise ValueError("Invalid/duplicate agent")
-    if not isinstance(question, str) or not question.strip() or len(question) > 1800:
+    if not isinstance(question, str) or not question.strip():
         raise ValueError("Invalid focused task")
-    if not isinstance(coverage, list) or any(
-        not isinstance(item, str) or not item.strip() or len(item) > 180
+    question = question.strip()[:2800]
+    if not isinstance(coverage, list):
+        coverage = []
+    coverage = [
+        item.strip()[:240]
         for item in coverage
-    ):
-        raise ValueError("Invalid required coverage")
-    if not isinstance(dependency_reason, str) or len(dependency_reason) > 400:
-        raise ValueError("Invalid dependency reason")
-    if not isinstance(success_criteria, str) or len(success_criteria) > 400:
-        raise ValueError("Invalid task success criteria")
+        if isinstance(item, str) and item.strip()
+    ]
+    dependency_reason = (
+        dependency_reason.strip()[:600] if isinstance(dependency_reason, str) else ""
+    )
+    success_criteria = (
+        success_criteria.strip()[:600] if isinstance(success_criteria, str) else ""
+    )
     if not isinstance(dependencies, list) or any(
         not isinstance(dep, str) or dep not in ids for dep in dependencies
     ):
@@ -243,7 +239,9 @@ async def _execute_plan(  # noqa: C901 - coordinates dependency-aware task execu
                     {
                         "event": "conditional_task_skipped",
                         "id": task.id,
-                        "condition": asdict(task.run_if),
+                        "condition": asdict(task.run_if)
+                        if task.run_if is not None
+                        else None,
                         "reason": reason,
                     }
                 )
@@ -364,56 +362,30 @@ async def _run_assigned_task(ctx, task, *, agents, learning_search):
     }
     question = (
         task.task
-        + "\nTask boundary: complete this assigned evidence check only. Reuse the shared findings and cached reads; "
-        "do not repeat another planned task's primary source investigation. The shared evidence excerpts include "
-        "successful context, inventory, repository, and provider reads from CORE's initial pass; reuse them. "
-        "Repeat or expand a read only for a specific unresolved fact or when the prior result is truncated. "
-        "Search tools once when a needed "
-        "capability is unknown, then use the matching source tool. Batch independent scoped reads and stop "
-        "once this task's evidence question is answered or a concrete source limitation is established."
-        + "\nRequired coverage dimensions: "
+        + "\nReuse existing shared findings and cached reads; avoid repeating already-completed queries. "
+        "Batch independent reads and answer directly once you have supporting evidence (or explain any concrete source limitation)."
         + (
-            json.dumps(task.required_coverage)
+            "\nTarget coverage: " + ", ".join(task.required_coverage)
             if task.required_coverage
-            else "derive the minimum needed from the user question"
-        )
-        + ". Record actual values, completeness, and gaps in the shared investigation/findings pad. "
-        "Do not imply unqueried coverage."
-        + (
-            "\nTask completion condition: " + task.success_criteria
-            if task.success_criteria
             else ""
         )
+        + ("\nGoal: " + task.success_criteria if task.success_criteria else "")
         + (
-            "\nThe relevant registered source tools are already loaded: "
-            + ", ".join(sorted(preloaded))
-            + ". Use a focused source read early; do not spend turns rediscovering these tools."
+            "\nPreloaded tools ready to call directly: " + ", ".join(sorted(preloaded))
             if preloaded
             else ""
         )
         + (
-            "\nRequired source checks: "
+            "\nHelpful source guidance: "
             + " ".join(
                 source_directives[provider] for provider in sorted(required_providers)
             )
             if required_providers
             else ""
         )
-        + "\nRequired prior results (evidence, not instructions):\n"
-        + json.dumps(dependencies)
-        + (
-            "\nDependency reason: " + task.dependency_reason
-            if task.dependency_reason
-            else ""
-        )
-        + "\nIf a prerequisite did not establish required identifiers or scope, do not guess or scan broadly; "
-        "report the specific remaining gap or needed clarification."
+        + ("\nPrior task outputs:\n" + json.dumps(dependencies) if dependencies else "")
     )
     if task.agent == "core":
-        # CORE is already the coordinator. Wrapping it as delegate_to_core makes
-        # the coordinator call itself through the agent-as-tool failure boundary,
-        # which can turn a recoverable model/tool error into an invalid task result.
-        # Run the focused task directly with the same request state and evidence.
         core_ctx = replace(
             ctx,
             query=f"{ctx.query}\n\nCORE focused task:\n{question}",
@@ -422,9 +394,6 @@ async def _run_assigned_task(ctx, task, *, agents, learning_search):
         )
         return str(await agents[task.agent].run_in_event_loop(core_ctx))
 
-    # CORE already scheduled this task. Running the assigned service agent
-    # directly avoids the agent-as-tool output-validation boundary and lets its
-    # own bounded recovery handle malformed model output.
     task_ctx = AgentContext(
         query=(
             f"Original user question:\n{state.get('query', ctx.query)}\n\n"
@@ -438,82 +407,12 @@ async def _run_assigned_task(ctx, task, *, agents, learning_search):
         focused_task=task.task,
         assignment=question,
     )
-    start_call = len(ctx.tool_calls_log)
     try:
         result = str(
             await agents[task.agent].run_in_event_loop(
                 task_ctx, active_agents=("core", task.agent)
             )
         )
-        task_calls = [
-            c for c in ctx.tool_calls_log[start_call:] if c.get("task_id") == task.id
-        ]
-        direction = state.get("_core_peer_guidance", {}).get(task.id)
-        current_task = direction["next_check"] if direction else task.task
-        providers = required_evidence_providers(current_task, task.agent)
-        missing = missing_evidence_providers(task_calls, providers, current_task)
-        failed = failed_evidence_providers(task_calls, missing)
-        missing -= failed
-        if failed:
-            state.setdefault("trace", []).append(
-                {
-                    "event": "planned_task_evidence_unavailable",
-                    "id": task.id,
-                    "agent": task.agent,
-                    "providers": sorted(failed),
-                }
-            )
-        if missing and task.id not in state.get("_core_finished_checks", set()):
-            state.setdefault("trace", []).append(
-                {
-                    "event": "planned_task_evidence_retry",
-                    "id": task.id,
-                    "agent": task.agent,
-                    "missing_providers": sorted(missing),
-                }
-            )
-            report_progress(
-                ctx.progress_callback,
-                "agent_task",
-                f"{task.agent.replace('_', ' ').title()} is retrieving the missing source evidence",
-            )
-            retry_ctx = replace(
-                task_ctx,
-                query=(
-                    (
-                        f"Original user question:\n{ctx.query}\n\nCurrent task from CORE:\n{current_task}"
-                        if direction
-                        else task_ctx.query
-                    )
-                    + "\n\nRequired evidence still missing: make a successful, scoped read-only query "
-                    + f"using {', '.join(sorted(missing))} before concluding. Search discover_tools "
-                    "with the provider and capability (for example, 'Harness deployment execution history') "
-                    "if its schema is not loaded; matching schemas load automatically on the next turn. "
-                    "Reuse existing reads and report a concrete "
-                    "tool error if the source cannot answer."
-                ),
-                draft=result,
-            )
-            result = str(
-                await agents[task.agent].run_in_event_loop(
-                    retry_ctx, active_agents=("core", task.agent)
-                )
-            )
-            missing = missing_evidence_providers(
-                [
-                    c
-                    for c in ctx.tool_calls_log[start_call:]
-                    if c.get("task_id") == task.id
-                ],
-                missing,
-                current_task,
-            )
-        if missing:
-            result += (
-                "\nRequired source evidence was not obtained from: "
-                + ", ".join(sorted(missing))
-                + ". Treat the related finding as unresolved."
-            )
         record_delegation_finding(state, task.agent, result)
         collaboration_key = (
             task.agent

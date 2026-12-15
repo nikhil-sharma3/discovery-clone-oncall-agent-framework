@@ -2,7 +2,10 @@ import asyncio
 import json
 import unittest
 from types import SimpleNamespace
+from typing import Any, cast
 from unittest.mock import Mock, patch
+
+from agents import Agent
 
 from agents.run_config import ModelInputData
 
@@ -121,6 +124,7 @@ class CompletionTests(unittest.TestCase):
             }
         }
         verdict = completion_gap(ctx)
+        assert verdict is not None
         self.assertEqual(
             verdict["next_investigations"],
             ["ld_get_flag with discovered prerequisite key"],
@@ -144,7 +148,9 @@ class CompletionTests(unittest.TestCase):
         }
         for name in ("eks_list_clusters", "eks_filter_resources", "harness_get"):
             ctx.tool_calls_log.append({"tool": name, "output": "irrelevant data"})
-            self.assertEqual(completion_gap(ctx)["status"], "continue")
+            gap = completion_gap(ctx)
+            assert gap is not None
+            self.assertEqual(gap["status"], "continue")
 
     def test_critic_checks_evidence_semantically_instead_of_regex_short_circuit(self):
         verifier = VerificationAgent.__new__(VerificationAgent)
@@ -195,6 +201,7 @@ class CompletionTests(unittest.TestCase):
             answer = verifier.verify(
                 ctx, "Repository defaults exclude it. Which environment should I check?"
             )
+        assert answer is not None
         self.assertIn("Which environment", answer)
         self.assertEqual(ctx.verifications[-1]["status"], "needs_clarification")
         self.assertFalse(ctx.verifications[-1]["is_correct"])
@@ -203,8 +210,8 @@ class CompletionTests(unittest.TestCase):
         verifier = VerificationAgent.__new__(VerificationAgent)
         verifier._maximum = 3
         verifier._tool_catalog = {}
-        verifier._agent = SimpleNamespace(
-            clone=lambda **kwargs: SimpleNamespace(**kwargs)
+        verifier._agent = cast(
+            Agent, SimpleNamespace(clone=lambda **kwargs: SimpleNamespace(**kwargs))
         )
         ctx = AgentContext(query="Explain implementation", agent_role="pcomp")
         ctx.tool_calls_log.append(
@@ -222,13 +229,13 @@ class CompletionTests(unittest.TestCase):
 
 class ChecklistTests(unittest.TestCase):
     def setUp(self):
-        self.run = AgentRunContext(
+        self._run_ctx = AgentRunContext(
             request_state={
                 "_available_tool_names": ["ld_get_flag", "repository_read_files"]
             },
             active_agents=("auth_services",),
         )
-        self.token = current_request_context.set(self.run)
+        self.token = current_request_context.set(self._run_ctx)
         self.tool = create_investigation_tools()[0]
 
     def tearDown(self):
@@ -242,44 +249,53 @@ class ChecklistTests(unittest.TestCase):
         )
 
     def test_cannot_close_check_without_actual_evidence(self):
-        self.assertIn(
-            "Error:", self.update(status="checked", evidence_tools=["ld_get_flag"])
+        unverified = json.loads(
+            self.update(status="checked", evidence_tools=["ld_get_flag"])
         )
-        self.run.tool_calls_log.append({"tool": "ld_get_flag", "output": "targeting"})
-        self.assertNotIn(
-            "Error:",
+        self.assertEqual(unverified["checked_count"], 0)
+        self.assertIn(
+            "unverified citations: ld_get_flag", " ".join(unverified["notes"])
+        )
+        self._run_ctx.tool_calls_log.append(
+            {"tool": "ld_get_flag", "output": "targeting"}
+        )
+        verified = json.loads(
             self.update(
                 status="checked",
                 evidence_tools=["ld_get_flag"],
                 finding="Targeting read",
-            ),
+            )
         )
+        self.assertEqual(verified["checked_count"], 1)
 
     def test_user_scope_is_not_a_tool_evidence_source(self):
-        result = self.update(
-            status="checked",
-            evidence_tools=["user"],
-            finding="The user requested November deployment history.",
+        result = json.loads(
+            self.update(
+                status="checked",
+                evidence_tools=["user"],
+                finding="The user requested November deployment history.",
+            )
         )
-        self.assertIn("cannot cite the user as a tool", result)
-        self.assertIn("Treat user-provided scope as an input", result)
+        self.assertEqual(result["checked_count"], 0)
+        self.assertIn("unverified citations: user", " ".join(result["notes"]))
 
     def test_unattempted_available_source_is_not_a_blocker(self):
-        self.assertIn(
-            "unattempted",
+        unattempted = json.loads(
             self.update(
                 status="blocked", evidence_tools=["ld_get_flag"], finding="Unavailable"
-            ),
+            )
         )
-        self.run.tool_calls_log.append(
+        self.assertEqual(unattempted["checked_count"], 0)
+        self.assertIn("kept open", " ".join(unattempted["notes"]))
+        self._run_ctx.tool_calls_log.append(
             {"tool": "ld_get_flag", "output": "Error: HTTP 403"}
         )
-        self.assertNotIn(
-            "Error:",
+        blocked = json.loads(
             self.update(
                 status="blocked", evidence_tools=["ld_get_flag"], finding="HTTP 403"
-            ),
+            )
         )
+        self.assertNotIn("notes", blocked)
 
     def test_new_update_cannot_silently_remove_existing_gap(self):
         self.update()
@@ -296,7 +312,9 @@ class ChecklistTests(unittest.TestCase):
                 ],
             }
         )
-        checks = self.run.request_state["_investigations"]["auth_services"]["checks"]
+        checks = self._run_ctx.request_state["_investigations"]["auth_services"][
+            "checks"
+        ]
         self.assertEqual({check["id"] for check in checks}, {"override", "scope"})
 
 
@@ -335,7 +353,8 @@ class CompactionTests(unittest.TestCase):
         self.assertEqual(result.instructions, "original instructions")
         self.assertEqual(result.input[-8:], items[-8:])
         self.assertEqual(result.input[0], items[0])
-        self.assertIn("evidence_id=0", result.input[1]["output"])
+        first_output = cast(dict[str, Any], result.input[1])
+        self.assertIn("evidence_id=0", str(first_output.get("output", "")))
         self.assertIn(
             "needle=enabled", evidence_slice(run.request_state, "0", "needle")
         )
@@ -356,7 +375,7 @@ class CompactionTests(unittest.TestCase):
         state = {
             "query": query,
             "_investigation_max_input_tokens": 100000,
-            "_investigation_budget_reserved_input_tokens": 60000,
+            "_investigation_budget_reserved_input_tokens": 80000,
         }
         data = SimpleNamespace(
             context=AgentRunContext(request_state=state),
@@ -367,7 +386,8 @@ class CompactionTests(unittest.TestCase):
                 input=[{"role": "user", "content": query}], instructions=""
             ),
         )
-        content = compact_model_input(data).input[0]["content"]
+        first_msg = cast(dict[str, Any], compact_model_input(data).input[0])
+        content = str(first_msg.get("content", ""))
         for required in (
             "Include QA",
             "Include SGP too",
@@ -403,8 +423,8 @@ class CompactionTests(unittest.TestCase):
 
 
 class WorkflowTests(unittest.TestCase):
-    def orchestrator(self, agent, verifier):
-        orchestrator = OrchestratorAgent.__new__(OrchestratorAgent)
+    def orchestrator(self, agent, verifier) -> Any:
+        orchestrator: Any = OrchestratorAgent.__new__(OrchestratorAgent)
         orchestrator._config = SimpleNamespace(
             collaboration_max_rounds=3, investigation_max_input_tokens=400000
         )
@@ -498,10 +518,21 @@ class WorkflowTests(unittest.TestCase):
                     "What is deployed across QA and PP and by whom?"
                 ).to_dict()["response"]
                 if collate_error:
-                    self.assertIn("try again", answer)
+                    self.assertEqual(answer, "Human deployer unresolved.")
                     self.assertNotIn("pc:new", answer)
                 else:
                     self.assertEqual(answer, "Human deployer unresolved.")
+
+    def test_execution_error_before_findings_returns_error_fallback(self):
+        orchestrator = self.orchestrator(
+            SimpleNamespace(run=Mock(side_effect=RuntimeError("execution failed"))),
+            None,
+        )
+        result = orchestrator._process_query(
+            "What is deployed across QA and PP and by whom?"
+        ).to_dict()
+        self.assertTrue(result.get("error"))
+        self.assertIn("try again", result["response"])
 
     def test_core_collates_without_a_separate_verification_pass(self):
         calls = []
@@ -516,7 +547,9 @@ class WorkflowTests(unittest.TestCase):
         agent = SimpleNamespace(run=Mock(side_effect=investigate))
         verifier = VerificationAgent.__new__(VerificationAgent)
         verifier._maximum = 3
-        verifier._run_critic = Mock(
+        with patch.object(
+            verifier,
+            "_run_critic",
             side_effect=[
                 {
                     "is_correct": False,
@@ -525,16 +558,16 @@ class WorkflowTests(unittest.TestCase):
                     "next_investigations": ["Read scoped flag targeting"],
                 },
                 {"is_correct": True, "status": "complete", "next_investigations": []},
-            ]
-        )
-        orchestrator = self.orchestrator(agent, verifier)
-        result = orchestrator._process_query(
-            "Is the new client feature enabled?"
-        ).to_dict()
-        self.assertEqual(result["response"], "Disabled in defaults.")
-        self.assertEqual(agent.run.call_count, 1)
-        self.assertEqual(orchestrator._core.collate.call_count, 1)
-        self.assertEqual(verifier._run_critic.call_count, 0)
+            ],
+        ) as run_critic:
+            orchestrator = self.orchestrator(agent, verifier)
+            result = orchestrator._process_query(
+                "Is the new client feature enabled?"
+            ).to_dict()
+            self.assertEqual(result["response"], "Disabled in defaults.")
+            self.assertEqual(agent.run.call_count, 1)
+            self.assertEqual(orchestrator._core.collate.call_count, 1)
+            self.assertEqual(run_critic.call_count, 0)
         orchestrator._team.schedule_learning_review.assert_called_once()
 
     def test_every_verified_question_category_can_be_reviewed_for_learning(self):
@@ -614,7 +647,9 @@ class WorkflowTests(unittest.TestCase):
         agent = SimpleNamespace(run=Mock(return_value="supported findings"))
         verifier = VerificationAgent.__new__(VerificationAgent)
         verifier._maximum = 3
-        verifier._run_critic = Mock(
+        with patch.object(
+            verifier,
+            "_run_critic",
             side_effect=[
                 {
                     "is_correct": False,
@@ -628,14 +663,16 @@ class WorkflowTests(unittest.TestCase):
                     "issues": [],
                     "next_investigations": [],
                 },
-            ]
-        )
-        orchestrator = self.orchestrator(agent, verifier)
-        orchestrator._core.collate.side_effect = None
-        orchestrator._core.collate.return_value = "corrected findings"
-        result = orchestrator._process_query("Explain how the cache works").to_dict()
-        self.assertEqual(result["response"], "corrected findings")
-        agent.run.assert_called_once()
+            ],
+        ):
+            orchestrator = self.orchestrator(agent, verifier)
+            orchestrator._core.collate.side_effect = None
+            orchestrator._core.collate.return_value = "corrected findings"
+            result = orchestrator._process_query(
+                "Explain how the cache works"
+            ).to_dict()
+            self.assertEqual(result["response"], "corrected findings")
+            agent.run.assert_called_once()
 
 
 class ResearchBudgetTests(unittest.TestCase):
@@ -770,12 +807,15 @@ class SharedFindingsTests(unittest.TestCase):
                         {
                             "id": "finding-over-limit",
                             "status": "open",
-                            "finding": "This must exceed the pad limit.",
+                            "finding": "This evicts the oldest entry and keeps 32.",
                         }
                     ]
                 }
             )
-            self.assertIn("at most 32 entries", response)
+            self.assertNotIn("Error:", response)
+            self.assertIn(
+                "finding-over-limit", run.request_state["_shared_findings"]["items"]
+            )
             self.assertEqual(len(run.request_state["_shared_findings"]["items"]), 32)
         finally:
             current_request_context.reset(token)

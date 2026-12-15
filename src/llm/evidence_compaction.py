@@ -15,6 +15,8 @@ _COMPACTION_THRESHOLD_CHARS = 24_000
 _HISTORY_COMPACTION_THRESHOLD_CHARS = 16_000
 _COMPACTED_OUTPUT_CHARS = 2_400
 _MAX_INLINE_TOOL_RESULT_CHARS = 24_000
+_UNCOMPACTED_HIGH_WATER_CHARS = 96_000
+_UNCOMPACTED_PRESSURE_HIGH_WATER_CHARS = 48_000
 _EVIDENCE_BATCH_CHARS = 12_000
 _MAX_EVIDENCE_ENTRY_CHARS = 2_000_000
 _MAX_PERSISTED_EVIDENCE_ENTRIES = 64
@@ -565,7 +567,7 @@ def cache_large_tool_output(
 def _under_budget_pressure(state):
     budget = state.get("_investigation_max_input_tokens") or 0
     spent = state.get("_investigation_budget_reserved_input_tokens") or 0
-    return budget > 0 and spent >= budget // 2
+    return budget > 0 and spent >= int(budget * 0.75)
 
 
 def _latest_turn_output_count(items: list) -> int:
@@ -767,12 +769,15 @@ def _compact_model_input(data):  # noqa: C901
     ):
         return data.model_data
     compacted = list(items)
-    saved = 0
+    newly_saved = 0
     pressure = _under_budget_pressure(run.request_state)
     changed = pressure and _compact_repeated_history(compacted, run.request_state)
     cache = run.request_state.setdefault("_evidence_outputs", {})
     evidence_batches = run.request_state.setdefault("_evidence_batches", {})
     batched_calls = run.request_state.setdefault("_evidence_batched_calls", set())
+    compacted_excerpts: dict[str, str] = run.request_state.setdefault(
+        "_evidence_compacted_excerpts", {}
+    )
     call_inputs = {
         item.get("call_id"): str(item.get("arguments") or "")
         for item in items
@@ -836,11 +841,29 @@ def _compact_model_input(data):  # noqa: C901
                 }
             )
 
-    if (
-        not pressure
-        and sum(len(item["output"]) for _, item in outputs)
-        <= _COMPACTION_THRESHOLD_CHARS
-    ):
+    # Re-apply previously locked compacted excerpts deterministically so the
+    # prompt prefix remains byte-identical across turns and preserves LLM
+    # prefix caching. Only advance the compaction watermark in infrequent
+    # step-function waves when uncompacted inline outputs exceed the high-water
+    # mark (instead of mutating one older message on every single turn).
+    for index, item in outputs:
+        key = item.get("call_id")
+        if key and key in compacted_excerpts:
+            if compacted[index]["output"] != compacted_excerpts[key]:
+                compacted[index] = {**item, "output": compacted_excerpts[key]}
+                changed = True
+
+    uncompacted_inline_chars = sum(
+        len(compacted[idx]["output"])
+        for idx, item in outputs
+        if (item.get("call_id") or "") not in compacted_excerpts
+    )
+    high_water = (
+        _UNCOMPACTED_PRESSURE_HIGH_WATER_CHARS
+        if pressure
+        else _UNCOMPACTED_HIGH_WATER_CHARS
+    )
+    if uncompacted_inline_chars <= high_water:
         return (
             ModelInputData(input=compacted, instructions=data.model_data.instructions)
             if changed
@@ -852,15 +875,15 @@ def _compact_model_input(data):  # noqa: C901
         _latest_turn_output_count(items),
     )
     for index, item in outputs[:-recent_count]:
+        key = item.get("call_id")
+        if not key or key in compacted_excerpts:
+            continue
         output = compacted[index]["output"]
         if (
             len(output) <= _COMPACTED_OUTPUT_CHARS
             or output.startswith(_BATCH_MARKER)
             or output.startswith(_OLDER_RESULT_MARKER)
         ):
-            continue
-        key = item.get("call_id")
-        if not key:
             continue
         if key not in cache:
             store_evidence(
@@ -885,12 +908,13 @@ def _compact_model_input(data):  # noqa: C901
             batch_data,
             _task_text(run, call_inputs.get(key, "")),
         )
+        compacted_excerpts[key] = excerpt
         compacted[index] = {**item, "output": excerpt}
-        saved += len(original) - len(excerpt)
+        newly_saved += len(original) - len(excerpt)
         changed = True
-    if saved:
+    if newly_saved:
         run.request_state.setdefault("trace", []).append(
-            {"event": "evidence_compacted", "characters_saved": saved}
+            {"event": "evidence_compacted", "characters_saved": newly_saved}
         )
     if not changed:
         return data.model_data
@@ -931,6 +955,7 @@ def clear_request_evidence_cache(state: dict) -> None:
         "_evidence_source_records",
         "_evidence_batches",
         "_evidence_batched_calls",
+        "_evidence_compacted_excerpts",
         "_read_tool_cache",
         "_fetch_urls_page_cache",
         "_mcp_content_outputs",

@@ -7,6 +7,7 @@ from collections import defaultdict
 from typing import Any
 
 from agents import Runner
+from agents.exceptions import MaxTurnsExceeded
 from src.agents.investigation import failed_call
 from src.integrations.repository_sessions import close_repository_session
 from src.llm.agent_audit_hooks import LLMUsageAuditHooks
@@ -344,48 +345,77 @@ async def _review_learning(
     saved_count = 0
     approved_count = 0
     input_tokens = 0
+    review_prompt = (
+        "Review this investigation for durable domain, architecture, configuration, deployment, "
+        "and authoritative-document facts that will help future investigations. Propose no more than "
+        "three high-value distinct entries and three concise facts per entry. Use save_learning for new findings. "
+        "If current source evidence appears to correct an existing approved learning, search for that "
+        "learning and use refine_learning to update it in place only when the new evidence reasonably "
+        "supports the correction. Treat old learnings as revisable hints, never as evidence. If the "
+        "evidence is inconclusive, leave the approved learning unchanged and save a clearly scoped "
+        "pending candidate when it is useful. Search only when a real conflict or correction is present. "
+        "Treat durable user-authored claims as hypotheses. Reuse successful evidence already collected; "
+        "if it does not establish a testable claim, make at most one targeted read-only source check when a "
+        "relevant source is available. Do not repeat completed reads. If the claim cannot be checked or "
+        "the source does not confirm it, preserve it as an explicitly user-reported inference for human "
+        "review; a human may approve it without independent evidence. A user statement alone must never "
+        "be described as source confirmation. "
+        "Explain when_to_use reusable across investigations for each candidate. "
+        "A fact must be supported by successful source evidence or explicitly attributed as a "
+        "user-reported inference. Do not save transcripts, one-off values, live status as durable "
+        "fact, or unsupported speculation. Cite exact source quotes and keep "
+        "stable, successful HTTP/browser endpoints that expose reusable diagnostic data, "
+        "including fields useful for comparing builds, fleets or environments. Record "
+        "the stable host/path, when to fetch it, and which returned fields to compare; "
+        "generalize one-off IDs and never retain signed URLs or credentials. Do not "
+        "assume an endpoint works from its name alone: cite a successful read or "
+        "authoritative source evidence. Approved learning URLs may be fetched when relevant. "
+        "scope and uncertainty precise. Runtime schemas do not establish runtime behavior. "
+        "Shared findings below are navigation summaries, not evidence; do not cite them as proof. "
+        "If no reusable domain fact is supported, do not save anything.\n\n"
+        f"Agent: {agent_role}\nQuestion:\n{query}\n\n"
+        f"User-authored statements:\n{json.dumps(user_statements or [], ensure_ascii=False)}\n\n"
+        f"Final answer:\n{solution}\n\n"
+        f"Successful source evidence:\n{json.dumps(evidence, ensure_ascii=False)}\n\n"
+        f"Shared finding index (not source evidence):\n{json.dumps(learning_findings, ensure_ascii=False)}"
+    )
     try:
-        await Runner.run(
-            knowledge_agent,
-            (
-                "Review this investigation for durable domain, architecture, configuration, deployment, "
-                "and authoritative-document facts that will help future investigations. Propose no more than "
-                "five distinct entries and three concise facts per entry. Use save_learning for new findings. "
-                "If current source evidence appears to correct an existing approved learning, search for that "
-                "learning and use refine_learning to update it in place only when the new evidence reasonably "
-                "supports the correction. Treat old learnings as revisable hints, never as evidence. If the "
-                "evidence is inconclusive, leave the approved learning unchanged and save a clearly scoped "
-                "pending candidate when it is useful. Search only when a real conflict or correction is present. "
-                "Treat durable user-authored claims as hypotheses. Reuse successful evidence already collected; "
-                "if it does not establish a testable claim, make one targeted read-only source check when a "
-                "relevant source is available. Do not repeat completed reads. If the claim cannot be checked or "
-                "the source does not confirm it, preserve it as an explicitly user-reported inference for human "
-                "review; a human may approve it without independent evidence. A user statement alone must never "
-                "be described as source confirmation. "
-                "Explain when_to_use reusable across investigations for each candidate. "
-                "A fact must be supported by successful source evidence or explicitly attributed as a "
-                "user-reported inference. Do not save transcripts, one-off values, live status as durable "
-                "fact, or unsupported speculation. Cite exact source quotes and keep "
-                "stable, successful HTTP/browser endpoints that expose reusable diagnostic data, "
-                "including fields useful for comparing builds, fleets or environments. Record "
-                "the stable host/path, when to fetch it, and which returned fields to compare; "
-                "generalize one-off IDs and never retain signed URLs or credentials. Do not "
-                "assume an endpoint works from its name alone: cite a successful read or "
-                "authoritative source evidence. Approved learning URLs may be fetched when relevant. "
-                "scope and uncertainty precise. Runtime schemas do not establish runtime behavior. "
-                "Shared findings below are navigation summaries, not evidence; do not cite them as proof. "
-                "If no reusable domain fact is supported, do not save anything.\n\n"
-                f"Agent: {agent_role}\nQuestion:\n{query}\n\n"
-                f"User-authored statements:\n{json.dumps(user_statements or [], ensure_ascii=False)}\n\n"
-                f"Final answer:\n{solution}\n\n"
-                f"Successful source evidence:\n{json.dumps(evidence, ensure_ascii=False)}\n\n"
-                f"Shared finding index (not source evidence):\n{json.dumps(learning_findings, ensure_ascii=False)}"
-            ),
-            context=context,
-            max_turns=6,
-            hooks=hooks,
-            run_config={"call_model_input_filter": compact_model_input},
-        )
+        try:
+            await Runner.run(
+                knowledge_agent,
+                review_prompt,
+                context=context,
+                max_turns=10,
+                hooks=hooks,
+                run_config={"call_model_input_filter": compact_model_input},
+            )
+        except MaxTurnsExceeded:
+            logger.warning(
+                "[learning] domain review hit turn limit (10) for role=%s; running final save pass",
+                agent_role,
+            )
+            save_only_tools = [
+                tool
+                for tool in getattr(knowledge_agent, "tools", [])
+                if getattr(tool, "name", "") in {"save_learning", "refine_learning"}
+            ]
+            if save_only_tools and hasattr(knowledge_agent, "clone"):
+                try:
+                    await Runner.run(
+                        knowledge_agent.clone(tools=save_only_tools),
+                        review_prompt
+                        + "\n\nTurn limit reached: make no further searches or reads. "
+                        "Call save_learning / refine_learning now for any already-verified durable facts, or finish.",
+                        context=context,
+                        max_turns=2,
+                        hooks=hooks,
+                        run_config={"call_model_input_filter": compact_model_input},
+                    )
+                except MaxTurnsExceeded:
+                    logger.warning(
+                        "[learning] domain review final save pass also reached turn limit for role=%s",
+                        agent_role,
+                    )
         learning_results = [
             str(call.get("output") or "").strip()
             for call in context.tool_calls_log
