@@ -17,9 +17,9 @@ _CLIPBOARD_KEY_ENV = "SECRET_CLIPBOARD_KEY"
 
 _STATE_KEY = "_local_secret_scratchpad"
 _SECRET_REF = re.compile(r"\{\{secret:([A-Za-z0-9_.-]+)(\|(url|path))?\}\}")
-_MAX_SECRET_VALUES = 256
-_MAX_SECRET_VALUE_CHARS = 16_384
-_MAX_SECRET_TOTAL_CHARS = 256_000
+_MAX_SECRET_VALUES = 2_048
+_MAX_SECRET_VALUE_CHARS = 65_536
+_MAX_SECRET_TOTAL_CHARS = 2_097_152
 _MIN_REDACT_CHARS = 4
 _UNAVAILABLE_REF = "{{secret:unavailable}}"
 _NON_SECRET_LITERAL_VALUES = frozenset(
@@ -133,6 +133,20 @@ def encode_secret_reference(reference: str, mode: str | None = None) -> str:
     return f"{{{{secret:{match.group(1)}|{mode}}}}}"
 
 
+def _effective_state(state: dict[str, Any] | None) -> dict[str, Any] | None:
+    if state is not None:
+        return state
+    try:
+        from src.llm.run_context import current_request_context
+
+        ctx = current_request_context.get(None)
+        if ctx is not None and isinstance(getattr(ctx, "request_state", None), dict):
+            return ctx.request_state
+    except Exception:
+        pass
+    return None
+
+
 def scratchpad(state: dict[str, Any]) -> dict[str, Any]:
     return state.setdefault(_STATE_KEY, {"values": {}, "user_urls": set()})
 
@@ -162,8 +176,11 @@ def store_secret(state: dict[str, Any], key: str, value: Any) -> str:
     return f"{{{{secret:{key}}}}}"
 
 
-def resolve_secret_refs(value: Any, state: dict[str, Any]) -> Any:
-    values = scratchpad(state).get("values", {})
+def resolve_secret_refs(value: Any, state: dict[str, Any] | None = None) -> Any:
+    target_state = _effective_state(state)
+    values = (
+        scratchpad(target_state).get("values", {}) if target_state is not None else {}
+    )
 
     def resolve(text: str) -> str:
         def replace(match: re.Match) -> str:
@@ -227,6 +244,7 @@ def redact_known_secrets(value: Any, state: dict[str, Any]) -> Any:  # noqa: C90
 def _redact_url_secrets_in_text(
     url: str, state: dict[str, Any] | None, prefix: str
 ) -> str:
+    target_state = _effective_state(state)
     try:
         parts = urlsplit(url)
     except ValueError:
@@ -238,8 +256,8 @@ def _redact_url_secrets_in_text(
         userinfo, host = netloc.rsplit("@", 1)
         if userinfo:
             ref = (
-                store_secret(state, f"{prefix}.url.userinfo", userinfo)
-                if state is not None
+                store_secret(target_state, f"{prefix}.url.userinfo", userinfo)
+                if target_state is not None
                 else _UNAVAILABLE_REF
             )
             netloc = f"{ref}@{host}"
@@ -256,18 +274,30 @@ def _redact_url_secrets_in_text(
         ):
             return match.group(0)
         ref = (
-            store_secret(state, f"{prefix}.url.query.{raw_key.lower()}", raw_val)
-            if state is not None
+            store_secret(target_state, f"{prefix}.url.query.{raw_key.lower()}", raw_val)
+            if target_state is not None
             else _UNAVAILABLE_REF
         )
-        if state is not None and ref:
+        if target_state is not None and ref:
             ref = encode_secret_reference(ref, "url")
         return f"{match.group(1)}{match.group(2)}={ref}"
 
     if query:
         query = _URL_SECRET_PARAM_RE.sub(_replace_param, f"?{query}")[1:]
-    if fragment and "=" in fragment:
-        fragment = re.sub(r"(^|&)([^=&#]+)=([^&#]*)", _replace_param, fragment)
+    if fragment and not _SECRET_REF.fullmatch(fragment.strip()):
+        updated_fragment = (
+            re.sub(r"(^|&)([^=&#]+)=([^&#]*)", _replace_param, fragment)
+            if "=" in fragment
+            else fragment
+        )
+        if updated_fragment != fragment:
+            fragment = updated_fragment
+        else:
+            fragment = (
+                store_secret(target_state, f"{prefix}.url.fragment", fragment)
+                if target_state is not None
+                else _UNAVAILABLE_REF
+            )
     return urlunsplit((parts.scheme, netloc, parts.path, query, fragment))
 
 
@@ -275,6 +305,7 @@ def redact_text_secrets(text: str, state: dict[str, Any] | None, prefix: str) ->
     """Redact inline secrets/PII in text into reversible {{secret:...}} scratchpad refs."""
     if not text:
         return text
+    state = _effective_state(state)
     if state is not None:
         text = str(redact_known_secrets(text, state))
 

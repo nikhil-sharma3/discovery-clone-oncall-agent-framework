@@ -9,7 +9,6 @@ import logging
 import re
 import time
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
 
 from agents import RunContextWrapper
 from src.agents.agent_context import planned_task_id
@@ -52,8 +51,6 @@ _DEDUPABLE_TOOLS = frozenset(
 _LEARNING_ID_RE = re.compile(r"(?m)^learning_id:\s*(\S+)\s*$")
 _LEARNING_TITLE_RE = re.compile(r"(?m)^##\s+(.+?)\s*$")
 _LEARNING_SEPARATOR = "\n\n---\n\n"
-_API_RETURNED_URLS_KEY = "_api_returned_urls"
-_HTTP_URL_RE = re.compile(r"https?://[^\s<>\"'`]+", re.IGNORECASE)
 _AUTO_PERSIST_MIN_CHARS = 2_000
 _AUTO_PERSIST_SKIP_TOOLS = frozenset(
     {
@@ -142,27 +139,6 @@ def _filter_known_learnings(result: str, state: dict[str, Any]) -> str:
     if repeated:
         fresh.append(_known_learning_notice(repeated))
     return _LEARNING_SEPARATOR.join(fresh)
-
-
-def _canonical_http_url(value: str) -> str | None:
-    candidate = value.rstrip(".,;:)]}")
-    try:
-        parts = urlsplit(candidate)
-        if parts.scheme.lower() not in {"http", "https"} or not parts.hostname:
-            return None
-        if parts.username is not None or parts.password is not None or parts.fragment:
-            return None
-        netloc = parts.netloc.lower()
-    except ValueError:
-        return None
-    return urlunsplit((parts.scheme.lower(), netloc, parts.path, parts.query, ""))
-
-
-def _register_returned_urls(result: str, state: dict[str, Any]) -> None:
-    registered: set[str] = state.setdefault(_API_RETURNED_URLS_KEY, set())
-    for match in _HTTP_URL_RE.finditer(result):
-        if url := _canonical_http_url(match.group()):
-            registered.add(url)
 
 
 def _request_data(ctx: RunContextWrapper[AgentRunContext]) -> tuple[dict, list, dict]:
@@ -433,9 +409,23 @@ async def _invoke_tool(  # noqa: C901
                     "json" if safe_payload.lstrip().startswith(("{", "[")) else "text"
                 ),
             )
+    if (
+        succeeded
+        and isinstance(result, str)
+        and tool.name
+        not in {
+            "fetch_urls",
+            "replay_user_curl",
+            "run_local_python",
+            "read_investigation_evidence",
+            "process_investigation_evidence",
+            "read_shared_findings",
+            "discover_tools",
+        }
+        and not tool.name.startswith("delegate_to_")
+    ):
+        result = redact_text_secrets(result, state, prefix=f"tool.{tool.name}")
     track_tool_call(tool.name, status, time.monotonic() - started)
-    if status == "success" and tool.authorizes_returned_urls:
-        _register_returned_urls(result, state)
     if succeeded:
         try:
             from src.agents.tools.code_index_tools import (

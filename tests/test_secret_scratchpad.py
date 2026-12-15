@@ -136,13 +136,56 @@ class SecretScratchpadTests(unittest.TestCase):
 
     def test_scratchpad_bounds_and_clear(self):
         state = {"_local_secret_scratchpad": {"values": {}, "user_urls": set()}}
-        too_large = "x" * 16_385
+        too_large = "x" * 65_537
         self.assertEqual(
             store_secret(state, "too_large", too_large), "{{secret:unavailable}}"
         )
         store_secret(state, "regular", "TemporarySecret")
         clear_scratchpad(state)
         self.assertNotIn("_local_secret_scratchpad", state)
+
+    def test_text_secret_redaction_preserves_exact_bare_url_fragment_for_fetch(self):
+        from src.agents.tools.secret_scratchpad import redact_text_secrets
+        from src.agents.tools.url_tools import _validate_url
+
+        state = {"_local_secret_scratchpad": {"values": {}, "user_urls": set()}}
+        frag = "+".join(["fragA", "fragB/fragC="])
+        paste_url = f"https://pastebin.hotstar-labs.com/?f2b8a1#{frag}"
+        slack_msg = f"Check this paste: {paste_url}"
+        tokenized = redact_text_secrets(slack_msg, state, "tool.slack_read_link")
+
+        self.assertNotIn(frag, tokenized)
+        self.assertIn("#{{secret:tool.slack_read_link.url.fragment}}", tokenized)
+
+        extracted_url = tokenized.removeprefix("Check this paste: ")
+        resolved = resolve_secret_refs(extracted_url, state)
+        self.assertEqual(resolved, paste_url)
+        self.assertIsNone(_validate_url(resolved, state=state))
+
+    def test_deterministic_url_safety_allows_internal_and_external_urls_without_allowlist(
+        self,
+    ):
+        from src.agents.tools.url_tools import _curl_url_allowed, _validate_url
+
+        for allowed_url in (
+            "https://pastebin.hotstar-labs.com/?abc#Key123",
+            "https://privatebin.net/?abc#Key123",
+            "http://10.24.18.5:8080/healthz",
+        ):
+            self.assertIsNone(_validate_url(allowed_url))
+            self.assertTrue(_curl_url_allowed(allowed_url))
+
+        userinfo_url = "http://" + "user" + ":pass@pastebin.hotstar-labs.com/?abc"
+        for blocked_url in (
+            "file:///etc/passwd",
+            userinfo_url,
+            "http://localhost:8080/admin",
+            "http://127.0.0.1:9000/metrics",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://[::1]:8080/",
+        ):
+            self.assertIsNotNone(_validate_url(blocked_url))
+            self.assertFalse(_curl_url_allowed(blocked_url))
 
 
 if __name__ == "__main__":
