@@ -3,6 +3,8 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import os
+import tempfile
 import time
 from collections.abc import Callable
 from typing import Any
@@ -12,6 +14,11 @@ from src.agents.agent_team import AgentTeam
 from src.agents.conversation import social_reply
 from src.agents.core_coordinator import CoreCoordinator
 from src.agents.db_registry import DBRegistry
+from src.agents.file_inspection import (
+    classify_file_bytes,
+    extract_video_keyframes,
+    is_local_capture_extension,
+)
 from src.agents.learning_refinement import refine_learning as run_learning_refinement
 from src.agents.query_result import QueryResult
 from src.agents.research_policy import allows_external_documentation
@@ -181,19 +188,25 @@ class OrchestratorAgent:
         ) = prepare_user_curl_context(query or "", user_statements)
         content_outputs: dict[str, dict[str, str]] = {}
         attachment_entries = []
-        for item in user_attachments or []:
+        local_attachments: dict[str, dict[str, Any]] = {}
+        temp_local_files: list[str] = []
+        skipped_attachments: list[str] = []
+
+        def _store_verified_attachment(
+            filename: str, verified_mime: str, raw_bytes: bytes
+        ) -> None:
             stored = _store_mcp_content(
                 content_outputs,
-                base64.b64encode(item["data"]).decode("ascii"),
-                item["mime_type"],
-                item["mime_type"].startswith("image/"),
-                item["filename"],
+                base64.b64encode(raw_bytes).decode("ascii"),
+                verified_mime,
+                verified_mime.startswith("image/"),
+                filename,
             )
             if stored.startswith("[mcp-content-for-model:"):
                 content_id = stored.split(":", 1)[1][:-1]
                 attachment_entries.append(
                     {
-                        "filename": item["filename"],
+                        "filename": filename,
                         "mime_type": content_outputs[content_id]["mime_type"],
                         "reference": stored,
                     }
@@ -201,26 +214,134 @@ class OrchestratorAgent:
             else:
                 attachment_entries.append(
                     {
-                        "filename": item["filename"],
-                        "mime_type": item["mime_type"],
+                        "filename": filename,
+                        "mime_type": verified_mime,
                         "reference": stored,
                     }
                 )
-        local_attachments: dict[str, dict[str, Any]] = {}
+
+        for item in user_attachments or []:
+            raw_data = item.get("data")
+            filename = str(item.get("filename") or "attachment")
+            declared_mime = str(item.get("mime_type") or "")
+            if not isinstance(raw_data, (bytes, bytearray)) or not raw_data:
+                continue
+            raw_bytes = bytes(raw_data)
+            info = classify_file_bytes(
+                raw_bytes, filename=filename, declared_mime=declared_mime
+            )
+            kind = info["kind"]
+            verified_mime = info["mime_type"]
+            if kind == "audio":
+                logger.info(
+                    "[orchestrator] ignoring audio attachment filename=%s (%s)",
+                    filename,
+                    info["reason"],
+                )
+                continue
+            if kind == "video":
+                temp_video_path: str | None = None
+                try:
+                    with tempfile.NamedTemporaryFile(
+                        prefix="attach-video-", delete=False
+                    ) as tmp:
+                        temp_video_path = tmp.name
+                        tmp.write(raw_bytes)
+                    frames = extract_video_keyframes(
+                        temp_video_path, source_name=filename
+                    )
+                finally:
+                    if temp_video_path:
+                        try:
+                            os.unlink(temp_video_path)
+                        except OSError:
+                            pass
+                if frames:
+                    for frame in frames:
+                        _store_verified_attachment(
+                            frame["filename"], frame["mime_type"], frame["data"]
+                        )
+                else:
+                    skipped_attachments.append(
+                        f"{filename} (video; keyframe extraction unavailable)"
+                    )
+                continue
+            if kind in {"protobuf", "charles"}:
+                suffix = os.path.splitext(filename)[1] or (
+                    ".chls" if kind == "charles" else ".pb"
+                )
+                try:
+                    with tempfile.NamedTemporaryFile(
+                        prefix=f"attach-{kind}-", suffix=suffix, delete=False
+                    ) as tmp:
+                        tmp.write(raw_bytes)
+                        local_path = tmp.name
+                    temp_local_files.append(local_path)
+                    local_attachments[filename] = {
+                        "path": local_path,
+                        "mime_type": verified_mime,
+                        "size": len(raw_bytes),
+                    }
+                    ref_msg = (
+                        "[request-local Charles session (.chls); inspect locally with run_local_python]"
+                        if kind == "charles"
+                        else "[request-local protobuf binary; inspect locally with run_local_python]"
+                    )
+                    attachment_entries.append(
+                        {
+                            "filename": filename,
+                            "mime_type": verified_mime,
+                            "reference": ref_msg,
+                        }
+                    )
+                except OSError:
+                    skipped_attachments.append(f"{filename} ({info['reason']})")
+                continue
+            if kind == "binary" or verified_mime in {
+                "application/octet-stream",
+                "binary/octet-stream",
+            }:
+                logger.info(
+                    "[orchestrator] skipping opaque binary attachment filename=%s (%s)",
+                    filename,
+                    info["reason"],
+                )
+                skipped_attachments.append(f"{filename} ({info['reason']})")
+                continue
+            _store_verified_attachment(filename, verified_mime, raw_bytes)
         for item in user_attachment_paths or []:
             filename = str(item.get("filename") or "slack-attachment.har")
-            if not str(filename).lower().endswith(".har"):
+            if not is_local_capture_extension(filename):
                 continue
+            lower_name = filename.lower()
+            default_mime = (
+                "application/vnd.charles-session"
+                if lower_name.endswith(".chls")
+                else (
+                    "application/x-protobuf"
+                    if lower_name.endswith((".pb", ".protobuf", ".binpb", ".protobin"))
+                    else "application/json"
+                )
+            )
             local_attachments[filename] = {
                 "path": str(item["path"]),
-                "mime_type": str(item.get("mime_type") or "application/json"),
+                "mime_type": str(item.get("mime_type") or default_mime),
                 "size": int(item.get("size") or 0),
             }
+            ref_msg = (
+                "[request-local HAR; analyze_har_attachments reads it locally]"
+                if lower_name.endswith(".har")
+                else (
+                    "[request-local Charles session (.chls); inspect locally with run_local_python]"
+                    if lower_name.endswith(".chls")
+                    else "[request-local protobuf binary; inspect locally with run_local_python]"
+                )
+            )
             attachment_entries.append(
                 {
                     "filename": filename,
                     "mime_type": local_attachments[filename]["mime_type"],
-                    "reference": "[request-local HAR; analyze_har_attachments reads it locally]",
+                    "reference": ref_msg,
                 }
             )
         if attachment_entries:
@@ -229,6 +350,9 @@ class OrchestratorAgent:
                 f"{query}\n\nFiles attached to this request: {names}. "
                 "Use local attachment analysis tools when relevant; do not copy raw file contents into the model context."
             )
+        if skipped_attachments:
+            skipped_str = "; ".join(skipped_attachments)
+            query = f"{query}\n\nSkipped unsupported binary/video attachments (not sent to model): {skipped_str}."
         ctx = AgentContext(
             query=query or "",
             agent_role="core",
@@ -322,6 +446,11 @@ class OrchestratorAgent:
                     )
             close_repository_session(ctx.request_state)
             self._clear_mcp_attachment_store(ctx)
+            for temp_path in temp_local_files:
+                try:
+                    os.unlink(temp_path)
+                except OSError:
+                    pass
             # Source payload caches can be much larger than audit excerpts.
             # Release them before returning the query job result.
             clear_request_evidence_cache(ctx.request_state)

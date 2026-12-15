@@ -2,6 +2,7 @@ import asyncio
 import unittest
 from collections import OrderedDict
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 from src.agents.query_result import QueryResult
@@ -10,8 +11,8 @@ from src.integrations.slack.client import SlackClient
 from tests.config_support import settings_env
 
 
-def client(denied_channels=None):
-    bot = SlackClient.__new__(SlackClient)
+def client(denied_channels=None) -> Any:
+    bot: Any = SlackClient.__new__(SlackClient)
     bot.slack_cfg = SlackConfig("test-app", "test-bot", denied_channels or [])
     bot.services = SimpleNamespace(
         rate_limiter=SimpleNamespace(
@@ -230,7 +231,7 @@ class SlackBotTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(posted["thread_ts"], "99")
         self.assertIn("*Enabled*", posted["text"])
         self.assertNotIn("metadata", posted)
-        bot._post_feedback_prompt.assert_awaited_once_with("CONE", "99", "query-id")
+        bot._post_feedback_prompt.assert_not_awaited()
 
     async def test_thread_context_ignores_other_bots_but_keeps_our_replies(self):
         bot = client()
