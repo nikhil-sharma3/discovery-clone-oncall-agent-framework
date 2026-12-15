@@ -1,0 +1,77 @@
+src/agents/tools/auth_context.py
+  s_192641f25be75f::t_047da009c70df3 60
+src/api/query_routes.py
+  s_192641f25be75f::t_047da009c70df3 211
+tests/test_eks_integration.py
+  s_192641f25be75f::t_4fd4a73f5ac564 82-92
+src/agents/tools/knowledge_tools.py
+  s_192641f25be75f::t_047da009c70df3 22
+src/agents/tools/coralogix_context.py
+  s_192641f25be75f::t_e010bdb4076e4a 1-24,26-30
+  s_192641f25be75f::t_4fd4a73f5ac564 25,31-43
+src/agents/tools/llm_wiki_context.py
+  s_192641f25be75f::t_5c46ef0a50fee9 249
+src/agents/investigation.py
+  s_192641f25be75f::t_4fd4a73f5ac564 189-199
+src/agents/agent_context.py
+  s_192641f25be75f::t_047da009c70df3 11
+src/agents/agent_routing_config.py
+  s_192641f25be75f::t_047da009c70df3 55-60,98-101,290,292,320-322
+  s_192641f25be75f::t_4fd4a73f5ac564 291
+src/agents/tools/search_tools.py
+  s_192641f25be75f::t_047da009c70df3 33
+src/agents/context/coralogix/dashboards.md
+  s_192641f25be75f::t_be01fec9dd5c8c 1-26
+src/agents/context/coralogix.md
+  s_192641f25be75f::t_be01fec9dd5c8c 1-44
+src/agents/agent_router.py
+  s_192641f25be75f::t_047da009c70df3 41-46,50-53
+  s_192641f25be75f::t_055dc17ec347fc 47
+  s_192641f25be75f::t_1912f41984a23c 54-61,179-181
+  s_192641f25be75f::t_4fd4a73f5ac564 48-49
+src/agents/tools/time_tools.py
+  s_192641f25be75f::t_4fd4a73f5ac564 127-137
+README.md
+  s_192641f25be75f::t_047da009c70df3 13
+src/agents/agent_team.py
+  s_192641f25be75f::t_047da009c70df3 20,25,61,194-195,197-198,229
+src/agents/context/coralogix/queries.md
+  s_192641f25be75f::t_4fd4a73f5ac564 1-63
+src/agents/context/coralogix/labels.md
+  s_192641f25be75f::t_be01fec9dd5c8c 1-38
+tests/test_coralogix_agent.py
+  s_192641f25be75f::t_055dc17ec347fc 41
+  s_192641f25be75f::t_bb6c1ffc2aaf97 1-40,42-48,51-92
+  s_192641f25be75f::t_1d11c03894f733 49-50
+src/agents/tools/coralogix_tools.py
+  s_192641f25be75f::t_047da009c70df3 22
+src/agents/tools/url_tools.py
+  s_192641f25be75f::t_047da009c70df3 224
+src/config.py
+  s_192641f25be75f::t_4fd4a73f5ac564 135-145
+src/agents/tools/remote_mcp_tools.py
+  s_192641f25be75f::t_047da009c70df3 58
+src/agents/tool_selection.py
+  s_192641f25be75f::t_4e1822a6708bab 153-159,169-170,175-178
+  s_192641f25be75f::t_4fd4a73f5ac564 160-168,171-174
+src/agents/tools/repository_tools.py
+  s_192641f25be75f::t_4fd4a73f5ac564 21-31
+src/agents/runtime_scope.py
+  s_192641f25be75f::t_5c46ef0a50fee9 139
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "b97f760cce8722e68ca3a6f4b1f97ade0aede37d",
+  "prompts": {},
+  "sessions": {
+    "s_192641f25be75f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a2db-624b-72e0-8f77-be55ca019426",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

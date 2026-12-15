@@ -1,0 +1,45 @@
+src/api/templates/learnings.html
+  s_d40a2ace22dd5d::t_f67608323890c6 127
+src/api/templates/playground.html
+  s_d40a2ace22dd5d::t_f67608323890c6 176
+src/api/db_stats_routes.py
+  s_d40a2ace22dd5d::t_e6a6ee68803c6b 1-2,5,7-8,37,40,42-55,57-64,66-83,85-86,92-94,96-98,100,125-126
+  s_d40a2ace22dd5d::t_d778b0a5916724 56,87-91
+  s_d40a2ace22dd5d::t_2b6a7edbfa3047 6,11-15,17-31,33-36,38-39,41,84,95,101-124,127-156,161-170
+  s_d40a2ace22dd5d::t_2a9c91a4f3aebc 16,32
+  s_d40a2ace22dd5d::t_f7005940ae3adf 65
+  s_d40a2ace22dd5d::t_2889110a2a09f6 3-4,9-10,99
+  s_d40a2ace22dd5d::t_3af4352b4fbf60 157-160
+src/api/templates/tool_guidance.html
+  s_d40a2ace22dd5d::t_f67608323890c6 26
+src/api/templates/db_stats.html
+  s_d40a2ace22dd5d::t_ef400368a76723 1-36,39-43,45-52,54-79,83,87-90,93-102,104-105,107-108,110-118,123-130,134-135,137-141
+  s_d40a2ace22dd5d::t_1ac39ca44ceacf 53
+  s_d40a2ace22dd5d::t_3d62cbede51c4e 81-82
+  s_d40a2ace22dd5d::t_fbf5aa6c9b6d58 106
+  s_d40a2ace22dd5d::t_16e1062096bda7 44,84-86,91-92,136
+  s_d40a2ace22dd5d::t_97b75086257865 80
+  s_d40a2ace22dd5d::t_93c5adf61f63e9 37-38,103,109,119-122,131-133
+src/api/routes.py
+  s_d40a2ace22dd5d::t_cf8e7eb77ede35 1,12
+src/api/templates/tool_recommender.html
+  s_d40a2ace22dd5d::t_f67608323890c6 39
+src/api/templates/knowledge_graph.html
+  s_d40a2ace22dd5d::t_f67608323890c6 44
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "e2c1520cfc566968e8e56073d02ca5c50dec3575",
+  "prompts": {},
+  "sessions": {
+    "s_d40a2ace22dd5d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2426e-466d-7f72-83ba-c3706f7b1ab5",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

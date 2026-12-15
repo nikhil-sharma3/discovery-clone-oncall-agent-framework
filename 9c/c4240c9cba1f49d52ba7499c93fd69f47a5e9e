@@ -1,0 +1,37 @@
+src/agents/context/deployment.md
+  s_d64d842862b242::t_2b8def4236ff38 132-136
+src/agents/tools/harness_api_tools.py
+  s_d64d842862b242::t_2b8def4236ff38 88-91,174-178
+tests/test_agent_team_learning.py
+  s_d64d842862b242::t_ce30b1815feb37 63,65,83-98,101-107
+  s_d64d842862b242::t_77978155c98a53 99-100
+  s_d64d842862b242::t_285444269ec83b 109-115,117-127
+  s_d64d842862b242::t_28965ee2ac0819 116
+  s_d64d842862b242::t_43877269506b0c 108
+src/integrations/harness_api_read_client.py
+  s_d64d842862b242::t_2b8def4236ff38 19,535-538,636-639
+tests/test_harness_api_read_client.py
+  s_d64d842862b242::t_ce30b1815feb37 328,354-392
+src/agents/agent_team.py
+  s_d64d842862b242::t_7f6605d4ad58ef 368
+  s_d64d842862b242::t_4a728d79a04f63 76,313-317,350,352-355,358,370,373-380
+  s_d64d842862b242::t_cfa77886ee25e1 124-140,361-364
+  s_d64d842862b242::t_d4df064704ce3a 357
+  s_d64d842862b242::t_1b42e65b7d1772 327-329
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "9cc4240c9cba1f49d52ba7499c93fd69f47a5e9e",
+  "prompts": {},
+  "sessions": {
+    "s_d64d842862b242": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1e91c-299b-7211-8163-1c56254bbfb0",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

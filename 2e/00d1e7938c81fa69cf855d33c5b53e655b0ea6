@@ -1,0 +1,27 @@
+src/api/query_routes.py
+  s_d64d842862b242::t_16d895d897fac1 149
+src/agents/learning_refinement.py
+  s_d64d842862b242::t_03b2da9c8a8a35 7,15,39-49,149-154,156-170,172-188,190-225
+  s_d64d842862b242::t_3563d5b62c4f57 29-30
+src/api/templates/learnings.html
+  s_d64d842862b242::t_16d895d897fac1 384-385,388-397
+src/api/learning_routes.py
+  s_d64d842862b242::t_16d895d897fac1 3-4,6,8,10,75,106-111,238-239,241-302,321-339
+  s_d64d842862b242::t_8551b26603b340 340
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "2e00d1e7938c81fa69cf855d33c5b53e655b0ea6",
+  "prompts": {},
+  "sessions": {
+    "s_d64d842862b242": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1e91c-299b-7211-8163-1c56254bbfb0",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

@@ -1,0 +1,43 @@
+src/integrations/read_only_mcp_client.py
+  s_192641f25be75f::t_fe047eea3d5967 554-557
+  s_192641f25be75f::t_196b80c5e13816 518-522
+  s_192641f25be75f::t_026c700ce470c8 20
+  s_192641f25be75f::t_b9586479f6235c 12,659,663
+  s_192641f25be75f::t_220851c8f6527e 492,495-498,531-542,547-553,558-567,589-591,593-596,605-606,608-617,631-638,640-644,646,650,652,656,658,660-662,664-666
+  s_192641f25be75f::t_2c8bf222c5a644 622-624
+  s_192641f25be75f::t_4f9614f5959dbb 15,30,256-263
+  s_192641f25be75f::t_10b7a7b967dd2a 543-546
+  s_192641f25be75f::t_b2daee8d1a03f8 505-517,523-530,570,576-577,621,625
+src/llm/tool_to_function.py
+  s_192641f25be75f::t_d653c5babfe4c9 7,19,46-47,52-54,60-61,63,66-69
+  s_192641f25be75f::t_3f35db4e5e047d 70
+src/integrations/coralogix_mcp_client.py
+  s_192641f25be75f::t_f05adba9da9402 18-22,167-175,410-411,415-421
+src/integrations/rovo_mcp_client.py
+  s_192641f25be75f::t_ef494da6aadb22 14,17,271-277
+  s_192641f25be75f::t_6a28309d5db15b 6,28,97-98,104,106
+src/agents/tools/search_tools.py
+  s_192641f25be75f::t_3094989f01fc13 60,135-136,141-142,156
+  s_192641f25be75f::t_1a6d7919a72442 287-288
+src/services/llm/token_tracker.py
+  s_192641f25be75f::t_8ba661d1070b39 28,31
+tests/test_mcp_binary_content.py
+  s_192641f25be75f::t_60b81d33da1075 1-99,104-110,112-116
+  s_192641f25be75f::t_3e852d083a40e7 100-103,111
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "4fda60da5517b0fe581c606727ae612f810a1a1c",
+  "prompts": {},
+  "sessions": {
+    "s_192641f25be75f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a2db-624b-72e0-8f77-be55ca019426",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

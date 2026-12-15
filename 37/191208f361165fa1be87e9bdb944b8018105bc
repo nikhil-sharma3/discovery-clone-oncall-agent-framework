@@ -1,0 +1,69 @@
+src/integrations/slack/attachments.py
+  s_d40a2ace22dd5d::t_953863c3ec7123 1-174
+src/agents/agent_context.py
+  s_d40a2ace22dd5d::t_6e7e760b01190d 63
+src/agents/service_agent.py
+  s_d40a2ace22dd5d::t_59dac0db80a710 447,475
+  s_d40a2ace22dd5d::t_dfc40bf07063b2 13-17,434-437,440-446,448-450,487
+compose.yaml
+  s_d40a2ace22dd5d::t_896068b1650e92 83
+tests/test_agent_team_learning.py
+  s_d40a2ace22dd5d::t_15487d69aef176 17-50
+src/api/query_routes.py
+  s_d40a2ace22dd5d::t_896068b1650e92 315
+  s_d40a2ace22dd5d::t_5a19c498a102f1 44,213,343,348
+src/agents/task_plan.py
+  s_d40a2ace22dd5d::t_91425cf7fc6b79 437
+src/agents/investigation.py
+  s_d40a2ace22dd5d::t_acf88903185ad8 408-412
+src/integrations/slack/agent.py
+  s_d40a2ace22dd5d::t_47c4e815a8befd 215
+src/agents/orchestrator_agent.py
+  s_d40a2ace22dd5d::t_6491da0edb7724 78,95,134,164-180,185,208,520
+python-worker/runner.py
+  s_d40a2ace22dd5d::t_5a19c498a102f1 12,17
+src/agents/tools/har_analysis.py
+  s_d40a2ace22dd5d::t_2fc954d617cd11 1-376
+src/integrations/read_only_mcp_client.py
+  s_d40a2ace22dd5d::t_5a19c498a102f1 531-532,863,904,1262,1270,1282
+src/agents/agent_team.py
+  s_d40a2ace22dd5d::t_6491da0edb7724 38,465-466
+src/llm/tool_to_function.py
+  s_d40a2ace22dd5d::t_ad2931bb8f9f7a 67-71,80
+  s_d40a2ace22dd5d::t_cf4610408186f5 72-79,81-87
+python-worker/server.py
+  s_d40a2ace22dd5d::t_5a19c498a102f1 19,21-22,24,52,54-55
+src/agents/collaboration.py
+  s_d40a2ace22dd5d::t_9a7be5d3d64ce6 189,230-251,256-275,279-281
+  s_d40a2ace22dd5d::t_eb96de42b49426 24,495,497
+  s_d40a2ace22dd5d::t_151c5dfec369bf 26,28
+  s_d40a2ace22dd5d::t_59dac0db80a710 190-229,252-255,276-278
+tests/test_collaboration.py
+  s_d40a2ace22dd5d::t_94f50460c8d582 352-365,376-377
+src/agents/response_formatter.py
+  s_d40a2ace22dd5d::t_4258a06179f5d6 14-18,20,22-37
+src/api/templates/playground.html
+  s_d40a2ace22dd5d::t_5a19c498a102f1 195,254,401-402,415-416,789,791,883
+src/integrations/slack/formatting.py
+  s_d40a2ace22dd5d::t_47c4e815a8befd 11-17,42
+  s_d40a2ace22dd5d::t_35af61df3cfd14 10
+src/agents/tools/python_execution.py
+  s_d40a2ace22dd5d::t_5a19c498a102f1 17-18,73,77
+  s_d40a2ace22dd5d::t_896068b1650e92 89
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "37191208f361165fa1be87e9bdb944b8018105bc",
+  "prompts": {},
+  "sessions": {
+    "s_d40a2ace22dd5d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2426e-466d-7f72-83ba-c3706f7b1ab5",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

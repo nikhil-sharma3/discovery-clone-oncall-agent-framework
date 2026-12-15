@@ -1,0 +1,38 @@
+tests/test_slack_bot.py
+  s_d64d842862b242::t_9650bde69821fd 47-52
+tests/test_learning_facts.py
+  s_d64d842862b242::t_a9a5937a90b624 57-65,67-77
+  s_d64d842862b242::t_6dc7c227fbafc2 66
+  s_d64d842862b242::t_d16e97ef31b9e1 78-122
+docs/slack-setup.md
+  s_d64d842862b242::t_9650bde69821fd 36-38
+src/agents/learning_workflow.py
+  s_d64d842862b242::t_6dc7c227fbafc2 170-172
+  s_d64d842862b242::t_659755058da5e1 130-133,165-169
+src/services/memory/learning_repository.py
+  s_d64d842862b242::t_df4ff60d18f0cb 4-5,10,26-32,187-207
+src/integrations/slack/events.py
+  s_d64d842862b242::t_9650bde69821fd 42
+src/agents/tools/learning_facts.py
+  s_d64d842862b242::t_659755058da5e1 20,22-25,71-81,176
+  s_d64d842862b242::t_a9a5937a90b624 171-175
+src/agents/tools/knowledge_prompts.py
+  s_d64d842862b242::t_6dc7c227fbafc2 23-25
+  s_d64d842862b242::t_659755058da5e1 61-66
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "b69f2de13fd37e721d3e20b92d2c896800d941b9",
+  "prompts": {},
+  "sessions": {
+    "s_d64d842862b242": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1e91c-299b-7211-8163-1c56254bbfb0",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

@@ -1,0 +1,23 @@
+src/agents/tools/knowledge_tools.py
+  s_192641f25be75f::t_91a7a71d6b9d41 170-173
+tests/test_learning_workflow.py
+  s_192641f25be75f::t_a57113e0032546 21
+src/agents/prompts.py
+  s_192641f25be75f::t_f2f60d8727dc37 18-22
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "a243a2c0251f44df744506f5857f707a0568c495",
+  "prompts": {},
+  "sessions": {
+    "s_192641f25be75f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a2db-624b-72e0-8f77-be55ca019426",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

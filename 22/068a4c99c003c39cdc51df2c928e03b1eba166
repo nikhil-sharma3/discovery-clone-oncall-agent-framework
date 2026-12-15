@@ -1,0 +1,26 @@
+.github/workflows/evals.yaml
+  s_e5670bf4314610::t_02b1985ed6d637 35
+tests/test_eval_deployment.py
+  s_e5670bf4314610::t_02b1985ed6d637 37-38,65
+evals/wait_for_deployment.py
+  s_e5670bf4314610::t_02b1985ed6d637 21,41
+README.md
+  s_e5670bf4314610::t_02b1985ed6d637 102
+  s_e5670bf4314610::t_993dcf05cde316 103-104
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "22068a4c99c003c39cdc51df2c928e03b1eba166",
+  "prompts": {},
+  "sessions": {
+    "s_e5670bf4314610": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22797-e0b4-7c51-bfe8-c0730dd225d0",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

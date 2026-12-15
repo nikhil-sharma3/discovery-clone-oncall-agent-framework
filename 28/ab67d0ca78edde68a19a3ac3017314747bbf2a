@@ -1,0 +1,33 @@
+src/agents/collaboration.py
+  s_d64d842862b242::t_e1ed86dbc2b33d 79-80
+  s_d64d842862b242::t_50d08a83d945b4 78
+src/agents/tools/remote_mcp_tools.py
+  s_d64d842862b242::t_e1ed86dbc2b33d 416
+  s_d64d842862b242::t_591b44b14b8988 211-214
+  s_d64d842862b242::t_50d08a83d945b4 414
+src/agents/tools/harness_api_tools.py
+  s_d64d842862b242::t_e1ed86dbc2b33d 107-108
+  s_d64d842862b242::t_50d08a83d945b4 106
+  s_d64d842862b242::t_591b44b14b8988 173-174,201-202
+src/integrations/harness_api_read_client.py
+  s_d64d842862b242::t_591b44b14b8988 240,284,491
+  s_d64d842862b242::t_50d08a83d945b4 131
+src/integrations/slack/formatting.py
+  s_d64d842862b242::t_591b44b14b8988 48
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "28ab67d0ca78edde68a19a3ac3017314747bbf2a",
+  "prompts": {},
+  "sessions": {
+    "s_d64d842862b242": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1e91c-299b-7211-8163-1c56254bbfb0",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

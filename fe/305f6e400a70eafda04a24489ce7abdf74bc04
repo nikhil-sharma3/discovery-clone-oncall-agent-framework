@@ -1,0 +1,40 @@
+src/db/database.py
+  s_d40a2ace22dd5d::t_75549b5f51063b 43-45,53,55-70
+  s_d40a2ace22dd5d::t_1fab2389d5584b 46-49
+src/api/query_jobs.py
+  s_d40a2ace22dd5d::t_75549b5f51063b 198,202,348,534
+  s_d40a2ace22dd5d::t_1fab2389d5584b 322,462
+schema.sql
+  s_d40a2ace22dd5d::t_75549b5f51063b 73-79
+migrations/0001_async_job_control_action.sql
+  s_d40a2ace22dd5d::t_fc70d8bb662b13 1-6,8-10
+  s_d40a2ace22dd5d::t_1fab2389d5584b 7
+Dockerfile
+  s_d40a2ace22dd5d::t_1fab2389d5584b 38
+src/db/models.py
+  s_d40a2ace22dd5d::t_75549b5f51063b 140
+Dockerfile.local
+  s_d40a2ace22dd5d::t_1fab2389d5584b 44
+tests/test_schema_initialization.py
+  s_d40a2ace22dd5d::t_1fab2389d5584b 32,37-44
+compose.playground.yaml
+  s_d40a2ace22dd5d::t_1fab2389d5584b 28
+README.md
+  s_d40a2ace22dd5d::t_1fab2389d5584b 83-89
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "fe305f6e400a70eafda04a24489ce7abdf74bc04",
+  "prompts": {},
+  "sessions": {
+    "s_d40a2ace22dd5d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2426e-466d-7f72-83ba-c3706f7b1ab5",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

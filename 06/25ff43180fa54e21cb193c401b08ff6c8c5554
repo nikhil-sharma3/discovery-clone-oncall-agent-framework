@@ -1,0 +1,24 @@
+src/agents/evidence_requirements.py
+  s_d64d842862b242::t_c3672a7cee14ec 58-59,67-85
+src/agents/task_plan.py
+  s_d64d842862b242::t_03f3fd630ebd23 170-174
+tests/test_evidence_requirements.py
+  s_d64d842862b242::t_c3672a7cee14ec 56-64
+  s_d64d842862b242::t_beb12e9cf7450b 52-55
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "0625ff43180fa54e21cb193c401b08ff6c8c5554",
+  "prompts": {},
+  "sessions": {
+    "s_d64d842862b242": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1e91c-299b-7211-8163-1c56254bbfb0",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

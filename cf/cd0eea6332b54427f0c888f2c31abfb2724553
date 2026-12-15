@@ -1,0 +1,16 @@
+configs/default.yaml
+  h_d9184364fb8f97 25
+src/services/audit/capture.py
+  h_d9184364fb8f97 10-14,29-33,41,75-76,99
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "cfcd0eea6332b54427f0c888f2c31abfb2724553",
+  "prompts": {},
+  "humans": {
+    "h_d9184364fb8f97": {
+      "author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

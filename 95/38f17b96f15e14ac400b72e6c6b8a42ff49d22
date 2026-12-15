@@ -1,0 +1,37 @@
+src/llm/investigation_budget.py
+  s_d64d842862b242::t_116363584e1b12 3-6,17-24,27,30,35
+  s_d64d842862b242::t_0862137672fb0d 25-26,28-29,31-34,36-43,56-60
+tests/test_evidence_requirements.py
+  s_d64d842862b242::t_e90a2e0cea0b1d 18-20
+  s_d64d842862b242::t_e917be5b076672 10-17,21-22
+src/agents/evidence_requirements.py
+  s_d64d842862b242::t_e917be5b076672 5-6,13-15,17-19
+tests/test_investigation_completion.py
+  s_d64d842862b242::t_a3a3ac67f5bf6c 1,28,564-579,581-596,598-604
+  s_d64d842862b242::t_0862137672fb0d 580,597
+  s_d64d842862b242::t_3aae9a9f31c0b9 605
+tests/test_task_plan.py
+  s_d64d842862b242::t_116363584e1b12 18,79-93
+  s_d64d842862b242::t_6ac34179aa9576 94
+src/agents/task_plan.py
+  s_d64d842862b242::t_e917be5b076672 327,371-389
+src/llm/gateway_responses_model.py
+  s_d64d842862b242::t_116363584e1b12 9,46-57
+  s_d64d842862b242::t_e90a2e0cea0b1d 17-20,29-34
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "9538f17b96f15e14ac400b72e6c6b8a42ff49d22",
+  "prompts": {},
+  "sessions": {
+    "s_d64d842862b242": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1e91c-299b-7211-8163-1c56254bbfb0",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

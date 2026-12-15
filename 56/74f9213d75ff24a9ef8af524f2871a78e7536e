@@ -1,0 +1,40 @@
+src/agents/service_agent.py
+  s_d64d842862b242::t_d5aebba298c832 11-14,72-74,80-85
+tests/test_investigation_completion.py
+  s_d64d842862b242::t_10fc1cc1075ddb 11,32-34,36-62,672-691
+  s_d64d842862b242::t_aad89cd4ec7113 35
+  s_d64d842862b242::t_edc0c87e1b65c9 692-693
+tests/test_collaboration.py
+  s_d64d842862b242::t_75f60ab97e572f 460-473,477-479,488-495
+  s_d64d842862b242::t_7e39b65b07a892 474-476
+src/agents/investigation.py
+  s_d64d842862b242::t_ed56b5e6f30e17 155-180
+src/llm/investigation_budget.py
+  s_d64d842862b242::t_2af9abfe4b2a5e 19-22
+src/api/query_routes.py
+  s_d64d842862b242::t_b8fb09afda2fac 172
+src/llm/evidence_compaction.py
+  s_d64d842862b242::t_ed54d9da5d9b56 138,267
+  s_d64d842862b242::t_b11875c87f3d0b 78
+src/api/query_jobs.py
+  s_d64d842862b242::t_43db557fc6a272 52,61
+  s_d64d842862b242::t_a4c17ea35351bc 332
+src/integrations/slack/client.py
+  s_d64d842862b242::t_a4c17ea35351bc 115
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "5674f9213d75ff24a9ef8af524f2871a78e7536e",
+  "prompts": {},
+  "sessions": {
+    "s_d64d842862b242": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1e91c-299b-7211-8163-1c56254bbfb0",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

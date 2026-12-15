@@ -1,0 +1,25 @@
+tests/test_conversation.py
+  s_d40a2ace22dd5d::t_5e82ee3d15ed2c 14-16,25-34,37-49,54-63,65-67,70-72,77-79,81,83-91
+  s_d40a2ace22dd5d::t_320e89a080ef68 13,17-23
+src/integrations/slack/formatting.py
+  s_d40a2ace22dd5d::t_d549a5094faab3 6,21
+src/agents/conversation.py
+  s_d40a2ace22dd5d::t_5e82ee3d15ed2c 18,21-28,34-38,40-42
+  s_d40a2ace22dd5d::t_f750f93fc46887 5-14
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "251cbc5a90ccffcd82ecb8eae6aeae99319e080c",
+  "prompts": {},
+  "sessions": {
+    "s_d40a2ace22dd5d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2426e-466d-7f72-83ba-c3706f7b1ab5",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

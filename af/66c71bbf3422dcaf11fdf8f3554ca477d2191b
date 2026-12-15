@@ -1,0 +1,22 @@
+tests/test_acme_specialist_template.py
+  s_8172aa13e5ce03::t_8fdf6a65efba6b 12,68-81
+  s_8172aa13e5ce03::t_c67fb4a29bfb6a 82
+src/agents/verification_prompts.py
+  s_8172aa13e5ce03::t_8fdf6a65efba6b 84-102,115-118,122-123
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "af66c71bbf3422dcaf11fdf8f3554ca477d2191b",
+  "prompts": {},
+  "sessions": {
+    "s_8172aa13e5ce03": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a0a8a6-fd0a-72b1-ae6a-4b679a0ea64a",
+        "model": "gpt-5.6-terra"
+      },
+      "human_author": "Anirudh Singh <anirudh.singh1@jiostar.com>"
+    }
+  }
+}

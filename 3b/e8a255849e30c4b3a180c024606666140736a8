@@ -1,0 +1,29 @@
+README.md
+  s_e5670bf4314610::t_6a78867791406a 62
+evals/cases.jsonl
+  s_e5670bf4314610::t_127ee00d416cc4 3
+configs/local-playground.yaml
+  s_e5670bf4314610::t_56e02ecaa4547e 8
+  s_e5670bf4314610::t_3084771edaffc4 9
+scripts/setup-hive-local-ca.py
+  s_e5670bf4314610::t_78b233f1b049c6 42-44
+  s_e5670bf4314610::t_127ee00d416cc4 41,45
+compose.yaml
+  s_e5670bf4314610::t_3084771edaffc4 39
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "3be8a255849e30c4b3a180c024606666140736a8",
+  "prompts": {},
+  "sessions": {
+    "s_e5670bf4314610": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22797-e0b4-7c51-bfe8-c0730dd225d0",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

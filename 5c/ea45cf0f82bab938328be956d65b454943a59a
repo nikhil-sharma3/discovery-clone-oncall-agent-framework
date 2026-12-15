@@ -1,0 +1,28 @@
+src/agents/agent_routing_config.py
+  s_192641f25be75f::t_9607d8a4cc02c2 65-76,88-94,194-197
+README.md
+  s_192641f25be75f::t_9607d8a4cc02c2 19,21
+src/agents/tools/coralogix_tools.py
+  s_192641f25be75f::t_9607d8a4cc02c2 50-54,68-72,143-147,167-171,186-190
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "5cea45cf0f82bab938328be956d65b454943a59a",
+  "prompts": {},
+  "humans": {
+    "h_d9184364fb8f97": {
+      "author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  },
+  "sessions": {
+    "s_192641f25be75f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a2db-624b-72e0-8f77-be55ca019426",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

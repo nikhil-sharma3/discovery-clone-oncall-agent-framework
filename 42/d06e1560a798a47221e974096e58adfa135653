@@ -1,0 +1,31 @@
+src/integrations/read_only_mcp_client.py
+  s_192641f25be75f::t_6a26a140b42752 401-403,405-410,412-415,422-423,431-433,440,445-447,450
+src/agents/agent_routing_config.py
+  s_192641f25be75f::t_1a65f0ee6adf28 113-116,320-321,334-343
+src/agents/tools/remote_mcp_tools.py
+  s_192641f25be75f::t_b4d87704d97642 198-203,206-207,239
+src/agents/tools/repository_tools.py
+  s_192641f25be75f::t_4679738614edad 16,124-140,191,193,235,276,300-307,312-317,356,385,387-389,414,441,472-473,478-487,520,523-524,562-566,579-583,604-606,620-622
+tests/test_github_pat_priority.py
+  s_192641f25be75f::t_916b3810074c40 57-85
+tests/test_investigation_regressions.py
+  s_192641f25be75f::t_128b91e816889e 33-58
+tests/test_task_plan.py
+  s_192641f25be75f::t_14f923a79406cc 11,55-62
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "42d06e1560a798a47221e974096e58adfa135653",
+  "prompts": {},
+  "sessions": {
+    "s_192641f25be75f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a2db-624b-72e0-8f77-be55ca019426",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

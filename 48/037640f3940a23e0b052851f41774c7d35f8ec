@@ -1,0 +1,220 @@
+src/integrations/slack/messages.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 57-59,76-78
+src/services/persistence_maintenance.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 28-33,38-42,84-95
+src/services/sql/sql_validator.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 64-66
+tests/test_harness_evidence.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 12-16,18-20,30-32,36-38,46-50,52-58,69-72,82-84,87-89,99-101,105-110,117-121
+tests/test_mcp_binary_content.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 10-15,32-36,38-42,48-51,53-57,63-66,68-72,78-81,89-92,94-98,113-121,127-129,133-136,167-174,177-181,193-195,202-213,220-227,229-231,242-247,253-262,284-287,325-326,329-331,334-340,348-351
+tests/test_schema_initialization.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 39-41
+src/integrations/slack/feedback.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 56-58,113-117,132-134
+src/integrations/repository_diagnostics.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 10-12,14-18,29-33,36-48
+src/services/audit/query_audit_log.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 36-41,43-45,47-57,66-71,130-132
+tests/test_database_connection.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 11-18
+src/services/llm/token_tracker.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 18-20,30-34,38-40,104-106,121-123,125-127,130-132,135-139,188-196
+src/llm/openai_client.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 28-30,96-98,121-123
+tests/test_eks_integration.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 22-24,35-38,51-53,56-59,67-70,85-99,101-103,124-130,132-134,140-159,162-168,176-179,181-184
+src/healthcheck.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 17-21
+src/services/audit/capture.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 52-60
+tests/test_gateway_and_harness.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 17-21,33-38,43-48,54-56,61-67,74-84,86-88,99-102,107-109,124-128,134-138,142-147,151-154
+src/integrations/mcp_auth.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 14-15,49-53,63-65,85-86,98-100,122-125,135-138,140-142
+tests/test_metrics.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 23-25,34-41,47-55,65-67,71-74,76-81,86-88,95-98,104-106,110-113,122-125,130-133,138-141,146-148,164-167,171-175,177-180,185-190,201-203,205-207,209-216
+src/services/core/sql_repair_executor.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 107-109
+tests/test_container_runtime.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 27-30,32-35,37-42,45-48
+tests/test_mcp_auth_notes.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 22,28-32,38-40,47-49,51-53,63-65,67-72,75-78,87-90,95-100,103-107,113-115,122-124,127-129,135-137,139-153,156-158,162-164,169-171,173-186,206-211,226-228
+tests/test_slack_links.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 20-27,31-40,42,46-59,62-69,71,75,77-79,84-89,92-100
+src/services/audit/storage_summary.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 11-14,33-36
+src/agents/tools/url_tools.py
+  s_d40a2ace22dd5d::t_334ce78e5b5852 358-359
+  s_d40a2ace22dd5d::t_8c79bf73cbbee3 27,332-333,342,354,374,390,407,423,425
+tests/test_llm_wiki_context.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 11-16,23-27,30-32,44-50,59-61,67-69,85-91,107-109,116-118,129-136,151-154,158-161,163-166,175-178,184-195
+python-worker/runner.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 17-19,48-53,67-72
+tests/test_playground_threads.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 19-21,23-27,35-40,61-63,88-90,97-99,123-125,140-144,147-149,154-158
+src/agents/tools/playground_attachments.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 22-25,41-49
+src/integrations/hive_schema_client.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 44-46,55-57,73-75,80-82,90-92,94-96,101-107
+src/services/core/native_sql_prompts.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 42-45
+src/services/llm/token_rate_limiter.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 24-26,36-40,107-109
+tests/test_runtime_audit.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 18-20,37-42,65-67,69-74,76-81,84-91,112-116,127-129,144-146,150-158,182-190,217-220
+tests/test_token_limit_switch.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 20-22
+src/agents/tools/native_sql_tools.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 26-29,61-64,83-88,101-105
+src/integrations/launchdarkly_read_client.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 77-79,87-89,95-100,117-122,135-137,143-145,151-156
+src/integrations/rovo_mcp_payload.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 6-8
+tests/test_repository_diagnostics.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 32-34,36-41,66-69,71-78,80-82,101-105,110-112,114-116,118-122,125-127,130-133,139-144,146-154,159-162,165-168,172-173,178-180,182-184,190-195
+src/agents/conversation.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 18,21-28,34,36-42
+src/services/core/native_sql_trace.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 21-25
+src/agents/tools/launchdarkly_tools.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 97-99,128-129,133-135,165-168,241-244,246-248,259-262,269-271,293-295,301-303,441
+src/llm/run_context.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 23-25
+src/services/core/native_sql_init.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 24-26,31-33,52-54
+src/integrations/slack/assistant.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 25-29,60-62,73-75
+src/services/core/sql_response_parser.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 25-27
+src/services/memory/postgres_memory_base.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 57-59
+src/services/core/native_sql_backend.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 144-146
+src/agents/research_policy.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 9-15,19,23-27,32-38,44-53
+src/services/core/native_sql_chunker.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 29-36,52-54
+src/agents/verification_runtime.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 15-17,31-36,47-49,67-71,74-77,97-99,133-140,154-157,164-166,175-179,187-189
+src/llm/progress.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 13-15
+src/services/llm/bifrost_embedding.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 24-26,57-59,63-65,78-82
+tests/test_github_actions_reader.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 22-24,39-41,44-47,55-63,65-68,70-76,87-89,108-109,111-113,122-124,127-129
+src/services/core/schema_context_retriever.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 42-44
+tests/test_atlassian_agent.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 14-20,28-30,35-37
+tests/test_hive_schema.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 41-43,45-47,51-53,69-74,150-152,154-156
+src/agents/tools/secret_scratchpad.py
+  s_d40a2ace22dd5d::t_d13a91ffd8a8b5 23-30
+tests/test_conversation.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 14-21,24-33,36-48,53-62,64-66,69-71,76-78,80,82-90
+tests/test_slack_bot.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 17-19,67-71,82-84,184-186,204-208,216-218,263-265
+src/llm/agent_audit_hooks.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 75-77,180-182
+src/log/logger.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 48-50,53-55
+src/integrations/slack/audit.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 28-31,61-66
+src/integrations/slack/users.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 38-42
+tests/test_slack_mcp.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 15-18,26-46,52-58,60,62-67,70-88,90-97,101,103-114,116-119,122-124,126-139,141-142,144-154,156-158,163-170,172,174-189,194-197,201-217,219,222-223,228-245,247,249-252,262-270,274,277-280,284-301,303-305
+tests/test_repository_evidence.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 15-16,24-26,38-42,46-54,59-61,101-106,112-114,121-126,138-140,153-155,166-168,173-175,180-182,184-186,200-203,214-224
+src/agents/tools/llm_wiki_context.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 35-40,42-46,63-67,70-72,87-89,92-95,101-104,111-113,122-127,144-146,161-163,165-170,176-178,188-190,221-225,236-238,247-251,253-255,258-260
+src/agents/harness_evidence.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 29-34,62-66,69-76
+src/api/playground_conversations.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 94-97
+tests/test_verification_evidence.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 14-16,28-30,41-56,67-81
+src/integrations/github_actions_read_client.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 30-40,51-57,63-65,72-74,81-85,88-90,101-103,114-117,119-121,134-141,180-184,215-219,230-232,234-236,258-262,271-273,281-283
+tests/test_database_disabled.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 19-23,32-34,46-53,65-70,73-75,91-97,114-116,127-129
+tests/test_metric_windows.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 25-27,39-41,55-59,70-72
+src/integrations/slack/formatting.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 44-46
+src/agents/tools/hive_schema.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 30-32,45-47,49-58,63-65,84-85
+evals/wait_for_deployment.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 27-29,56-58
+src/agents/tools/learning_facts.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 519-521,548,555-561,581,583-585,597-599
+src/services/launchdarkly/launchdarkly_service.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 28-30
+src/services/sql/sql_executor.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 48-50,55-57
+src/settings.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 11-13,20-22,37-39
+src/app.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 24-26,28-30
+tests/test_persistence_limits.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 40-50,52-60,70-75,92-94,105-107,114-117,119-126,143-145,152-154,169-175,185-188,190-195
+src/integrations/rovo_mcp_client.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 14-18,85-87,91-93,111,135-137,157-159,182-184,193-197,230-232,254-256,268-272,274-276,279-281,283-286,293-295,302-308,314-315,321-323
+tests/test_document_freshness.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 10-13,16-18,20-22,24-29,31-34,37-48
+src/agents/tools/github_actions_tools.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 33-35,44-47
+src/agents/tools/slack_links.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 12-19,25-32,35,38-50,54,58,65-68,70-72,74-78,80-83,85-102
+tests/test_launchdarkly_agent.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 64-70,72-76,96-101,111-121,124-127,131-133,148-153,164-166,171-174,187-191,195-197,199-201,208-212,218-222,231-236,263-265,319-321,332-334,355-357,372-374,390-394,416-426,437-439
+src/agents/tools/time_tools.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 30-32,90-92,107-109
+tests/test_learning_graph.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 36
+tests/test_query_jobs.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 33-35,38-40,49-56,69-73,75-77,86-88,95-101,110-112,114-119,123-125,128-142,151-157,167-172,178-180,183-189,194-196,198-200
+tests/test_research_policy.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 30-37,41-51,59-61,64-82,85-90,92-94,99-109,115-118,120-123,146-150
+src/agents/tools/search_tools.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 36-43,79-81,113-117,119-121,164-167,173-176,182-184,211-216,271-273,287-289,299-304,306-308,328-330,335-337
+tests/test_secret_scratchpad.py
+  s_d40a2ace22dd5d::t_bb52bb7aed22f6 97-99,128,140-142
+  s_d40a2ace22dd5d::t_d92efc7c5c03b7 1-89,93-96,100-127,129-139,143-149
+  s_d40a2ace22dd5d::t_b25e02928ae72a 90-92
+tests/config_support.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 13-19
+src/agents/tools/python_execution.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 42-44,97,135-143
+src/api/middleware.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 43-51,66-71,74-76,92-96
+src/services/memory/tool_memory_postgres.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 81-85,109-112
+tools/proto_decoder/update_bundle.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 42,66-69,73-75
+src/agents/verification_agent.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 73-75,82-86,127-131,151-153,158-160,178-181,192-194,199-203,205-207,223-228,234-236,254-255,261-264,303-306,308-311,313-315,320-322
+src/db/database.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 21-28,55-57
+src/api/feedback_routes.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 16-18,30-32
+src/llm/tool_quotas.py
+  s_d40a2ace22dd5d::t_184984a675b1dc 17-24
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "48037640f3940a23e0b052851f41774c7d35f8ec",
+  "prompts": {},
+  "sessions": {
+    "s_d40a2ace22dd5d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2426e-466d-7f72-83ba-c3706f7b1ab5",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

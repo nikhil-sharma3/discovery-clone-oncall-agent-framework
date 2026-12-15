@@ -1,0 +1,24 @@
+src/agents/tools/search_tools.py
+  s_192641f25be75f::t_2c6f1880485ed1 56,173-174
+  s_192641f25be75f::t_369c5defd62472 141-146
+  s_192641f25be75f::t_a5e5d1fd389d1a 55,140,147-152
+src/integrations/rovo_mcp_client.py
+  s_192641f25be75f::t_e1cf2f2ad9b382 25,94-96,99-100,200,207
+  s_192641f25be75f::t_343c7cee291ca1 97-98
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "21e13cb82ef395e5eaad8e24973807d8a7ff8c4e",
+  "prompts": {},
+  "sessions": {
+    "s_192641f25be75f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a2db-624b-72e0-8f77-be55ca019426",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

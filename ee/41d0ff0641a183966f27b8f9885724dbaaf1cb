@@ -1,0 +1,21 @@
+src/agents/prompts.py
+  s_192641f25be75f::t_6dada07ffed443 8-13
+README.md
+  s_192641f25be75f::t_6dada07ffed443 25
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "ee41d0ff0641a183966f27b8f9885724dbaaf1cb",
+  "prompts": {},
+  "sessions": {
+    "s_192641f25be75f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a2db-624b-72e0-8f77-be55ca019426",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

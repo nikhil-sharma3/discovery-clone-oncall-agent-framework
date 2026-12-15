@@ -1,0 +1,34 @@
+src/agents/core_coordinator.py
+  h_d9184364fb8f97 141
+src/agents/orchestrator_agent.py
+  h_d9184364fb8f97 515,585
+src/agents/service_agent.py
+  h_d9184364fb8f97 656
+src/agents/tool_guidance.py
+  h_d9184364fb8f97 1101
+src/agents/tool_recommender.py
+  h_d9184364fb8f97 128,525
+src/agents/tools/repository_tools.py
+  h_d9184364fb8f97 1013
+src/agents/tools/secret_scratchpad.py
+  h_d9184364fb8f97 180
+src/agents/tools/url_tools.py
+  h_d9184364fb8f97 139,684-688,1119-1121,1131-1133,1149-1153,1356,1736
+src/integrations/repository_cache.py
+  h_d9184364fb8f97 547
+src/integrations/repository_sessions.py
+  h_d9184364fb8f97 254
+src/llm/evidence_compaction.py
+  h_d9184364fb8f97 716
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "59430181527bbf0baea160900f003ae7ad55607b",
+  "prompts": {},
+  "humans": {
+    "h_d9184364fb8f97": {
+      "author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

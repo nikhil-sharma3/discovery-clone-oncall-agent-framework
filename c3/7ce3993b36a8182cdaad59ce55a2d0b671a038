@@ -1,0 +1,50 @@
+src/agents/tool_selection.py
+  s_d64d842862b242::t_8a1f7f9bf996ae 26
+  s_d64d842862b242::t_fdb2dbb3f01dc6 28,34-37,42-45
+  s_d64d842862b242::t_a59a4239e5536e 23,38-41
+  s_d64d842862b242::t_e84a60b2b2e176 3-6,24,32,46-50,55
+  s_d64d842862b242::t_c73a0d7daa315c 22
+  s_d64d842862b242::t_dfb4e2ba953456 25,27,29-31,33,51-54
+  s_d64d842862b242::t_db9150842b5dad 56-57
+src/llm/agent_runtime.py
+  s_d64d842862b242::t_0ca33a6e076225 21-42,57-63
+src/agents/core_coordinator.py
+  s_d64d842862b242::t_c6c86786b0edbd 109
+  s_d64d842862b242::t_9ce739ecdbfdde 10,63,66,69-108,110-111
+src/agents/tools/launchdarkly_tools.py
+  s_d64d842862b242::t_50c3606b6a9af0 436-437
+src/agents/agent_team.py
+  s_d64d842862b242::t_b09a705f2ff1a2 420
+  s_d64d842862b242::t_78140a2a50d607 21,421-423
+  s_d64d842862b242::t_510fd5ad5cb293 424
+src/agents/service_agent.py
+  s_d64d842862b242::t_66ae3b634e52e0 19-20,232-235,237,252
+src/llm/async_runner.py
+  s_d64d842862b242::t_51364aaa7db5af 93-101
+src/agents/tools/tool_def.py
+  s_d64d842862b242::t_0932eb0929665d 35-37,45,51-52,55
+  s_d64d842862b242::t_f6abc6f148ab2d 38,53-54
+src/agents/tools/remote_mcp_tools.py
+  s_d64d842862b242::t_dd2535105da844 17-21,309
+  s_d64d842862b242::t_94ea480828acd0 310
+src/agents/tools/coralogix_tools.py
+  s_d64d842862b242::t_574242366fb97b 116-117,164-165,185-186,205-206
+src/agents/task_plan.py
+  s_d64d842862b242::t_7bcf8ca49b93bf 141
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "c37ce3993b36a8182cdaad59ce55a2d0b671a038",
+  "prompts": {},
+  "sessions": {
+    "s_d64d842862b242": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1e91c-299b-7211-8163-1c56254bbfb0",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

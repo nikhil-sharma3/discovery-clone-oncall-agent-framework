@@ -1,0 +1,20 @@
+src/api/playground_uploads.py
+  s_d40a2ace22dd5d::t_e9f68fb5f39f86 198
+  s_d40a2ace22dd5d::t_185b2052a10e3a 124,199-202
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "300b8d2004abd4b66bc3dc95e1e75ae89ea2094b",
+  "prompts": {},
+  "sessions": {
+    "s_d40a2ace22dd5d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2426e-466d-7f72-83ba-c3706f7b1ab5",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

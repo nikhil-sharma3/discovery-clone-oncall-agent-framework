@@ -1,0 +1,59 @@
+tests/test_persistence_limits.py
+  s_192641f25be75f::t_81fb9578005a46 1-148
+src/services/memory/learning_repository.py
+  s_192641f25be75f::t_c843bcaa2d6b44 15,26-28,31-33,36-42,52,55-60,73-76,84
+  s_192641f25be75f::t_51b98e04b00c70 9-13,29-30,34-35,61-72,77-83
+src/services/audit/query_audit_log.py
+  s_192641f25be75f::t_40bd7eaec87c83 7,9,17,32,40-42,59-60
+  s_192641f25be75f::t_51b98e04b00c70 43-55
+src/services/memory/learning_limits.py
+  s_192641f25be75f::t_a86fb45051a8f6 1-17,21-36,40-47,51
+  s_192641f25be75f::t_51b98e04b00c70 18-20,48-50
+  s_192641f25be75f::t_40bd7eaec87c83 37-39
+src/agents/tools/learning_facts.py
+  s_192641f25be75f::t_3eeb36b83bd398 15,22,25,29-30
+src/services/persistence_maintenance.py
+  s_192641f25be75f::t_ffd505ee7f7f3f 1-10,12-23,38-60,66-67
+  s_192641f25be75f::t_b6651582ad93ff 11,61-62,65
+  s_192641f25be75f::t_51b98e04b00c70 24-37
+  s_192641f25be75f::t_537bdda75a0b9c 63-64
+tests/test_learning_facts.py
+  s_192641f25be75f::t_b6651582ad93ff 57-64
+  s_192641f25be75f::t_74348d04023f5a 29
+src/services/audit/capture.py
+  s_192641f25be75f::t_b6651582ad93ff 5,17
+  s_192641f25be75f::t_40bd7eaec87c83 10-11
+configs/default.yaml
+  s_192641f25be75f::t_40bd7eaec87c83 11-13
+src/agents/learning_workflow.py
+  s_192641f25be75f::t_74348d04023f5a 78,108
+  s_192641f25be75f::t_81fb9578005a46 109-110
+src/agents/tools/knowledge_tools.py
+  s_192641f25be75f::t_51b98e04b00c70 13-17
+  s_192641f25be75f::t_81fb9578005a46 168-169
+  s_192641f25be75f::t_40bd7eaec87c83 101
+  s_192641f25be75f::t_3eeb36b83bd398 42,45,52,104-109,141-142
+README.md
+  s_192641f25be75f::t_537bdda75a0b9c 226-231
+  s_192641f25be75f::t_d5d940bffb1026 120
+src/services/audit/storage_summary.py
+  s_192641f25be75f::t_51b98e04b00c70 11,22-28
+  s_192641f25be75f::t_74348d04023f5a 10,30
+  s_192641f25be75f::t_ffd505ee7f7f3f 1-9,12-21,29,31-40
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "1189ec921b668dc9d46628565ed05ed6ab21f354",
+  "prompts": {},
+  "sessions": {
+    "s_192641f25be75f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a2db-624b-72e0-8f77-be55ca019426",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

@@ -1,0 +1,82 @@
+tests/test_tool_catalog.py
+  s_e5670bf4314610::t_dddacb702cc12f 84
+  s_e5670bf4314610::t_95e8ab9271efa9 1,4,10,85-122
+src/agents/task_plan.py
+  s_e5670bf4314610::t_f994df9075bfa6 225-229
+  s_e5670bf4314610::t_a32b487f93a6ac 8,12,180-197,300-305,351
+  s_e5670bf4314610::t_462e46bf4cd56f 410-411
+src/agents/investigation.py
+  s_e5670bf4314610::t_399236ebd18080 43-47,250-254,256-258
+  s_e5670bf4314610::t_5c993b4a83e871 255
+src/llm/evidence_compaction.py
+  s_e5670bf4314610::t_a32b487f93a6ac 394
+src/agents/agent_context.py
+  s_e5670bf4314610::t_a32b487f93a6ac 5,12-20,24-26,30-35,38-40,48
+  s_e5670bf4314610::t_b1643ed522c730 27-29,36-37
+src/agents/agent_routing_config.py
+  s_e5670bf4314610::t_a32b487f93a6ac 442-445
+  s_e5670bf4314610::t_799438ef72e500 137-138,143-145
+src/agents/collaboration.py
+  s_e5670bf4314610::t_b1643ed522c730 14,344-345,347-354,399
+  s_e5670bf4314610::t_399236ebd18080 16,86-87,151,343,346,355,360,362,386
+src/agents/evidence_requirements.py
+  s_e5670bf4314610::t_399236ebd18080 86,91-98,102-103
+  s_e5670bf4314610::t_b1643ed522c730 99-101
+  s_e5670bf4314610::t_82e220fa2eae7c 45-48,104-105,108-109
+src/services/audit/capture.py
+  s_e5670bf4314610::t_b1643ed522c730 52
+src/llm/tool_call_runtime.py
+  s_e5670bf4314610::t_f994df9075bfa6 51-53,58-59,137
+  s_e5670bf4314610::t_ce628ea9adeb6a 54-57
+  s_e5670bf4314610::t_1f522b7ded076c 184-196,232,268
+README.md
+  s_e5670bf4314610::t_dddacb702cc12f 3,92
+src/agents/tools/repository_tools.py
+  s_e5670bf4314610::t_b1643ed522c730 189,201,291
+  s_e5670bf4314610::t_a32b487f93a6ac 176-182,184-185,187-188,190-196,209,211-213
+  s_e5670bf4314610::t_060f94944b775e 183,186
+src/agents/agent_team.py
+  s_e5670bf4314610::t_2487cdbc04963c 6,249-252,269-286,425,427-428,437-440,454
+src/agents/knowledge_agent.py
+  s_e5670bf4314610::t_f9f5ddc1286071 83
+src/agents/runtime_scope.py
+  s_e5670bf4314610::t_cf9c4f1fed9123 152
+src/agents/tool_selection.py
+  s_e5670bf4314610::t_55f174a3ee253a 26
+src/agents/tools/tool_def.py
+  s_e5670bf4314610::t_f3fede1432c452 17,35,43-55,61
+src/llm/agent_audit_hooks.py
+  s_e5670bf4314610::t_c7eaa5bb25fd15 8,11,75,110-112,177-178
+src/llm/run_context.py
+  s_e5670bf4314610::t_c76559bd4883ba 16
+src/llm/tool_catalog.py
+  s_e5670bf4314610::t_1aefe04db933bf 35,106
+src/llm/tool_to_function.py
+  s_e5670bf4314610::t_e1783700e7c734 12,82,124
+tests/test_evidence_requirements.py
+  s_e5670bf4314610::t_7be52126732685 18-26
+tests/test_gql_context.py
+  s_e5670bf4314610::t_7e74de09420d99 3,11,41
+tests/test_investigation_regressions.py
+  s_e5670bf4314610::t_47b1e4a45b950c 1,4,15-16,67-88,92-96
+tests/test_repository_cache.py
+  s_e5670bf4314610::t_f5e5acfba8d93b 238-271
+tests/test_task_plan.py
+  s_e5670bf4314610::t_7ea0f63a1b380c 430-474
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "56a05de18c2afc6a17b7fc00b25e494d973022b5",
+  "prompts": {},
+  "sessions": {
+    "s_e5670bf4314610": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22797-e0b4-7c51-bfe8-c0730dd225d0",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

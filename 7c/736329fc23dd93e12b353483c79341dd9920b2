@@ -1,0 +1,18 @@
+src/agents/tools/secret_scratchpad.py
+  h_d9184364fb8f97 13-14
+src/agents/tools/url_tools.py
+  h_d9184364fb8f97 96
+src/llm/evidence_compaction.py
+  h_d9184364fb8f97 13,402
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "7c736329fc23dd93e12b353483c79341dd9920b2",
+  "prompts": {},
+  "humans": {
+    "h_d9184364fb8f97": {
+      "author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

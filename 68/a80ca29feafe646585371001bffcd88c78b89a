@@ -1,0 +1,24 @@
+src/agents/orchestrator_agent.py
+  s_192641f25be75f::t_c5f56d84078eab 193-196
+README.md
+  s_192641f25be75f::t_c5f56d84078eab 199,235
+tests/test_investigation_completion.py
+  s_192641f25be75f::t_c5f56d84078eab 277-279,282-314
+  s_192641f25be75f::t_2d566de980ca1e 280-281
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "68a80ca29feafe646585371001bffcd88c78b89a",
+  "prompts": {},
+  "sessions": {
+    "s_192641f25be75f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a2db-624b-72e0-8f77-be55ca019426",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

@@ -1,0 +1,33 @@
+src/agents/knowledge_agent.py
+  s_192641f25be75f::t_75995a7731bad6 32
+  s_192641f25be75f::t_fee2b4c0f4c331 11,31
+src/agents/agent_routing_config.py
+  s_192641f25be75f::t_fee2b4c0f4c331 7,313-314,338
+src/agents/service_agent.py
+  s_192641f25be75f::t_fee2b4c0f4c331 14,79
+src/agents/prompts.py
+  s_192641f25be75f::t_fee2b4c0f4c331 7-19,32
+src/agents/tools/search_tools.py
+  s_192641f25be75f::t_75995a7731bad6 36,44,105
+  s_192641f25be75f::t_fee2b4c0f4c331 43,102-104,106
+tests/test_document_freshness.py
+  s_192641f25be75f::t_75995a7731bad6 1-36
+README.md
+  s_192641f25be75f::t_2a57d26b139290 25-26
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "c11f1dad50f98f11d09eb772a3f77af151e2b52c",
+  "prompts": {},
+  "sessions": {
+    "s_192641f25be75f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a2db-624b-72e0-8f77-be55ca019426",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

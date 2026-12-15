@@ -1,0 +1,95 @@
+src/integrations/slack/attachments.py
+  s_d40a2ace22dd5d::t_953863c3ec7123 1-68,83-86,221-228
+  s_d40a2ace22dd5d::t_6c0e2d288fdac7 129
+  s_d40a2ace22dd5d::t_cc92f65f8b589f 69-82,87-128,130-218
+  s_d40a2ace22dd5d::t_c10101c160e813 219-220
+src/agents/agent_context.py
+  s_d40a2ace22dd5d::t_6e7e760b01190d 63
+src/agents/service_agent.py
+  s_d40a2ace22dd5d::t_59dac0db80a710 447,475
+  s_d40a2ace22dd5d::t_dfc40bf07063b2 13-17,434-437,440-446,448-450,487
+compose.yaml
+  s_d40a2ace22dd5d::t_896068b1650e92 83
+tests/test_agent_team_learning.py
+  s_d40a2ace22dd5d::t_15487d69aef176 17-50
+src/api/query_routes.py
+  s_d40a2ace22dd5d::t_896068b1650e92 315
+  s_d40a2ace22dd5d::t_5a19c498a102f1 44,213,343,348
+src/agents/task_plan.py
+  s_d40a2ace22dd5d::t_91425cf7fc6b79 437
+src/agents/investigation.py
+  s_d40a2ace22dd5d::t_acf88903185ad8 408-412
+src/integrations/slack/agent.py
+  s_d40a2ace22dd5d::t_47c4e815a8befd 215
+src/agents/orchestrator_agent.py
+  s_d40a2ace22dd5d::t_6491da0edb7724 78,95,134,164-180,185,208,520
+python-worker/runner.py
+  s_d40a2ace22dd5d::t_5a19c498a102f1 12,17
+src/agents/tools/har_analysis.py
+  s_d40a2ace22dd5d::t_2fc954d617cd11 1-41,54-124,126-217,222,227-238,242-263,264-266,268-270,272-275,277,286,323-364,366-380,384-401
+  s_d40a2ace22dd5d::t_14620b75aae96f 125,218-221,223-226,239-241,365,381-383
+  s_d40a2ace22dd5d::t_ac265b8874dcd4 42-53,267,271,276,278-285,287-322
+src/integrations/read_only_mcp_client.py
+  s_d40a2ace22dd5d::t_5a19c498a102f1 531-532,863,904,1262,1270,1282
+src/agents/agent_team.py
+  s_d40a2ace22dd5d::t_6491da0edb7724 38,465-466
+src/llm/tool_to_function.py
+  s_d40a2ace22dd5d::t_ad2931bb8f9f7a 73
+  s_d40a2ace22dd5d::t_cf4610408186f5 76-79,87,89
+  s_d40a2ace22dd5d::t_14620b75aae96f 7-13,39,46-48,63,68-72,74-75,80-86,88,90-95,97-101,111-113,135-136,149-151,155-158
+python-worker/server.py
+  s_d40a2ace22dd5d::t_5a19c498a102f1 19,21-22,24,52,54-55
+src/agents/collaboration.py
+  s_d40a2ace22dd5d::t_9a7be5d3d64ce6 189,230-251,256-275,279-281
+  s_d40a2ace22dd5d::t_eb96de42b49426 24,495,497
+  s_d40a2ace22dd5d::t_151c5dfec369bf 26,28
+  s_d40a2ace22dd5d::t_59dac0db80a710 190-229,252-255,276-278
+tests/test_collaboration.py
+  s_d40a2ace22dd5d::t_94f50460c8d582 352-365,376-377
+src/agents/response_formatter.py
+  s_d40a2ace22dd5d::t_4258a06179f5d6 22-26,28,30-34,37
+  s_d40a2ace22dd5d::t_47372c4a27b80b 14-21,35-36,38-47
+src/api/templates/playground.html
+  s_d40a2ace22dd5d::t_5a19c498a102f1 195,254,401-402,415-416,789,791,883
+src/integrations/slack/formatting.py
+  s_d40a2ace22dd5d::t_47c4e815a8befd 11-17,42
+  s_d40a2ace22dd5d::t_35af61df3cfd14 10
+  s_d40a2ace22dd5d::t_14620b75aae96f 44
+src/agents/tools/python_execution.py
+  s_d40a2ace22dd5d::t_5a19c498a102f1 17-18,73,77
+  s_d40a2ace22dd5d::t_896068b1650e92 89
+Dockerfile.local
+  s_d40a2ace22dd5d::t_43529460e3379e 33-35
+requirements.txt
+  s_d40a2ace22dd5d::t_0faa04e62b7da1 20
+src/services/memory/learning_repository.py
+  s_d40a2ace22dd5d::t_e60bd27a8436b9 460-461,535-537,584,586,591-616,628
+  s_d40a2ace22dd5d::t_6b873a18ef5fb0 468-473
+  s_d40a2ace22dd5d::t_f2b803b16cf711 572
+src/agents/learning_refinement.py
+  s_d40a2ace22dd5d::t_ab4ca82f33f77c 1,36
+  s_d40a2ace22dd5d::t_edb3ad832cd303 51-52,75-77
+src/api/templates/learnings.html
+  s_d40a2ace22dd5d::t_65054530fed3e0 317,416-418,444-446,453,455,469-474,554-560
+  s_d40a2ace22dd5d::t_e816f3cd9b7f29 485-486,488
+src/api/learning_routes.py
+  s_d40a2ace22dd5d::t_ccb5dcb441de23 594-598
+  s_d40a2ace22dd5d::t_9a14346da7982c 169-173,175,180
+  s_d40a2ace22dd5d::t_750a89970efd29 141,143,145,167-168,174,176-179,181-189,457-458,533
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "b4d90e9b23dbe7d72babd2a913103b6e3a517a2b",
+  "prompts": {},
+  "sessions": {
+    "s_d40a2ace22dd5d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2426e-466d-7f72-83ba-c3706f7b1ab5",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

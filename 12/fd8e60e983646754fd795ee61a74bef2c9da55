@@ -1,0 +1,39 @@
+src/agents/tools/api_tool_loader.py
+  s_d40a2ace22dd5d::t_686454d33debe2 31-33
+tests/test_agent_team_learning.py
+  s_d40a2ace22dd5d::t_9abf56af767784 221-222
+src/agents/tools/api_tool_runtime.py
+  s_d40a2ace22dd5d::t_686454d33debe2 114
+src/llm/evidence_compaction.py
+  s_d40a2ace22dd5d::t_686454d33debe2 241
+src/agents/agent_team.py
+  s_d40a2ace22dd5d::t_9abf56af767784 640
+src/agents/learning_workflow.py
+  s_d40a2ace22dd5d::t_025c767b038bc7 1021-1026
+  s_d40a2ace22dd5d::t_686454d33debe2 195,366,488,540-541,861-862
+  s_d40a2ace22dd5d::t_9abf56af767784 771-774,783-785
+src/agents/tools/learning_facts.py
+  s_d40a2ace22dd5d::t_9abf56af767784 222-223
+tests/test_learning_workflow.py
+  s_d40a2ace22dd5d::t_025c767b038bc7 107-110
+src/agents/learning_refinement.py
+  s_d40a2ace22dd5d::t_686454d33debe2 46-47,72-74,155
+  s_d40a2ace22dd5d::t_6cb9215f1612a0 48-50,192-195
+  s_d40a2ace22dd5d::t_9abf56af767784 183-185,188
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "12fd8e60e983646754fd795ee61a74bef2c9da55",
+  "prompts": {},
+  "sessions": {
+    "s_d40a2ace22dd5d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2426e-466d-7f72-83ba-c3706f7b1ab5",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

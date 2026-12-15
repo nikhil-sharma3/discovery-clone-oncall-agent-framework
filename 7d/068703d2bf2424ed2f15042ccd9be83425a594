@@ -1,0 +1,29 @@
+src/api/query_routes.py
+  s_d64d842862b242::t_33cf6e7fda2cd8 39-41,168,270,298,302-303
+  s_d64d842862b242::t_09e79370ee5115 36-37
+src/api/templates/playground.html
+  s_d64d842862b242::t_1b7080a9f0efdf 386,388,395,755-760,762,764-770,838,871-880
+  s_d64d842862b242::t_613a7fb49b63bb 194,253-254,375-376,389-390,761,763,870
+  s_d64d842862b242::t_0efd7733842fe2 751
+  s_d64d842862b242::t_aaf41a208b7540 789-805
+src/integrations/read_only_mcp_client.py
+  s_d64d842862b242::t_587f29352f960b 466,707
+tests/test_playground_threads.py
+  s_d64d842862b242::t_5c4376b48e1c37 44-45
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "7d068703d2bf2424ed2f15042ccd9be83425a594",
+  "prompts": {},
+  "sessions": {
+    "s_d64d842862b242": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1e91c-299b-7211-8163-1c56254bbfb0",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

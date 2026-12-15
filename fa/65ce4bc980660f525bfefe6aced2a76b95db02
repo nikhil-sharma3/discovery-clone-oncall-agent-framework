@@ -1,0 +1,56 @@
+README.md
+  s_192641f25be75f::t_e5093e9198e377 38
+  s_192641f25be75f::t_aa67a5ef09d952 19,29-31
+  s_192641f25be75f::t_b3a0a42dce51c9 39-48
+src/agents/tools/remote_mcp_tools.py
+  s_192641f25be75f::t_8b50b1df57739e 110-118,213
+  s_192641f25be75f::t_e3fe970b131679 1-63,65-75,78,80-81,85-109,119-133,135-136,143-164,176-178,180-193,197-207,209-212,214-218
+  s_192641f25be75f::t_4eee0365c069b9 76-77,79
+  s_192641f25be75f::t_117b39df35ff88 64,82-84,138-142
+  s_192641f25be75f::t_3d0f68cbe18208 137
+  s_192641f25be75f::t_779fd01ad4fc7b 134,165-175,179,194-196,208
+src/integrations/read_only_mcp_client.py
+  s_192641f25be75f::t_4eee0365c069b9 26-30,189-193
+  s_192641f25be75f::t_3d0f68cbe18208 23,212-213
+  s_192641f25be75f::t_5ab8eee26d7861 56-64,70,178-179
+  s_192641f25be75f::t_117b39df35ff88 65-69,255-257
+  s_192641f25be75f::t_79c7945e910128 1-22,24-25,31-55,71-177,180-188,194-211,214-254
+compose.yaml
+  s_192641f25be75f::t_6eb97c322f47f9 1-8,10-35,38-39,53-61,63-74
+  s_192641f25be75f::t_aa67a5ef09d952 40-52
+  s_192641f25be75f::t_e8fb4e6b22917a 9,62
+  s_192641f25be75f::t_9cf597ae4084f8 36-37
+src/agents/subagent_hub.py
+  s_192641f25be75f::t_e1f61ad2270f5e 16,23,59-65,84,111,120-124
+  s_192641f25be75f::t_60d13616691e8e 38-45
+  s_192641f25be75f::t_4eee0365c069b9 88-92
+src/agents/agent_routing_config.py
+  s_192641f25be75f::t_3d0f68cbe18208 43-49
+src/config.py
+  s_192641f25be75f::t_85013f60463dba 78-87,209-211,262-312,334-336
+  s_192641f25be75f::t_9cf597ae4084f8 320-327
+  s_192641f25be75f::t_dab83aa378cc64 77
+.env.example
+  s_192641f25be75f::t_aa67a5ef09d952 20-35
+  s_192641f25be75f::t_6eb97c322f47f9 1-3,7-13,17-19,36-48
+  s_192641f25be75f::t_72951f51359e62 4-6
+  s_192641f25be75f::t_9cf597ae4084f8 14-16
+Dockerfile.local
+  s_192641f25be75f::t_6eb97c322f47f9 1-18
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "fa65ce4bc980660f525bfefe6aced2a76b95db02",
+  "prompts": {},
+  "sessions": {
+    "s_192641f25be75f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a2db-624b-72e0-8f77-be55ca019426",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

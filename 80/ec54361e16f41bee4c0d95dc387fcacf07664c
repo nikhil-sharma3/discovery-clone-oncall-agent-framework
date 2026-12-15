@@ -1,0 +1,25 @@
+Dockerfile.local
+  s_d64d842862b242::t_9e86b451c5bd65 11,13-16,19
+  s_d64d842862b242::t_e5d7a85b1e5504 20
+  s_d64d842862b242::t_f95b4ec736c71b 10,12
+src/integrations/read_only_mcp_client.py
+  s_d64d842862b242::t_1c632e75c1b4f5 529-553,604-613,653-654
+Dockerfile
+  s_d64d842862b242::t_f95b4ec736c71b 7,9
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "80ec54361e16f41bee4c0d95dc387fcacf07664c",
+  "prompts": {},
+  "sessions": {
+    "s_d64d842862b242": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1e91c-299b-7211-8163-1c56254bbfb0",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

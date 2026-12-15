@@ -1,0 +1,29 @@
+src/agents/tools/url_tools.py
+  s_ace5c32d12e118::t_260965321e5f03 440-462,476-487,489-491,493-494,497-509,511-523,525-528,530,551,553-560,562-570,572-574,627,644,647,651-652,672-700
+  s_ace5c32d12e118::t_bba7359ff73a6e 336-337,339,351-352,354,360,374
+  s_ace5c32d12e118::t_01d9641df6bf93 492,495-496
+  s_ace5c32d12e118::t_4a4fdf4a10babb 371
+  s_ace5c32d12e118::t_87be0df679611c 285-299,305,307-309,311-335,340-341,343-350,355-359,361-370,372-373
+  s_ace5c32d12e118::t_64529adacf5d98 701-702
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "330168e91e810e77ad61108f8af1f6762f64fccf",
+  "prompts": {},
+  "humans": {
+    "h_186cbf4ff779c5": {
+      "author": "Rohit Dharap <rohit.dharap@jiostar.com>"
+    }
+  },
+  "sessions": {
+    "s_ace5c32d12e118": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26725-8aa8-7a01-8cf5-5d36e62e90f4",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Rohit Dharap <rohit.dharap@jiostar.com>"
+    }
+  }
+}

@@ -1,0 +1,55 @@
+src/agents/service_agent.py
+  s_e5670bf4314610::t_14886b648c0acc 237-241
+  s_e5670bf4314610::t_396a6ad95431cc 18,235-236,242,244
+  s_e5670bf4314610::t_434a7b4790b330 89
+  s_e5670bf4314610::t_a0f01e993c2dbe 90-91
+src/agents/tools/deployment_snapshot.py
+  s_e5670bf4314610::t_4dca520374ea30 19-30,50-65,97
+  s_e5670bf4314610::t_396a6ad95431cc 1-18,31-49,66-79,81-85,91,93,98-106
+  s_e5670bf4314610::t_1e20f95e81fa49 80,86-90,92,94-96,107-160
+src/agents/tools/remote_mcp_tools.py
+  s_e5670bf4314610::t_396a6ad95431cc 12,348-349
+src/agents/task_plan.py
+  s_e5670bf4314610::t_396a6ad95431cc 408
+src/agents/collaboration.py
+  s_e5670bf4314610::t_14886b648c0acc 126-131
+  s_e5670bf4314610::t_4dca520374ea30 20,84-85
+  s_e5670bf4314610::t_434a7b4790b330 81-83,86-92,97,125,132
+tests/test_investigation_regressions.py
+  s_e5670bf4314610::t_434a7b4790b330 2,10,22-47
+src/agents/context/pcomp/fleets_deployment.md
+  s_e5670bf4314610::t_5b5dab03bcbe7e 33
+src/agents/orchestrator_agent.py
+  s_e5670bf4314610::t_5b5dab03bcbe7e 300,303,305-308
+  s_e5670bf4314610::t_d46e23c340bce5 304
+  s_e5670bf4314610::t_94de1691d1548d 17,286-287
+src/agents/context/deployment.md
+  s_e5670bf4314610::t_396a6ad95431cc 174
+  s_e5670bf4314610::t_434a7b4790b330 201-203
+  s_e5670bf4314610::t_ef6ab8fcfd4617 241
+tests/test_harness_api_read_client.py
+  s_e5670bf4314610::t_14886b648c0acc 249-262
+  s_e5670bf4314610::t_cd5a2587227242 244-248,263-264
+src/integrations/harness_api_read_client.py
+  s_e5670bf4314610::t_d2cee83cfd1a5f 190-214,225-227,233
+tests/test_deployment_snapshot.py
+  s_e5670bf4314610::t_bf6a7f56b224d7 1-98
+tests/test_investigation_completion.py
+  s_e5670bf4314610::t_bf0651223419c9 420-466
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "f1e5dcb4b6c554ad9918c86bf42afa32c42bbdfa",
+  "prompts": {},
+  "sessions": {
+    "s_e5670bf4314610": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22797-e0b4-7c51-bfe8-c0730dd225d0",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

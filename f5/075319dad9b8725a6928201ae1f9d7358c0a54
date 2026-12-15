@@ -1,0 +1,42 @@
+src/agents/orchestrator_agent.py
+  s_d40a2ace22dd5d::t_d1523bec20b584 78,95,134,139,171-190,212,223
+src/agents/tool_selection.py
+  s_d40a2ace22dd5d::t_6f7cc0101646f3 63-65
+pyproject.toml
+  s_d40a2ace22dd5d::t_6f7cc0101646f3 22
+requirements.txt
+  s_d40a2ace22dd5d::t_6f7cc0101646f3 19
+src/agents/prompts.py
+  s_d40a2ace22dd5d::t_d1523bec20b584 29-32
+src/agents/agent_team.py
+  s_d40a2ace22dd5d::t_d1523bec20b584 38,465-466
+src/agents/tools/har_analysis.py
+  s_d40a2ace22dd5d::t_339ce1f6952860 50,123-124,150-153
+  s_d40a2ace22dd5d::t_7781a0672c2185 1-49,51-122,125-149,154-157
+src/integrations/slack/agent.py
+  s_d40a2ace22dd5d::t_6f7cc0101646f3 11,191-193,197
+  s_d40a2ace22dd5d::t_d1523bec20b584 5,10,49-50,65,77-78,187-189,198-208,213,231-233
+  s_d40a2ace22dd5d::t_a4c3aeaaaee669 194-196
+src/integrations/slack/attachments.py
+  s_d40a2ace22dd5d::t_0430b1c7bf8d9e 1-18,23-34,40-67,72-91,101,112-118
+  s_d40a2ace22dd5d::t_a4c3aeaaaee669 19-22,35-39,68-71,92-99,103-111
+  s_d40a2ace22dd5d::t_6f7cc0101646f3 100,102
+docs/slack-setup.md
+  s_d40a2ace22dd5d::t_d1523bec20b584 13-15
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "f5075319dad9b8725a6928201ae1f9d7358c0a54",
+  "prompts": {},
+  "sessions": {
+    "s_d40a2ace22dd5d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2426e-466d-7f72-83ba-c3706f7b1ab5",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

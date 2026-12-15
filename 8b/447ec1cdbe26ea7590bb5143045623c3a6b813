@@ -1,0 +1,35 @@
+src/agents/agent_routing_config.py
+  s_192641f25be75f::t_bd1ba74dd3b032 113-116
+src/integrations/read_only_mcp_client.py
+  s_192641f25be75f::t_99d900160a9213 401-403,405-410,412-415,431-433,440,445-447,450
+  s_192641f25be75f::t_4ac86ba168f7af 422-423
+src/agents/tools/repository_tools.py
+  s_192641f25be75f::t_625d9fd141eba1 478-486,523-524,562-566,579-583
+  s_192641f25be75f::t_97f75276586632 16,124-138,191,193,235,276,306-307,312-317,356,414,472-473,487,520,604-606,620-622
+  s_192641f25be75f::t_cc06e8b1a64e79 139-140,305,441
+  s_192641f25be75f::t_b494401aa21143 300-304,385,387-389
+tests/test_investigation_regressions.py
+  s_192641f25be75f::t_c8961294c9c747 33-34,41-48,55-58
+  s_192641f25be75f::t_f89dfd79155d91 35-40,49-54
+src/agents/tools/remote_mcp_tools.py
+  s_192641f25be75f::t_2f7839dfd07df6 198-200,203,206-207,239
+  s_192641f25be75f::t_a7e1a3331be4c5 201-202
+tests/test_github_pat_priority.py
+  s_192641f25be75f::t_d3cf7a425cfb85 57-85
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "8b447ec1cdbe26ea7590bb5143045623c3a6b813",
+  "prompts": {},
+  "sessions": {
+    "s_192641f25be75f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a2db-624b-72e0-8f77-be55ca019426",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

@@ -1,0 +1,105 @@
+src/agents/task_plan.py
+  s_192641f25be75f::t_00b6afc7ac7844 126-130
+  s_192641f25be75f::t_67bbce263e22fa 81,83,85-91,93-100,107-110
+  s_192641f25be75f::t_d6df7340369ff3 1-80,82,84,92,102-106,111,114-118,121-125,131-143
+  s_192641f25be75f::t_e20fae22a6743d 119-120
+  s_192641f25be75f::t_362134a8b02d60 101,112-113
+src/config.py
+  s_192641f25be75f::t_1b6089ffcc9210 216-217,413-419
+  s_192641f25be75f::t_2f684c69b5b4d8 218,420-421
+  s_192641f25be75f::t_7eca2284ddb248 422
+configs/default.yaml
+  s_192641f25be75f::t_1b6089ffcc9210 6-7
+  s_192641f25be75f::t_2f684c69b5b4d8 8
+docs/core-architecture-sources.md
+  s_192641f25be75f::t_49fff973edb91b 4-5
+  s_192641f25be75f::t_67bbce263e22fa 6-7
+src/agents/verification_agent.py
+  s_192641f25be75f::t_362134a8b02d60 41-42,171-172
+  s_192641f25be75f::t_faddd14ee4ef0a 180-181
+  s_192641f25be75f::t_1d579f7fc7df77 177-179,182-184,186,191
+src/agents/service_agent.py
+  s_192641f25be75f::t_362134a8b02d60 74-78,102-105
+  s_192641f25be75f::t_1f7459d5356e60 106
+  s_192641f25be75f::t_fee2b4c0f4c331 14,79
+src/agents/orchestrator_agent.py
+  s_192641f25be75f::t_362134a8b02d60 97,101,194-197
+  s_192641f25be75f::t_e4cc907d7ba398 56-57,134,153-162,272
+  s_192641f25be75f::t_e226d4ef676b9d 12-13,100,111-123,269-270
+tests/test_investigation_completion.py
+  s_192641f25be75f::t_bd6daf2ccad7db 239-256
+  s_192641f25be75f::t_67a9b39af41f03 15,224-227,275
+src/agents/collaboration.py
+  s_192641f25be75f::t_1b6089ffcc9210 151,158-162,183-185,193,209-210
+tests/test_task_plan.py
+  s_192641f25be75f::t_6198a32fd01eb9 1-4,6,9-30,38-42,53-58,62-64,68-83,85-96,98-102,104-112,117-123,149-185,199-209,214-217
+  s_192641f25be75f::t_67bbce263e22fa 84,97,103,113-116,210-213
+  s_192641f25be75f::t_43217ec37fde14 5,7-8,124-148,186-193,195-198
+  s_192641f25be75f::t_21b2831c1a68ed 194
+  s_192641f25be75f::t_c22636f0cd0ce4 31-37,43-52,59-61,65-67
+src/api/templates/playground.html
+  s_192641f25be75f::t_00b6afc7ac7844 593
+README.md
+  s_192641f25be75f::t_67bbce263e22fa 3,26-29,43
+  s_192641f25be75f::t_00912b8b3723b8 19-23
+  s_192641f25be75f::t_2a57d26b139290 26
+  s_192641f25be75f::t_6dada07ffed443 25
+src/agents/agent_router.py
+  s_192641f25be75f::t_362134a8b02d60 75-76
+  s_192641f25be75f::t_364960e76d3289 3,5,8,10,56-57,72-74,79-81,83-84,86-87,90
+  s_192641f25be75f::t_2f684c69b5b4d8 12-13,55,59-61,63-64,66-71
+  s_192641f25be75f::t_faddd14ee4ef0a 7
+src/llm/async_runner.py
+  s_192641f25be75f::t_273e274cb86560 24-25
+src/agents/agent_routing_config.py
+  s_192641f25be75f::t_930090bba8a4bd 316-332,337
+  s_192641f25be75f::t_faddd14ee4ef0a 333
+  s_192641f25be75f::t_2f684c69b5b4d8 196-198,334-336
+  s_192641f25be75f::t_fee2b4c0f4c331 7,313-314,338
+src/agents/prompts.py
+  s_192641f25be75f::t_1d579f7fc7df77 40-42
+  s_192641f25be75f::t_fee2b4c0f4c331 7,14-25,38
+  s_192641f25be75f::t_6dada07ffed443 8-13
+src/llm/tool_to_function.py
+  s_192641f25be75f::t_e226d4ef676b9d 31
+src/agents/agent_team.py
+  s_192641f25be75f::t_2f684c69b5b4d8 15,362-371
+tests/test_research_policy.py
+  s_192641f25be75f::t_bc4e4192e22388 4,8,10-11,59-61,63-84
+  s_192641f25be75f::t_c22636f0cd0ce4 12,23,29-31,36,39,41,86,100-101
+  s_192641f25be75f::t_80a5e69a3b80ee 44-58,62,85
+src/agents/research_policy.py
+  s_192641f25be75f::t_e226d4ef676b9d 1,6,9,12,16,20
+  s_192641f25be75f::t_1d579f7fc7df77 7-8,11
+  s_192641f25be75f::t_24e08542692d05 10
+tests/test_conversation.py
+  s_192641f25be75f::t_faddd14ee4ef0a 1-30,33-48
+  s_192641f25be75f::t_084d385a549c81 31-32
+src/agents/conversation.py
+  s_192641f25be75f::t_e226d4ef676b9d 1-12,14-29
+  s_192641f25be75f::t_084d385a549c81 13
+src/agents/knowledge_agent.py
+  s_192641f25be75f::t_75995a7731bad6 32
+  s_192641f25be75f::t_fee2b4c0f4c331 11,31
+src/agents/tools/search_tools.py
+  s_192641f25be75f::t_75995a7731bad6 36,44,105
+  s_192641f25be75f::t_fee2b4c0f4c331 43,102-104,106
+tests/test_document_freshness.py
+  s_192641f25be75f::t_75995a7731bad6 1-36
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "6f861e8cfe9a1d21ff1e0b6d578b55649a4189b4",
+  "prompts": {},
+  "sessions": {
+    "s_192641f25be75f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a2db-624b-72e0-8f77-be55ca019426",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

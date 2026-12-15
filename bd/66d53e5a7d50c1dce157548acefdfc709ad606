@@ -1,0 +1,26 @@
+README.md
+  s_192641f25be75f::t_18048c590161e5 30
+src/config.py
+  s_192641f25be75f::t_18048c590161e5 316,318,320
+src/integrations/read_only_mcp_client.py
+  s_192641f25be75f::t_18048c590161e5 99,196-202
+  s_192641f25be75f::t_2603d8b4e431e5 203-204
+.env.example
+  s_192641f25be75f::t_18048c590161e5 33-35
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "bd66d53e5a7d50c1dce157548acefdfc709ad606",
+  "prompts": {},
+  "sessions": {
+    "s_192641f25be75f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a2db-624b-72e0-8f77-be55ca019426",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

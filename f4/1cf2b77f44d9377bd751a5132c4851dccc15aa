@@ -1,0 +1,52 @@
+src/api/templates/playground.html
+  s_d40a2ace22dd5d::t_452a38834faff5 256,451-512,861-868,893-894,897,899,903-905,907-928,934
+  s_d40a2ace22dd5d::t_b3978dfd73b308 902,945
+  s_d40a2ace22dd5d::t_be56eafea6a5dd 836,906
+src/api/playground_uploads.py
+  s_d40a2ace22dd5d::t_ce95da75bd683a 1-72,76-116,120-141,145-146,153-173,177,186,189,193-202,208-214,218-236,240-243,247-250,254-257,261-276,283-287,291-294,298-308,312-316,320-335,339-340,344-352,356-367,371-387,391-398,403-426,430-438,443-456,464-512,516-521
+  s_d40a2ace22dd5d::t_07d6d9421e2dff 73-75,117-119,142-144,147-152,174-176,178-185,187-188,190-192,203-207,215-217,237-239,244-246,251-253,258-260,277-282,288-290,295-297,309-311,317-319,336-338,341-343,353-355,368-370,388-390,399-402,427-429,439-441,457-463,513-515
+  s_d40a2ace22dd5d::t_9084343329f4ba 442
+src/api/middleware.py
+  s_d40a2ace22dd5d::t_07d6d9421e2dff 52-55,70-75,78-80,96-100
+  s_d40a2ace22dd5d::t_6e72a91f7104f8 43-51,69
+src/api/query_jobs.py
+  s_d40a2ace22dd5d::t_d5b81d3a02eb09 442-460
+  s_d40a2ace22dd5d::t_3ab83c1cdf3546 71,89-92,418-419,427,432-433,472-484
+  s_d40a2ace22dd5d::t_767559b7900a26 463
+  s_d40a2ace22dd5d::t_995da29804b043 440,469-471
+src/api/query_routes.py
+  s_d40a2ace22dd5d::t_9364609faeac1c 251-255,284-285,291-293
+  s_d40a2ace22dd5d::t_3efce3a3f456ff 346-347,353-373,377-414,418-420,422-423,430-476
+  s_d40a2ace22dd5d::t_535047f6b7c570 29-37,235-241
+  s_d40a2ace22dd5d::t_07d6d9421e2dff 348-352,374-376,415-417,421
+  s_d40a2ace22dd5d::t_cd118c8672ff94 424-429
+  s_d40a2ace22dd5d::t_b3978dfd73b308 257-279
+README.md
+  s_d40a2ace22dd5d::t_a10dd449236c82 77-78
+src/db/models.py
+  s_d40a2ace22dd5d::t_7d009fc2faf190 12,16,170-201
+  s_d40a2ace22dd5d::t_a531fe86926e08 202-203
+compose.yaml
+  s_d40a2ace22dd5d::t_7520a7d7d83693 29
+src/services/persistence_maintenance.py
+  s_d40a2ace22dd5d::t_b3978dfd73b308 8,14,97-117
+  s_d40a2ace22dd5d::t_ec3e2ed03bb518 29-34,39-43,85-96
+schema.sql
+  s_d40a2ace22dd5d::t_7d009fc2faf190 99-123
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "f41cf2b77f44d9377bd751a5132c4851dccc15aa",
+  "prompts": {},
+  "sessions": {
+    "s_d40a2ace22dd5d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2426e-466d-7f72-83ba-c3706f7b1ab5",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

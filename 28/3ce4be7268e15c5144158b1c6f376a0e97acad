@@ -1,0 +1,37 @@
+Dockerfile.local
+  s_192641f25be75f::t_092c9d77a6099f 19
+tests/test_database_connection.py
+  s_192641f25be75f::t_092c9d77a6099f 11
+tests/test_database_disabled.py
+  s_192641f25be75f::t_092c9d77a6099f 44,101,110
+README.md
+  s_192641f25be75f::t_821e2b6c174e04 81,222,226
+src/db/database.py
+  s_192641f25be75f::t_092c9d77a6099f 2,4,42-50
+  s_192641f25be75f::t_dd0536aacb445a 51-52
+migrations/001_remove_retired_sql_embedding.sql
+  s_192641f25be75f::t_c24c9dacec9cff 1-4
+Dockerfile
+  s_192641f25be75f::t_092c9d77a6099f 20
+src/api/app.py
+  s_192641f25be75f::t_092c9d77a6099f 55
+  s_192641f25be75f::t_c24c9dacec9cff 11-15
+tests/test_schema_initialization.py
+  s_192641f25be75f::t_9f04ca30b61db2 1-35
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "283ce4be7268e15c5144158b1c6f376a0e97acad",
+  "prompts": {},
+  "sessions": {
+    "s_192641f25be75f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a2db-624b-72e0-8f77-be55ca019426",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

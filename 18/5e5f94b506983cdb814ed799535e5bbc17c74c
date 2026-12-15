@@ -1,0 +1,20 @@
+README.md
+  s_192641f25be75f::t_3a33a62696734c 3-11,13-22,26,28,32,37-39,41,43,45,47-50,52,54,56,58-71,73-78,80
+  s_192641f25be75f::t_b5818f7f1f56e6 12,24,35,72,79
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "185e5f94b506983cdb814ed799535e5bbc17c74c",
+  "prompts": {},
+  "sessions": {
+    "s_192641f25be75f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a2db-624b-72e0-8f77-be55ca019426",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

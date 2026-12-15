@@ -1,0 +1,56 @@
+src/agents/agent_router.py
+  s_192641f25be75f::t_bdedde6426f27a 13,23,53,56,58-59,137,151
+  s_192641f25be75f::t_14a1435d3ea013 7,39,55,67,146,152
+  s_192641f25be75f::t_83ce80f7477156 15,46,54,57
+src/api/query_routes.py
+  s_192641f25be75f::t_afd5788a4ba7d4 24-26,70,79-80,97-98,100,112,174-175,177,196
+src/agents/verification_prompts.py
+  s_192641f25be75f::t_724205715ba2b9 9,30,33
+src/agents/prompts.py
+  s_192641f25be75f::t_724205715ba2b9 13
+src/agents/subagents/knowledge_agent.py
+  s_192641f25be75f::t_724205715ba2b9 31,60
+src/agents/agent_routing_config.py
+  s_192641f25be75f::t_83ce80f7477156 33,159,161-162,181,194
+  s_192641f25be75f::t_724205715ba2b9 12,24,58,135,164,185,189,191,203-204,206,208,221
+  s_192641f25be75f::t_bd1c8eb7cfa3ba 3-4,29-30,133,197,210
+README.md
+  s_192641f25be75f::t_0dd15ccfc233e1 3,9,11,13,19,27,37,40
+  s_192641f25be75f::t_afd5788a4ba7d4 5
+src/agents/agent_context.py
+  s_192641f25be75f::t_14a1435d3ea013 10,13-14,22
+  s_192641f25be75f::t_83ce80f7477156 1
+src/agents/specialist_helper.py
+  s_192641f25be75f::t_83ce80f7477156 1,3,5
+src/agents/subagent_hub.py
+  s_192641f25be75f::t_d3746a78271fff 157,168,181,183,193,212-213,216
+  s_192641f25be75f::t_14a1435d3ea013 5,27,97,109,128,159,220
+  s_192641f25be75f::t_83ce80f7477156 161,176,187,214-215
+  s_192641f25be75f::t_010f6f13820d11 217
+src/api/templates/playground.html
+  s_192641f25be75f::t_afd5788a4ba7d4 157-158,160-161,212,457
+  s_192641f25be75f::t_456384845a4a6b 164
+src/agents/service_agent.py
+  s_192641f25be75f::t_0061cd60ad0b5b 1-175
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "e74b1c7952d7f514a687d6396e4a78f7b0d55edf",
+  "prompts": {},
+  "humans": {
+    "h_d9184364fb8f97": {
+      "author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  },
+  "sessions": {
+    "s_192641f25be75f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a2db-624b-72e0-8f77-be55ca019426",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

@@ -1,0 +1,21 @@
+src/api/learning_routes.py
+  s_d40a2ace22dd5d::t_b58542328053d0 624-627,632-636
+src/services/memory/learning_repository.py
+  s_d40a2ace22dd5d::t_947506f34c7a9a 358-364
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "14179cd9c1cb9d6dcd269e62cec8f374e1427777",
+  "prompts": {},
+  "sessions": {
+    "s_d40a2ace22dd5d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2426e-466d-7f72-83ba-c3706f7b1ab5",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

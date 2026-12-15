@@ -1,0 +1,30 @@
+src/agents/core_coordinator.py
+  s_d64d842862b242::t_74e3313f2dad90 53
+src/integrations/slack/agent.py
+  s_d64d842862b242::t_d318ca34d0f2a4 18,20,22,235
+src/api/query_routes.py
+  s_d64d842862b242::t_74e3313f2dad90 138,199,223,289
+tests/test_playground_threads.py
+  s_d64d842862b242::t_464da8a98252b9 86,100-103
+  s_d64d842862b242::t_22e19296d8c9bd 80,97
+  s_d64d842862b242::t_7bf5b556285c33 104
+src/agents/orchestrator_agent.py
+  s_d64d842862b242::t_22e19296d8c9bd 7,55
+  s_d64d842862b242::t_74e3313f2dad90 62,124
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "5df86e2649d93e25c0ffb827d04e5731b61f5ab6",
+  "prompts": {},
+  "sessions": {
+    "s_d64d842862b242": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1e91c-299b-7211-8163-1c56254bbfb0",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

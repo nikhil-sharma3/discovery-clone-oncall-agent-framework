@@ -1,0 +1,29 @@
+tests/test_slack_mcp.py
+  s_192641f25be75f::t_57813c40246fbc 117
+src/agents/tool_selection.py
+  s_192641f25be75f::t_57813c40246fbc 245-246,248
+src/agents/prompts.py
+  s_192641f25be75f::t_57813c40246fbc 26-30
+README.md
+  s_192641f25be75f::t_57813c40246fbc 82
+src/agents/tools/slack_links.py
+  s_192641f25be75f::t_57813c40246fbc 68
+tests/test_slack_links.py
+  s_192641f25be75f::t_57813c40246fbc 66,68-69
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "f514637b5c312565430ecc13c08ed6a63bf60314",
+  "prompts": {},
+  "sessions": {
+    "s_192641f25be75f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a2db-624b-72e0-8f77-be55ca019426",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

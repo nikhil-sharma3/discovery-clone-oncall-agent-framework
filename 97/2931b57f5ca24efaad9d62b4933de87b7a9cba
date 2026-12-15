@@ -1,0 +1,21 @@
+docs/slack-setup.md
+  s_192641f25be75f::t_968abbeed69d90 26-30
+configs/default.yaml
+  s_192641f25be75f::t_968abbeed69d90 37
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "972931b57f5ca24efaad9d62b4933de87b7a9cba",
+  "prompts": {},
+  "sessions": {
+    "s_192641f25be75f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a2db-624b-72e0-8f77-be55ca019426",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

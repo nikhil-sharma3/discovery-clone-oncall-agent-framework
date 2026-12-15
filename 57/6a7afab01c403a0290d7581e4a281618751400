@@ -1,0 +1,30 @@
+compose.yaml
+  s_d64d842862b242::t_c719e50a26b188 52
+  s_d64d842862b242::t_52262dca292b71 71
+Dockerfile.local
+  s_d64d842862b242::t_c719e50a26b188 10,17-20,22-23,31,34,36
+Dockerfile
+  s_d64d842862b242::t_c719e50a26b188 7,14-17,22-23,31,34,37-38
+entrypoint.sh
+  s_d64d842862b242::t_0fa5c79488415c 9-46
+python-worker/server.py
+  s_d64d842862b242::t_52262dca292b71 147-154,160
+docs/python-worker.md
+  s_d64d842862b242::t_7379ee1a0d8352 1-19,23,29-41
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "576a7afab01c403a0290d7581e4a281618751400",
+  "prompts": {},
+  "sessions": {
+    "s_d64d842862b242": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1e91c-299b-7211-8163-1c56254bbfb0",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}

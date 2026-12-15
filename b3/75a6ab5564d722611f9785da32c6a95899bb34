@@ -1,0 +1,63 @@
+tests/test_investigation_prerequisites.py
+  s_192641f25be75f::t_6e129ed04482e6 50-60,185-193,208-247
+  s_192641f25be75f::t_53bf24fcb2c115 1-49,61-156,158-184,194-207
+  s_192641f25be75f::t_fb08a5faac3099 157
+src/agents/agent_routing_config.py
+  s_192641f25be75f::t_5184c4363bd2c9 146-151,237-238
+  s_192641f25be75f::t_824dd61721d2ff 336-339
+src/agents/tools/slack_links.py
+  s_192641f25be75f::t_59416d5a1684b3 69-70
+  s_192641f25be75f::t_0e5d4ec0afdb45 6,49,73-86
+src/llm/investigation_budget.py
+  s_192641f25be75f::t_5184c4363bd2c9 26-70
+src/llm/agent_audit_hooks.py
+  s_192641f25be75f::t_59416d5a1684b3 10,168-170,173-179
+  s_192641f25be75f::t_fcc489cccab1b5 171-172
+src/agents/verification_agent.py
+  s_192641f25be75f::t_59416d5a1684b3 77-78
+src/agents/service_agent.py
+  s_192641f25be75f::t_59416d5a1684b3 70
+  s_192641f25be75f::t_5184c4363bd2c9 20,72-85,87-103,105,205-206
+  s_192641f25be75f::t_01160a4c1c880a 14,71,106
+src/agents/collaboration.py
+  s_192641f25be75f::t_59416d5a1684b3 130,133-136,150-151,243-246
+tests/test_slack_mcp.py
+  s_192641f25be75f::t_5184c4363bd2c9 103
+src/agents/task_outcome.py
+  s_192641f25be75f::t_59416d5a1684b3 1-14,17-45,47,65
+  s_192641f25be75f::t_358828461b2caa 15-16,46,48-64,66-67
+src/agents/task_plan.py
+  s_192641f25be75f::t_59416d5a1684b3 14-15,87,96-97,105-109,111,153-155
+  s_192641f25be75f::t_5184c4363bd2c9 83
+  s_192641f25be75f::t_b2c4c8e2e1b751 128-132
+src/agents/investigation.py
+  s_192641f25be75f::t_0e5d4ec0afdb45 124-129,186-187
+  s_192641f25be75f::t_5184c4363bd2c9 32-35,130-173,183-185,189-192,224-226
+  s_192641f25be75f::t_e01ee171d0593e 85-94
+README.md
+  s_192641f25be75f::t_ff845aa7ea2e7b 23,199,201,261-265
+src/agents/orchestrator_agent.py
+  s_192641f25be75f::t_c8e9ee037123f2 261-265
+src/api/templates/playground.html
+  s_192641f25be75f::t_4ea9db6bdcff1c 594-595
+src/llm/gateway_responses_model.py
+  s_192641f25be75f::t_00f5a25c3faad4 4,10-11,14,41-79
+tests/test_slack_links.py
+  s_192641f25be75f::t_e2d5ddfaf0e688 72-104
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "b375a6ab5564d722611f9785da32c6a95899bb34",
+  "prompts": {},
+  "sessions": {
+    "s_192641f25be75f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a2db-624b-72e0-8f77-be55ca019426",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Vishvajeet Patil <vishvajeet.patil@jiostar.com>"
+    }
+  }
+}
