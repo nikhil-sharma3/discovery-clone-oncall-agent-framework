@@ -1,0 +1,125 @@
+src/agents/orchestrator_agent.py
+  s_8e1c4b14055a48::t_32dd9066d5e278 100,125,170,242
+  s_8e1c4b14055a48::t_0473335369a20f 15,116-117,243-245
+src/security/pii_redaction.py
+  s_8e1c4b14055a48::t_47c3ec2b70e7ac 1-11,47-62
+  s_8e1c4b14055a48::t_fb0f48f2867bc8 12-32,46
+  s_8e1c4b14055a48::t_eb9b33192a9abc 33-45
+.gitignore
+  s_8e1c4b14055a48::t_bee4d4292baba3 46-47
+tests/test_identity_api_tools.py
+  s_8e1c4b14055a48::t_1584ec7fc3fa5e 1-46,66-115,128
+  s_8e1c4b14055a48::t_cba3c05075a48e 47-65
+  s_8e1c4b14055a48::t_e8ade7b61c5566 116-127,175-177,180-181,183
+  s_8e1c4b14055a48::t_2cba3a11bd83f6 129-174,178-179,182,184-187
+src/agents/team_router.py
+  s_8e1c4b14055a48::t_29ecb3ecf6bba6 1-30,32-36,41-45,48-54
+  s_8e1c4b14055a48::t_63bc86ce304f9f 31,37-40,46-47
+docs/slack-setup.md
+  s_8e1c4b14055a48::t_896f658596d420 72
+  s_8e1c4b14055a48::t_ac952b842a8e74 24-25,47-71
+tests/test_playground_threads.py
+  s_8e1c4b14055a48::t_8ce1305a00323e 129-142
+src/agents/tools/api_tool_runtime.py
+  s_8e1c4b14055a48::t_b5d17a1873805f 13,274,279-281
+  s_8e1c4b14055a48::t_fb0f48f2867bc8 51-94,102-103,110,190-192,241,250-268,478-490
+  s_8e1c4b14055a48::t_ef3e852acb5211 491-492
+src/api/templates/playground.html
+  s_8e1c4b14055a48::t_8ace196acd6528 1110
+  s_8e1c4b14055a48::t_0c93a3b12ebf86 1111-1117,1352,2280,2287
+  s_8e1c4b14055a48::t_9f760c63f0426c 2263,2373,2385,2464,2490
+tests/test_pii_redaction.py
+  s_8e1c4b14055a48::t_1584ec7fc3fa5e 18-30
+  s_8e1c4b14055a48::t_eb9b33192a9abc 31-54
+  s_8e1c4b14055a48::t_36cdf6eb348c3b 1-17
+configs/api_tools.yaml
+  s_8e1c4b14055a48::t_02a378f0c8dea3 11
+  s_8e1c4b14055a48::t_85f61f16bcb351 21-51,160-165,167-175,177-185,187-198,200-202
+  s_8e1c4b14055a48::t_7ddc1198da254e 3-10,12-20,72-75,79,81-96,101-102,105,107-111,116,118-145,148-149,151,153-155,203-204
+  s_8e1c4b14055a48::t_eb9b33192a9abc 76-78,97-100,103-104,106,112-115,146-147,150,152,156-159
+  s_8e1c4b14055a48::t_c7a854a4b6235b 80,117,166,176,186,199
+src/integrations/slack/agent.py
+  s_8e1c4b14055a48::t_32dd9066d5e278 9,63,66,75
+  s_8e1c4b14055a48::t_395ae285014966 61,64,139,189
+src/config.py
+  s_8e1c4b14055a48::t_63bc86ce304f9f 89,459
+src/integrations/slack/client.py
+  s_8e1c4b14055a48::t_b84dfa7a41a895 65
+src/agents/core_coordinator.py
+  s_8e1c4b14055a48::t_e6d648c0b11240 115-116,118-119,123
+  s_8e1c4b14055a48::t_fcebeb69046dab 121
+  s_8e1c4b14055a48::t_ac18a4e51bacd2 15-20,72-80,103-110,113-114,117,120,125,145-149,153,160,166-171,177,183-184
+tests/test_identity_profile.py
+  s_8e1c4b14055a48::t_ebde5ba27dd4ac 46-47
+  s_8e1c4b14055a48::t_e62705392e6f63 8,48-55
+  s_8e1c4b14055a48::t_189ff15274acc3 1-2,4,6-7,9,15,24-29
+  s_8e1c4b14055a48::t_85f61f16bcb351 3,36-45
+  s_8e1c4b14055a48::t_62b10e4992c1e9 5,30-35
+  s_8e1c4b14055a48::t_106437599b1263 10-14,16-23
+docs/identity-api-tools.md
+  s_8e1c4b14055a48::t_eb9b33192a9abc 8-9,16-19
+  s_8e1c4b14055a48::t_02a378f0c8dea3 42,46-48
+  s_8e1c4b14055a48::t_7ddc1198da254e 1-2,4-7,14-15,20-27,36-41,43-45,49-52
+  s_8e1c4b14055a48::t_85f61f16bcb351 3,10-13,28-35
+tests/test_team_router.py
+  s_8e1c4b14055a48::t_6a0c36d55528c2 1-19,22-45
+  s_8e1c4b14055a48::t_d0f82abe350cd8 20-21,46-50
+tests/test_slack_bot.py
+  s_8e1c4b14055a48::t_ac952b842a8e74 86-111,305,312
+src/agents/identity_profile.py
+  s_8e1c4b14055a48::t_247d33a1d7846b 97-104
+  s_8e1c4b14055a48::t_0f02f848446abf 1-6,9,11-13
+  s_8e1c4b14055a48::t_d44f3f60d4ae28 8
+  s_8e1c4b14055a48::t_399f0d4e254757 54,60-69
+  s_8e1c4b14055a48::t_ac18a4e51bacd2 70-96,135-151
+  s_8e1c4b14055a48::t_0e54ba7c049fdf 105-120,131-133
+  s_8e1c4b14055a48::t_8369eb0d08d74c 14-50
+  s_8e1c4b14055a48::t_255f7d41aa9737 7,10,121-125
+  s_8e1c4b14055a48::t_b23b94c1001fc5 126-127,134
+  s_8e1c4b14055a48::t_46edb121642880 51-53,55-59
+  s_8e1c4b14055a48::t_6dd2c855f8b71b 128-130
+.env.example
+  s_8e1c4b14055a48::t_ac952b842a8e74 15-17
+  s_8e1c4b14055a48::t_f59d9fb74b117c 31
+  s_8e1c4b14055a48::t_7ddc1198da254e 27-28,30
+  s_8e1c4b14055a48::t_9f760c63f0426c 32-38
+  s_8e1c4b14055a48::t_02a378f0c8dea3 29
+docs/identity-oncall-runner.md
+  s_8e1c4b14055a48::t_0c93a3b12ebf86 88-102
+  s_8e1c4b14055a48::t_9f760c63f0426c 119
+  s_8e1c4b14055a48::t_60f7f0f6599a4d 1-87,103-118,120-172
+src/agents/tools/tool_def.py
+  s_8e1c4b14055a48::t_eb9b33192a9abc 35-43,98
+  s_8e1c4b14055a48::t_8a4ac4ed0365db 110
+  s_8e1c4b14055a48::t_47c3ec2b70e7ac 25
+src/api/query_routes.py
+  s_8e1c4b14055a48::t_0c93a3b12ebf86 52-59,461,561,603,638,1169,1257,1293
+  s_8e1c4b14055a48::t_9f760c63f0426c 1139
+  s_8e1c4b14055a48::t_29d6fc1deac5ad 60-61
+tests/test_query_jobs.py
+  s_8e1c4b14055a48::t_8ce1305a00323e 71,95
+compose.yaml
+  s_8e1c4b14055a48::t_a806e74c61e705 60
+  s_8e1c4b14055a48::t_9f760c63f0426c 71-84
+src/integrations/slack/events.py
+  s_8e1c4b14055a48::t_395ae285014966 10,99-108,137
+  s_8e1c4b14055a48::t_b84dfa7a41a895 109-116
+src/llm/tool_call_runtime.py
+  s_8e1c4b14055a48::t_47c3ec2b70e7ac 25,365,481
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "c15e751f3c22092a2b572667a2c46d598bb67bf6",
+  "prompts": {},
+  "sessions": {
+    "s_8e1c4b14055a48": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a267f0-7147-78b0-9597-b22071c93e04",
+        "model": "gpt-5.6-terra"
+      },
+      "human_author": "Prakash-R1 <prakash.r@jiostar.com>"
+    }
+  }
+}

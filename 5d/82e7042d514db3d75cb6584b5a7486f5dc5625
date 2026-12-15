@@ -1,0 +1,39 @@
+src/agents/team_labels.py
+  s_8e1c4b14055a48::t_9ddbbf4f48d0be 1-15,19-30
+  s_8e1c4b14055a48::t_9fa2c147dc847e 16-18
+tests/test_team_labels.py
+  s_8e1c4b14055a48::t_a590419518079d 1-16
+src/agents/orchestrator_agent.py
+  s_8e1c4b14055a48::t_9ddbbf4f48d0be 20,356,392,397,443
+src/agents/task_plan.py
+  s_8e1c4b14055a48::t_9ddbbf4f48d0be 18,330
+src/llm/agent_audit_hooks.py
+  s_8e1c4b14055a48::t_9ddbbf4f48d0be 12,50-52
+tests/test_playground_threads.py
+  s_8e1c4b14055a48::t_a590419518079d 136-138,140-141
+  s_8e1c4b14055a48::t_9d31e8bb87e57e 139
+src/agents/service_agent.py
+  s_8e1c4b14055a48::t_9ddbbf4f48d0be 29,162
+src/api/templates/playground.html
+  s_8e1c4b14055a48::t_9d31e8bb87e57e 1726-1730,1742
+  s_8e1c4b14055a48::t_a590419518079d 1419,2285,2340-2349
+src/api/query_routes.py
+  s_8e1c4b14055a48::t_a590419518079d 488-491,497,1092-1093
+  s_8e1c4b14055a48::t_9f29313011b49d 487
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "5d82e7042d514db3d75cb6584b5a7486f5dc5625",
+  "prompts": {},
+  "sessions": {
+    "s_8e1c4b14055a48": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a267f0-7147-78b0-9597-b22071c93e04",
+        "model": "gpt-5.6-terra"
+      },
+      "human_author": "Prakash-R1 <prakash.r@jiostar.com>"
+    }
+  }
+}
