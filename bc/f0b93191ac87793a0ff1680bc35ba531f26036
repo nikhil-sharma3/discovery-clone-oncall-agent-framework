@@ -1,0 +1,28 @@
+src/integrations/harness_api_read_client.py
+  s_8e1c4b14055a48::t_4676cfe5d0b236 127-129
+src/agents/task_plan.py
+  s_8e1c4b14055a48::t_4676cfe5d0b236 366-370
+src/agents/tools/harness_api_tools.py
+  s_8e1c4b14055a48::t_4676cfe5d0b236 217-218
+  s_8e1c4b14055a48::t_0f38f51eee70db 222-223
+src/agents/learning_workflow.py
+  s_8e1c4b14055a48::t_4676cfe5d0b236 324
+src/agents/tools/knowledge_search.py
+  s_8e1c4b14055a48::t_4676cfe5d0b236 27-28
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "bcf0b93191ac87793a0ff1680bc35ba531f26036",
+  "prompts": {},
+  "sessions": {
+    "s_8e1c4b14055a48": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a267f0-7147-78b0-9597-b22071c93e04",
+        "model": "gpt-5.6-terra"
+      },
+      "human_author": "Prakash-R1 <prakash.r@jiostar.com>"
+    }
+  }
+}
