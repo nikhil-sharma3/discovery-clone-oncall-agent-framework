@@ -1,0 +1,23 @@
+tests/test_response_formatter.py
+  s_8e1c4b14055a48::t_1b930b15ff6a70 1-10,12-20,22-31
+  s_8e1c4b14055a48::t_4087699e83ab78 11,21
+src/agents/response_formatter.py
+  s_8e1c4b14055a48::t_4087699e83ab78 87
+  s_8e1c4b14055a48::t_1b930b15ff6a70 76-77,86,88-89,120-129
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "459dedc96c4cd5eb56bb1492c0b238e9ae7aa5d0",
+  "prompts": {},
+  "sessions": {
+    "s_8e1c4b14055a48": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a267f0-7147-78b0-9597-b22071c93e04",
+        "model": "gpt-5.6-terra"
+      },
+      "human_author": "Prakash-R1 <prakash.r@jiostar.com>"
+    }
+  }
+}
