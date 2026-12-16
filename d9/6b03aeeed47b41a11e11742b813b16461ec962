@@ -1,0 +1,28 @@
+docs/identity-oncall-runner.md
+  s_8e1c4b14055a48::t_2fccad4f153e74 57
+configs/api_tools.yaml
+  s_8e1c4b14055a48::t_2fccad4f153e74 172-177,183-187,191,198-200,215-261
+  s_8e1c4b14055a48::t_ad1982ebccf03a 262-264
+  s_8e1c4b14055a48::t_8208374a34a328 265-266
+tests/test_identity_api_tools.py
+  s_8e1c4b14055a48::t_2fccad4f153e74 56,133-157
+  s_8e1c4b14055a48::t_f853923d3fb642 158-159
+docs/identity-api-tools.md
+  s_8e1c4b14055a48::t_2fccad4f153e74 3,12-13,21-24
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "d96b03aeeed47b41a11e11742b813b16461ec962",
+  "prompts": {},
+  "sessions": {
+    "s_8e1c4b14055a48": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a267f0-7147-78b0-9597-b22071c93e04",
+        "model": "gpt-5.6-terra"
+      },
+      "human_author": "Prakash-R1 <prakash.r@jiostar.com>"
+    }
+  }
+}

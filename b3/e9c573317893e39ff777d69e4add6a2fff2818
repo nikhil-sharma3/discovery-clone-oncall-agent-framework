@@ -1,0 +1,37 @@
+src/agents/tools/url_tools.py
+  s_8e1c4b14055a48::t_18cc82450642ae 1831-1833,1835
+src/llm/evidence_compaction.py
+  s_8e1c4b14055a48::t_18cc82450642ae 541-542
+src/agents/agent_team.py
+  s_8e1c4b14055a48::t_18cc82450642ae 116-117
+tests/test_pii_redaction.py
+  s_8e1c4b14055a48::t_18cc82450642ae 66-71
+src/agents/tools/api_tool_runtime.py
+  s_8e1c4b14055a48::t_18cc82450642ae 484-490
+src/api/query_routes.py
+  s_8e1c4b14055a48::t_18cc82450642ae 18
+src/security/pii_redaction.py
+  s_8e1c4b14055a48::t_18cc82450642ae 59-64,75-83
+src/agents/tools/code_index_tools.py
+  s_8e1c4b14055a48::t_18cc82450642ae 38-42
+src/agents/identity_profile.py
+  s_8e1c4b14055a48::t_18cc82450642ae 46-61
+configs/api_tools.yaml
+  s_8e1c4b14055a48::t_18cc82450642ae 101-102
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "b3e9c573317893e39ff777d69e4add6a2fff2818",
+  "prompts": {},
+  "sessions": {
+    "s_8e1c4b14055a48": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a267f0-7147-78b0-9597-b22071c93e04",
+        "model": "gpt-5.6-terra"
+      },
+      "human_author": "Prakash-R1 <prakash.r@jiostar.com>"
+    }
+  }
+}

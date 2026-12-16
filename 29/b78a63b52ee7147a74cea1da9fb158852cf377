@@ -1,0 +1,31 @@
+src/security/pii_redaction.py
+  s_8e1c4b14055a48::t_c9676e2585b604 9-12,14
+  s_8e1c4b14055a48::t_504652965876d7 13
+src/api/types.py
+  s_8e1c4b14055a48::t_0276dc7fcde367 20-22
+  s_8e1c4b14055a48::t_c9676e2585b604 5,18-19,23
+src/integrations/slack/events.py
+  s_8e1c4b14055a48::t_c9676e2585b604 134
+tests/test_pii_redaction.py
+  s_8e1c4b14055a48::t_c9676e2585b604 55-65
+src/agents/team_router.py
+  s_8e1c4b14055a48::t_c9676e2585b604 49-50
+tests/test_slack_bot.py
+  s_8e1c4b14055a48::t_c9676e2585b604 312
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "29b78a63b52ee7147a74cea1da9fb158852cf377",
+  "prompts": {},
+  "sessions": {
+    "s_8e1c4b14055a48": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a267f0-7147-78b0-9597-b22071c93e04",
+        "model": "gpt-5.6-terra"
+      },
+      "human_author": "Prakash-R1 <prakash.r@jiostar.com>"
+    }
+  }
+}

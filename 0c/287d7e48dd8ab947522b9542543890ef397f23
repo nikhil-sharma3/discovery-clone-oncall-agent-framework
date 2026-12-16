@@ -1,0 +1,24 @@
+src/integrations/slack/events.py
+  s_8e1c4b14055a48::t_08dae2e07d1f64 65-87,140-146
+tests/test_slack_bot.py
+  s_8e1c4b14055a48::t_08dae2e07d1f64 105-115,120-152
+  s_8e1c4b14055a48::t_7a72dda21116ae 116-119
+docs/slack-setup.md
+  s_8e1c4b14055a48::t_08dae2e07d1f64 53-56,62,65-67
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "0c287d7e48dd8ab947522b9542543890ef397f23",
+  "prompts": {},
+  "sessions": {
+    "s_8e1c4b14055a48": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a267f0-7147-78b0-9597-b22071c93e04",
+        "model": "gpt-5.6-terra"
+      },
+      "human_author": "Prakash-R1 <prakash.r@jiostar.com>"
+    }
+  }
+}

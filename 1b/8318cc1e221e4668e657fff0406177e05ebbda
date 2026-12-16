@@ -1,0 +1,43 @@
+.env.example
+  s_8e1c4b14055a48::t_b3f30275ea3035 24-25
+docs/identity-api-tools.md
+  s_8e1c4b14055a48::t_b3f30275ea3035 21-23
+docs/identity-oncall-runner.md
+  s_8e1c4b14055a48::t_b3f30275ea3035 136,143-147
+  s_8e1c4b14055a48::t_336f1d66ed8ee5 108-109
+  s_8e1c4b14055a48::t_cf4ef0ebe05cc0 148
+configs/api_tools.yaml
+  s_8e1c4b14055a48::t_b3f30275ea3035 4,7-9,14,17-19,24,27-29,33,36-38,42,45-47,51,53-55
+src/agents/team_config.py
+  s_8e1c4b14055a48::t_b3f30275ea3035 1-42
+src/agents/tools/api_tool_runtime.py
+  s_8e1c4b14055a48::t_b3f30275ea3035 13,172-175,224-230,232-237,242-246
+src/config.py
+  s_8e1c4b14055a48::t_b3f30275ea3035 6,460-462
+tests/test_identity_api_tools.py
+  s_8e1c4b14055a48::t_b3f30275ea3035 91-94,152-155
+tests/test_slack_bot.py
+  s_8e1c4b14055a48::t_b3f30275ea3035 312
+docs/slack-setup.md
+  s_8e1c4b14055a48::t_336f1d66ed8ee5 51-54
+configs/teams/identity.yaml
+  s_8e1c4b14055a48::t_b3f30275ea3035 1-125
+src/agents/identity_profile.py
+  s_8e1c4b14055a48::t_b3f30275ea3035 3,5,7-8,11-15,18-20,22-33,35-38,40-41
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "1b8318cc1e221e4668e657fff0406177e05ebbda",
+  "prompts": {},
+  "sessions": {
+    "s_8e1c4b14055a48": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a267f0-7147-78b0-9597-b22071c93e04",
+        "model": "gpt-5.6-terra"
+      },
+      "human_author": "Prakash-R1 <prakash.r@jiostar.com>"
+    }
+  }
+}
