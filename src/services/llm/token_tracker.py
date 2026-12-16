@@ -324,13 +324,12 @@ class TokenTracker:
         effective_cache_pct = (
             round((total_cache_read / total_in) * 100.0, 1) if total_in > 0 else 0.0
         )
-        total_cost = round(
-            sum(
-                estimate_request_cost_usd(r.get("model"), r.get("raw_usage"))
-                for r in requests
-            ),
-            6,
-        )
+        total_cost_raw = 0.0
+        for r in requests:
+            cost = estimate_request_cost_usd(r.get("model"), r.get("raw_usage"))
+            r["estimated_cost_usd"] = cost
+            total_cost_raw += cost
+        total_cost = round(total_cost_raw, 6)
         return {
             "total_input_tokens": total_in,
             "total_output_tokens": total_out,

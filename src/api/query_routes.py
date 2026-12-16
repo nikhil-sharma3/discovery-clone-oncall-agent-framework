@@ -366,6 +366,87 @@ def _compact_token_usage_summary(
     }
 
 
+def _compact_thread_history_tolerant(messages: list[Any]) -> list[dict[str, Any]]:
+    """Compact thread history, stripping only invalid legacy investigation_context notes."""
+    try:
+        return compact_thread_history(messages)
+    except ValueError:
+        sanitized: list[dict[str, Any]] = []
+        for msg in messages:
+            if not isinstance(msg, dict):
+                continue
+            try:
+                sanitized.extend(compact_thread_history([msg]))
+            except ValueError:
+                sanitized.append(
+                    {
+                        k: v
+                        for k, v in msg.items()
+                        if k not in {"investigation_context", "_investigation_context"}
+                    }
+                )
+        return compact_thread_history(sanitized)
+
+
+def _backfill_assistant_metadata(
+    messages: list[dict[str, Any]],
+    existing_messages: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Preserve persisted query_id and token_usage when clients strip them on follow-ups."""
+    if not existing_messages:
+        return messages
+    by_qid: dict[str, tuple[int, dict[str, Any]]] = {}
+    by_content: dict[str, list[tuple[int, dict[str, Any]]]] = {}
+    for idx, prev in enumerate(existing_messages):
+        if not isinstance(prev, dict) or prev.get("role") != "assistant":
+            continue
+        prev_qid = str(prev.get("query_id") or "").strip()
+        if prev_qid and prev_qid not in by_qid:
+            by_qid[prev_qid] = (idx, prev)
+        prev_content = str(prev.get("content") or "").strip()
+        if prev_content:
+            by_content.setdefault(prev_content, []).append((idx, prev))
+
+    used_indices: set[int] = set()
+    merged: list[dict[str, Any]] = []
+    for msg in messages:
+        if not isinstance(msg, dict) or msg.get("role") != "assistant":
+            merged.append(msg)
+            continue
+        updated = dict(msg)
+        compact_tu = _compact_token_usage_summary(updated.get("token_usage"))
+        if compact_tu is not None:
+            updated["token_usage"] = compact_tu
+        msg_qid = str(updated.get("query_id") or "").strip()
+        needs_qid = not msg_qid
+        needs_tu = compact_tu is None
+        if needs_qid or needs_tu:
+            match: dict[str, Any] | None = None
+            match_idx: int | None = None
+            if msg_qid and msg_qid in by_qid:
+                cand_idx, cand = by_qid[msg_qid]
+                if cand_idx not in used_indices:
+                    match_idx, match = cand_idx, cand
+            if match is None:
+                msg_content = str(updated.get("content") or "").strip()
+                for cand_idx, cand in by_content.get(msg_content, ()):
+                    if cand_idx not in used_indices:
+                        match_idx, match = cand_idx, cand
+                        break
+            if match is not None and match_idx is not None:
+                used_indices.add(match_idx)
+                if needs_qid and match.get("query_id"):
+                    updated["query_id"] = str(match["query_id"])
+                if needs_tu:
+                    prev_tu = _compact_token_usage_summary(match.get("token_usage"))
+                    if prev_tu is not None:
+                        updated["token_usage"] = prev_tu
+        elif msg_qid in by_qid:
+            used_indices.add(by_qid[msg_qid][0])
+        merged.append(updated)
+    return merged
+
+
 def _accumulated_investigation_token_usage(
     messages: list[dict[str, Any]],
 ) -> dict[str, Any]:
@@ -547,17 +628,21 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
         conversation_saved = False
         if conversation_id and isinstance(result.get("response"), str):
             messages = list(payload.get("thread_history") or [])
-            if not messages:
-                try:
-                    existing_messages = conversations.load(conversation_id)
-                    if isinstance(existing_messages, list) and existing_messages:
-                        messages = list(existing_messages)
-                except Exception:
-                    logger.debug(
-                        "[playground_conversation] could not load existing conversation before save conversation_id=%s",
-                        conversation_id,
-                        exc_info=True,
-                    )
+            existing_messages: list[dict[str, Any]] = []
+            try:
+                loaded_existing = conversations.load(conversation_id)
+                if isinstance(loaded_existing, list) and loaded_existing:
+                    existing_messages = loaded_existing
+            except Exception:
+                logger.debug(
+                    "[playground_conversation] could not load existing conversation before save conversation_id=%s",
+                    conversation_id,
+                    exc_info=True,
+                )
+            if not messages and existing_messages:
+                messages = list(existing_messages)
+            elif messages and existing_messages:
+                messages = _backfill_assistant_metadata(messages, existing_messages)
             user_content = payload.get("user_question", payload["question"])
             attachment_names = [item["filename"] for item in uploads]
             if attachment_names:
@@ -581,7 +666,7 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
                     assistant_msg,
                 ]
             )
-            messages = compact_thread_history(messages)
+            messages = _compact_thread_history_tolerant(messages)
             investigation_token_usage = _accumulated_investigation_token_usage(messages)
             try:
                 conversations.save(conversation_id, messages)
@@ -1158,25 +1243,7 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
             return jsonify(
                 {"error": "This conversation link is invalid or has expired."}
             ), 404
-        try:
-            compacted_messages = compact_thread_history(messages)
-        except ValueError:
-            sanitized_legacy = []
-            for msg in messages:
-                if not isinstance(msg, dict):
-                    continue
-                try:
-                    sanitized_legacy.extend(compact_thread_history([msg]))
-                except ValueError:
-                    sanitized_legacy.append(
-                        {
-                            k: v
-                            for k, v in msg.items()
-                            if k
-                            not in {"investigation_context", "_investigation_context"}
-                        }
-                    )
-            compacted_messages = sanitized_legacy
+        compacted_messages = _compact_thread_history_tolerant(messages)
         response = jsonify(
             {
                 "conversation_id": str(conversation_id),

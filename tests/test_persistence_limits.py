@@ -80,32 +80,35 @@ class LearningStorageLimitsTests(unittest.TestCase):
     def repository(self, existing=None, pending=0):
         session = Mock()
         session.scalar.return_value = pending
+        embed_one = Mock(return_value=[0.0] * 1024)
         repo = LearningRepository.__new__(LearningRepository)
-        repo._transaction = lambda: nullcontext(session)
+        setattr(repo, "_transaction", lambda: nullcontext(session))
         repo._existing = Mock(return_value=existing)
-        repo._embed_one = Mock(return_value=[0.0] * 1024)
-        return repo, session
+        repo._embed_one = embed_one
+        return repo, session, embed_one
 
     def test_atomic_duplicate_check_does_not_embed_write_or_reset_approval(self):
-        repo, session = self.repository({"memory_id": "original", "status": "approved"})
+        repo, session, embed_one = self.repository(
+            {"memory_id": "original", "status": "approved"}
+        )
         with self.assertRaises(ExistingLearning) as found:
             repo.save_learning(
                 "title", "ignored transcript", "debugging", "agent", facts=FACTS
             )
         self.assertEqual(found.exception.status, "approved")
-        repo._embed_one.assert_not_called()
+        embed_one.assert_not_called()
         session.add.assert_not_called()
         sql = str(session.execute.call_args.args[0])
         self.assertIn("pg_advisory_xact_lock", sql)
 
     def test_full_pending_queue_stops_before_embedding_or_insert(self):
-        repo, session = self.repository(pending=500)
+        repo, session, embed_one = self.repository(pending=500)
         with settings_env({"LEARNING_MAX_PENDING": "500"}, clear=True):
             with self.assertRaisesRegex(ValueError, "queue is full"):
                 repo.save_learning(
                     "title", "ignored transcript", "debugging", "agent", facts=FACTS
                 )
-        repo._embed_one.assert_not_called()
+        embed_one.assert_not_called()
         session.add.assert_not_called()
 
 
@@ -195,10 +198,10 @@ class PersistenceRetentionTests(unittest.TestCase):
                 1,
             )
         fields = record.call_args.kwargs
-        self.assertLessEqual(len(fields["question"].encode()), 2000)
-        self.assertLessEqual(len(fields["response"].encode()), 6000)
+        self.assertLessEqual(len(fields["question"].encode()), 4000)
+        self.assertLessEqual(len(fields["response"].encode()), 12000)
         serialized = json.dumps(fields["metadata_json"], ensure_ascii=False)
-        self.assertLessEqual(len(serialized.encode()), 16 * 1024)
+        self.assertLessEqual(len(serialized.encode()), 64 * 1024)
         for raw in ("RAW_INPUT", "RAW_OUTPUT", "PAYLOAD", "PROMPT"):
             self.assertNotIn(raw, serialized)
         self.assertEqual(fields["metadata_json"]["total_input_tokens"], 600)

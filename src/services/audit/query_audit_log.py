@@ -1,10 +1,14 @@
 """Query audit log with PostgreSQL persistence."""
 
+import json
 import logging
+import re
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
-from sqlalchemy import Integer, case, cast, func, or_, select
+from sqlalchemy import Integer, case, cast, func, or_, select, true
 
+from src.agents.investigation import failed_call
 from src.db.models import QueryAuditLogRecord, QueryFeedback
 from src.services.audit.capture import compact_tool_calls
 from src.services.audit.storage_summary import bounded_text, storage_metadata
@@ -12,6 +16,116 @@ from src.services.llm.token_tracker import capture_debug_value
 from src.services.persistence_maintenance import PersistenceMaintenance
 
 logger = logging.getLogger(__name__)
+
+
+_SECRET_REF_RE = re.compile(r"\{\{secret:[^}]+\}\}")
+_MAX_FAILURE_INPUT_BYTES = 384
+_MAX_FAILURE_OUTPUT_BYTES = 768
+_MAX_TOTAL_FAILURE_BYTES = 16 * 1024
+_MAX_SCRUB_INPUT_CHARS = 65_536
+
+
+def _scrub_audit_text(value: Any) -> str:
+    """One-way secret/PII scrubbing before storing text in query_audit_log_records."""
+    text = str(value or "")
+    if not text:
+        return text
+    if len(text) > _MAX_SCRUB_INPUT_CHARS:
+        text = text[:_MAX_SCRUB_INPUT_CHARS]
+    try:
+        from src.agents.tools.secret_scratchpad import redact_text_secrets
+
+        tmp_state: dict[str, Any] = {}
+        scrubbed = redact_text_secrets(text, tmp_state, prefix="audit")
+        return _SECRET_REF_RE.sub("[redacted]", str(scrubbed))
+    except Exception:
+        logger.debug("[audit_log] secret scrubbing unavailable", exc_info=True)
+        return _SECRET_REF_RE.sub("[redacted]", text)
+
+
+def _scrub_audit_value(value: Any) -> str:
+    """Scrub dicts/lists/strings into a single redacted string for DB failure previews."""
+    if value is None:
+        return ""
+    if (
+        isinstance(value, dict)
+        and value.get("truncated") is True
+        and isinstance(value.get("excerpt"), str)
+    ):
+        return _scrub_audit_text(value["excerpt"])
+    if isinstance(value, (dict, list)):
+        try:
+            from src.agents.tools.secret_scratchpad import redact_sensitive_tree
+
+            tmp_state: dict[str, Any] = {}
+            scrubbed_tree = redact_sensitive_tree(value, tmp_state, prefix="audit")
+            serialized = json.dumps(scrubbed_tree, ensure_ascii=False, default=str)
+            return _SECRET_REF_RE.sub("[redacted]", serialized)
+        except Exception:
+            logger.debug("[audit_log] tree scrubbing unavailable", exc_info=True)
+            return _scrub_audit_text(json.dumps(value, ensure_ascii=False, default=str))
+    return _scrub_audit_text(value)
+
+
+def _attach_scrubbed_failure_previews(
+    compact_calls: list[dict[str, Any]], original_calls: list[dict[str, Any]]
+) -> int:
+    """Preserve bounded, scrubbed input/output excerpts for failed tool calls only."""
+    orig_failures = [
+        call for call in original_calls if isinstance(call, dict) and failed_call(call)
+    ]
+    compact_failures = [
+        call
+        for call in compact_calls
+        if isinstance(call, dict) and call.get("success") is False
+    ]
+    if not orig_failures or len(orig_failures) != len(compact_failures):
+        return 0
+    used_bytes = 0
+    attached = 0
+    for orig, compact in zip(orig_failures, compact_failures):
+        if used_bytes >= _MAX_TOTAL_FAILURE_BYTES:
+            break
+        remaining = _MAX_TOTAL_FAILURE_BYTES - used_bytes
+        if orig.get("output") is not None and remaining > 0:
+            out_cap = min(_MAX_FAILURE_OUTPUT_BYTES, remaining)
+            scrubbed_out = bounded_text(_scrub_audit_value(orig.get("output")), out_cap)
+            if scrubbed_out:
+                compact["output"] = scrubbed_out
+                used_bytes += len(scrubbed_out.encode("utf-8"))
+                remaining = _MAX_TOTAL_FAILURE_BYTES - used_bytes
+                attached += 1
+        if orig.get("input") is not None and remaining > 0:
+            in_cap = min(_MAX_FAILURE_INPUT_BYTES, remaining)
+            scrubbed_in = bounded_text(_scrub_audit_value(orig.get("input")), in_cap)
+            if scrubbed_in:
+                compact["input"] = scrubbed_in
+                used_bytes += len(scrubbed_in.encode("utf-8"))
+    return attached
+
+
+def _compact_audit_capture_summary(audit_capture: dict | None) -> dict[str, Any]:
+    if not isinstance(audit_capture, dict):
+        return {}
+    allowed_keys = (
+        "mode",
+        "tool_calls_total",
+        "tool_calls_shown",
+        "tool_failure_calls_total",
+        "tool_failure_calls_shown",
+        "tool_payload_chars",
+        "tool_payload_limit",
+        "tool_failure_payload_chars",
+        "llm_payload_chars",
+        "llm_payload_limit",
+        "llm_payload_shortened",
+    )
+    return {
+        key: audit_capture[key]
+        for key in allowed_keys
+        if key in audit_capture
+        and isinstance(audit_capture[key], (str, int, float, bool))
+    }
 
 
 class QueryAuditLog:
@@ -29,22 +143,47 @@ class QueryAuditLog:
         total_latency_ms: float | None,
         email: str | None = None,
         verifications: list[dict] | None = None,
+        *,
+        conversation_id: str | None = None,
+        team: str | None = None,
+        audit_capture: dict | None = None,
+        status: str | None = None,
+        error: str | None = None,
     ) -> dict:
         session = self.session_factory()
         try:
             self._maintenance.run_if_due(session)
+            safe_usage = token_usage if isinstance(token_usage, dict) else {}
+            total_input_tokens = int(safe_usage.get("total_input_tokens", 0) or 0)
+            total_output_tokens = int(safe_usage.get("total_output_tokens", 0) or 0)
             cache_creation_input_tokens = int(
-                token_usage.get("total_cache_creation_input_tokens", 0) or 0
+                safe_usage.get("total_cache_creation_input_tokens", 0) or 0
             )
             cache_read_input_tokens = int(
-                token_usage.get("total_cache_read_input_tokens", 0) or 0
+                safe_usage.get("total_cache_read_input_tokens", 0) or 0
             )
-            requests = token_usage.get("llm_requests", []) or []
+            raw_cache_pct = safe_usage.get("effective_cache_hit_pct")
+            effective_cache_hit_pct = (
+                round(float(raw_cache_pct), 1)
+                if isinstance(raw_cache_pct, (int, float))
+                else (
+                    round((cache_read_input_tokens / total_input_tokens) * 100.0, 1)
+                    if total_input_tokens > 0
+                    else 0.0
+                )
+            )
+            estimated_cost_usd = round(
+                float(safe_usage.get("estimated_cost_usd", 0.0) or 0.0), 6
+            )
+            requests = safe_usage.get("llm_requests", []) or []
             selected = (
                 requests if len(requests) <= 100 else requests[:50] + requests[-50:]
             )
-            summaries = [
-                {
+            summaries = []
+            for call in selected:
+                if not isinstance(call, dict):
+                    continue
+                summary = {
                     key: call.get(key)
                     for key in (
                         "service",
@@ -54,36 +193,77 @@ class QueryAuditLog:
                         "status",
                     )
                 }
-                for call in selected
-            ]
-            compact_calls, audit_info = compact_tool_calls(tool_calls or [], mode="off")
+                for extra_key in ("duration_ms", "estimated_cost_usd", "task_id"):
+                    if call.get(extra_key) is not None:
+                        summary[extra_key] = call[extra_key]
+                if isinstance(call.get("tools_called"), list) and call["tools_called"]:
+                    summary["tools_called"] = [
+                        name for name in call["tools_called"] if isinstance(name, str)
+                    ]
+                if call.get("error"):
+                    summary["error"] = bounded_text(
+                        _scrub_audit_value(call["error"]), 256
+                    )
+                summaries.append(summary)
+            raw_calls = tool_calls or []
+            compact_calls, db_audit_info = compact_tool_calls(raw_calls, mode="off")
             for call in compact_calls:
                 call["tool"] = bounded_text(call.get("tool"), 160)
-            metadata = storage_metadata(
+                if call.get("input") is None:
+                    call.pop("input", None)
+                if call.get("output") is None:
+                    call.pop("output", None)
+            failure_previews = _attach_scrubbed_failure_previews(
+                compact_calls, raw_calls
+            )
+            merged_audit_info = (
                 {
-                    "llm_requests": summaries,
-                    "llm_requests_total": len(requests),
-                    "total_input_tokens": int(
-                        token_usage.get("total_input_tokens", 0) or 0
-                    ),
-                    "total_output_tokens": int(
-                        token_usage.get("total_output_tokens", 0) or 0
-                    ),
-                    "tool_calls": compact_calls,
-                    "audit_capture": audit_info,
-                    "verifications": capture_debug_value(verifications or [], 2048),
-                    "total_cache_creation_input_tokens": cache_creation_input_tokens,
-                    "total_cache_read_input_tokens": cache_read_input_tokens,
+                    **_compact_audit_capture_summary(audit_capture),
+                    "db_tool_capture_mode": "failures_scrubbed",
+                    "db_failure_previews_attached": failure_previews,
+                }
+                if audit_capture
+                else {
+                    **db_audit_info,
+                    "db_tool_capture_mode": "failures_scrubbed",
+                    "db_failure_previews_attached": failure_previews,
                 }
             )
+            raw_metadata: dict[str, Any] = {
+                "llm_requests": summaries,
+                "llm_requests_total": len(requests),
+                "total_input_tokens": total_input_tokens,
+                "total_output_tokens": total_output_tokens,
+                "tool_calls": compact_calls,
+                "audit_capture": merged_audit_info,
+                "verifications": capture_debug_value(verifications or [], 2048),
+                "total_cache_creation_input_tokens": cache_creation_input_tokens,
+                "total_cache_read_input_tokens": cache_read_input_tokens,
+                "effective_cache_hit_pct": effective_cache_hit_pct,
+                "estimated_cost_usd": estimated_cost_usd,
+            }
+            if conversation_id:
+                raw_metadata["conversation_id"] = bounded_text(conversation_id, 128)
+            if team:
+                raw_metadata["team"] = bounded_text(team, 32)
+            if status:
+                raw_metadata["status"] = bounded_text(status, 32)
+            if error:
+                raw_metadata["error"] = bounded_text(_scrub_audit_text(error), 300)
+            metadata = storage_metadata(raw_metadata)
 
+            safe_email = (
+                email.strip()[:256]
+                if isinstance(email, str) and email.strip()
+                else None
+            )
             record = QueryAuditLogRecord(
                 query_id=query_id,
-                question=bounded_text(question, 2000),
-                response=bounded_text(response, 6000),
+                question=bounded_text(_scrub_audit_text(question), 4000),
+                response=bounded_text(_scrub_audit_text(response), 12000),
                 metadata_json=metadata,
                 total_latency_ms=total_latency_ms,
-                email=email,
+                email=safe_email,
             )
             session.add(record)
             session.commit()
@@ -152,7 +332,7 @@ class QueryAuditLog:
             Integer,
         )
         before_filter = (
-            QueryAuditLogRecord.created_at <= before if before is not None else True
+            QueryAuditLogRecord.created_at <= before if before is not None else true()
         )
         try:
             retained = (
@@ -197,7 +377,10 @@ class QueryAuditLog:
         session = self.session_factory()
         now = datetime.now(timezone.utc)
         stale_before = (now - timedelta(minutes=30)).isoformat(timespec="seconds")
-        cutoff = datetime.fromisoformat(job_started_at)
+        cutoff = datetime.fromisoformat(job_started_at.replace("Z", "+00:00"))
+        if cutoff.tzinfo is None:
+            cutoff = cutoff.replace(tzinfo=timezone.utc)
+        job_started_at = cutoff.astimezone(timezone.utc).isoformat(timespec="seconds")
         tools = QueryAuditLogRecord.metadata_json["tool_calls"]
         tool_array = case(
             (func.jsonb_typeof(tools) == "array", tools),

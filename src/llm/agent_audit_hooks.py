@@ -12,7 +12,11 @@ from src.agents.agent_context import planned_task_id
 from src.agents.team_labels import agent_progress_label
 from src.llm.progress import report_progress
 from src.llm.run_context import AgentRunContext
-from src.services.llm.token_tracker import capture_debug_value, get_token_tracker
+from src.services.llm.token_tracker import (
+    capture_debug_value,
+    estimate_request_cost_usd,
+    get_token_tracker,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -179,6 +183,10 @@ class LLMUsageAuditHooks(RunHooks):
                 "tools_called": [],
             }
             tracker.llm_requests.append(pending_entry)
+        raw_usage = getattr(response, "raw_usage", None)
+        model_name = str(
+            pending_entry.get("model") or getattr(agent.model, "model", agent.model)
+        )
         if run_context.audit_started is not None:
             pending_entry["duration_ms"] = round(
                 (time.monotonic() - run_context.audit_started) * 1000
@@ -186,7 +194,8 @@ class LLMUsageAuditHooks(RunHooks):
         pending_entry.update(
             {
                 "response_id": getattr(response, "response_id", None),
-                "raw_usage": getattr(response, "raw_usage", None),
+                "raw_usage": raw_usage,
+                "estimated_cost_usd": estimate_request_cost_usd(model_name, raw_usage),
                 "response_text": tracker.capture(response_text),
                 "status": getattr(response, "status", "completed"),
                 "incomplete_details": capture_debug_value(

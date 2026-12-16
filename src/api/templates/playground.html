@@ -2280,7 +2280,10 @@
         if (usage.estimated_cost_usd != null) {
           addChip(`Turn cost · ${formatUsd(usage.estimated_cost_usd)}`);
         }
-        const invUsage = accumulatedInvestigationTokenUsage(threadHistory);
+        const localInvUsage = accumulatedInvestigationTokenUsage(threadHistory);
+        const invUsage = (data.investigation_token_usage && data.investigation_token_usage.turns > localInvUsage.turns)
+          ? data.investigation_token_usage
+          : localInvUsage;
         if (invUsage.turns > 0) {
           addChip(
             `Investigation total (${invUsage.turns} turn${invUsage.turns === 1 ? "" : "s"}) · ${formatUsd(invUsage.estimated_cost_usd)} · ${invUsage.effective_cache_hit_pct.toFixed(1)}% effective cache`
@@ -2370,9 +2373,16 @@
         copyDetailsButton.hidden = true;
 
         const seenFindingIds = new Set();
-        const compactThreadForWire = threadHistory.map(({ role, content, investigation_context, team }) => {
+        const compactThreadForWire = threadHistory.map(({ role, content, query_id, investigation_context, team, token_usage }) => {
+          const base = { role, content, team };
+          if (role === "assistant") {
+            if (query_id) base.query_id = query_id;
+            const compactUsage = compactTokenUsageForHistory(token_usage);
+            if (compactUsage) base.token_usage = compactUsage;
+          }
           if (role !== "assistant" || !investigation_context || typeof investigation_context !== "object") {
-            return { role, content, investigation_context, team };
+            if (investigation_context != null) base.investigation_context = investigation_context;
+            return base;
           }
           const rawFindings = Array.isArray(investigation_context.shared_findings)
             ? investigation_context.shared_findings
@@ -2403,9 +2413,7 @@
             }
           }
           return {
-            role,
-            content,
-            team,
+            ...base,
             investigation_context: {
               ...investigation_context,
               source_files: Array.from(filesByKey.values()).slice(0, 12),
