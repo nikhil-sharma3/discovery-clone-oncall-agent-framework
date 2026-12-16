@@ -24,7 +24,8 @@ _SYNTHETIC_WRAPPER_RES = (
         re.DOTALL,
     ),
     re.compile(
-        r"^\s*You are continuing a (?:thread|Playground) conversation\..*?(?:Recheck source references for missing details\.|instruction for this turn\.)\s*",
+        r"^\s*You are continuing a (?:thread|Playground) conversation\..*?"
+        r"(?:Recheck source references for missing details\.|instruction for this turn\.)\s*",
         re.DOTALL,
     ),
 )

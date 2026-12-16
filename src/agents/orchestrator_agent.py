@@ -19,15 +19,20 @@ from src.agents.file_inspection import (
     extract_video_keyframes,
     is_local_capture_extension,
 )
+from src.agents.identity_profile import IDENTITY_PLANNER_CONTEXT, IDENTITY_TEAM
 from src.agents.learning_refinement import refine_learning as run_learning_refinement
 from src.agents.query_result import QueryResult
 from src.agents.research_policy import allows_external_documentation
 from src.agents.shared_findings import restore_shared_findings, shared_findings
+from src.agents.team_labels import coordinator_label
 from src.agents.thread_context import investigation_note
 from src.agents.tools.secret_scratchpad import (
     clear_scratchpad,
     decrypt_clipboard,
     encrypt_clipboard,
+    redact_sensitive_tree,
+    redact_text_secrets,
+    resolve_known_secret_refs,
 )
 from src.agents.tools.url_tools import (
     initialize_curl_evidence,
@@ -103,6 +108,7 @@ class OrchestratorAgent:
         self,
         query: str,
         *,
+        team: str = "core",
         progress_callback: ProgressCallback | None = None,
         user_statements: list[str] | None = None,
         user_attachments: list[dict[str, Any]] | None = None,
@@ -118,6 +124,8 @@ class OrchestratorAgent:
 
         CORE plans, coordinates, reconciles the evidence, and prepares the answer.
         """
+        if team not in {"core", IDENTITY_TEAM}:
+            raise ValueError(f"Unknown on-call team: {team}")
         with token_tracker_scope() as tracker:
             before = tracker.get_totals()
             started, result = time.monotonic(), None
@@ -125,6 +133,7 @@ class OrchestratorAgent:
             try:
                 result = self._process_query(
                     query,
+                    team=team,
                     progress_callback=progress_callback,
                     user_statements=user_statements,
                     user_attachments=user_attachments,
@@ -138,11 +147,18 @@ class OrchestratorAgent:
                 )
                 return result
             finally:
-                usage = {
+                totals = tracker.get_totals()
+                usage: dict[str, Any] = {
                     key: max(0, value - before.get(key, 0))
-                    for key, value in tracker.get_totals().items()
-                    if key != "llm_requests"
+                    for key, value in totals.items()
+                    if key not in {"llm_requests", "effective_cache_hit_pct"}
+                    and isinstance(value, (int, float))
                 }
+                delta_in = usage.get("total_input_tokens", 0) or 0
+                delta_read = usage.get("total_cache_read_input_tokens", 0) or 0
+                usage["effective_cache_hit_pct"] = (
+                    round((delta_read / delta_in) * 100.0, 1) if delta_in > 0 else 0.0
+                )
                 QUERY_IN_PROGRESS.dec()
                 record_query(
                     usage,
@@ -155,11 +171,13 @@ class OrchestratorAgent:
                     time.monotonic() - started,
                 )
                 logger.info(
-                    "Investigation finished status=%s elapsed_ms=%d tokens_in=%d tokens_out=%d rounds=%d",
+                    "Investigation finished status=%s elapsed_ms=%d tokens_in=%d tokens_out=%d cache_hit_pct=%.1f cost_usd=%.6f rounds=%d",
                     "error" if result is None or result.get("error") else "success",
                     (time.monotonic() - started) * 1000,
                     usage.get("total_input_tokens", 0),
                     usage.get("total_output_tokens", 0),
+                    float(usage.get("effective_cache_hit_pct", 0.0) or 0.0),
+                    float(usage.get("estimated_cost_usd", 0.0) or 0.0),
                     (result.get("collaboration", {}) if result else {}).get(
                         "rounds_used", 0
                     ),
@@ -169,6 +187,7 @@ class OrchestratorAgent:
         self,
         query: str,
         *,
+        team: str = "core",
         progress_callback: ProgressCallback | None = None,
         user_statements: list[str] | None = None,
         user_attachments: list[dict[str, Any]] | None = None,
@@ -357,6 +376,10 @@ class OrchestratorAgent:
             query=query or "",
             agent_role="core",
             request_state={
+                "team": team,
+                "_team_planner_context": (
+                    IDENTITY_PLANNER_CONTEXT if team == IDENTITY_TEAM else ""
+                ),
                 "query": query or "",
                 "_conversation_id": conversation_id,
                 "_user_curl_commands": user_curl_commands,
@@ -394,6 +417,14 @@ class OrchestratorAgent:
                     conversation_id,
                     exc_info=True,
                 )
+        ctx.query = redact_text_secrets(ctx.query, ctx.request_state, prefix="prompt")
+        ctx.request_state["query"] = ctx.query
+        if user_statements:
+            user_statements = [
+                redact_text_secrets(stmt, ctx.request_state, prefix="prompt")
+                for stmt in user_statements
+            ]
+            ctx.request_state["_learning_user_statements"] = user_statements
         if prior_evidence_store:
             try:
                 parsed_evidence = (
@@ -401,7 +432,24 @@ class OrchestratorAgent:
                     if isinstance(prior_evidence_store, str)
                     else prior_evidence_store
                 )
-                hydrate_evidence_store(ctx.request_state, parsed_evidence)
+                already_tokenized = (
+                    isinstance(parsed_evidence, dict)
+                    and parsed_evidence.get("_tokenized") is True
+                )
+                if already_tokenized:
+                    safe_prior_evidence = {
+                        k: v for k, v in parsed_evidence.items() if k != "_tokenized"
+                    }
+                    ctx.request_state["_pre_tokenized_evidence_ids"] = set(
+                        (safe_prior_evidence.get("outputs") or {}).keys()
+                        if isinstance(safe_prior_evidence.get("outputs"), dict)
+                        else ()
+                    )
+                else:
+                    safe_prior_evidence = redact_sensitive_tree(
+                        parsed_evidence, ctx.request_state, prefix="prior_evidence"
+                    )
+                hydrate_evidence_store(ctx.request_state, safe_prior_evidence)
             except Exception:
                 logger.warning(
                     "[orchestrator] could not hydrate retained evidence store conversation_id=%s",
@@ -413,6 +461,59 @@ class OrchestratorAgent:
                 ctx, user_statements, prior_findings, attachment_entries
             )
         finally:
+            evidence_snapshot = None
+            if on_evidence_store is not None:
+                try:
+                    raw_snapshot = export_evidence_store(ctx.request_state)
+                    if isinstance(raw_snapshot, dict):
+                        pre_tokenized = ctx.request_state.get(
+                            "_pre_tokenized_evidence_ids"
+                        )
+                        if (
+                            isinstance(pre_tokenized, set)
+                            and pre_tokenized
+                            and isinstance(raw_snapshot.get("outputs"), dict)
+                        ):
+                            outputs = {}
+                            for eid, payload in raw_snapshot["outputs"].items():
+                                if eid in pre_tokenized:
+                                    outputs[eid] = payload
+                                else:
+                                    outputs[eid] = redact_sensitive_tree(
+                                        payload,
+                                        ctx.request_state,
+                                        prefix=f"evidence.{eid}",
+                                    )
+                            evidence_snapshot = {
+                                **{
+                                    k: (
+                                        outputs
+                                        if k == "outputs"
+                                        else redact_sensitive_tree(
+                                            v, ctx.request_state, prefix=f"evidence.{k}"
+                                        )
+                                    )
+                                    for k, v in raw_snapshot.items()
+                                },
+                                "_tokenized": True,
+                            }
+                        else:
+                            tokenized = redact_sensitive_tree(
+                                raw_snapshot, ctx.request_state, prefix="evidence"
+                            )
+                            if isinstance(tokenized, dict):
+                                tokenized["_tokenized"] = True
+                            evidence_snapshot = tokenized
+                    elif raw_snapshot is not None:
+                        evidence_snapshot = redact_sensitive_tree(
+                            raw_snapshot, ctx.request_state, prefix="evidence"
+                        )
+                except Exception:
+                    logger.warning(
+                        "[orchestrator] could not prepare redacted evidence store conversation_id=%s",
+                        conversation_id,
+                        exc_info=True,
+                    )
             if on_secret_clipboard is not None:
                 try:
                     encrypted_blob = encrypt_clipboard(
@@ -427,17 +528,15 @@ class OrchestratorAgent:
                         conversation_id,
                         exc_info=True,
                     )
-            if on_evidence_store is not None:
+            if on_evidence_store is not None and evidence_snapshot is not None:
                 try:
-                    evidence_snapshot = export_evidence_store(ctx.request_state)
-                    if evidence_snapshot is not None:
-                        on_evidence_store(
-                            json.dumps(
-                                evidence_snapshot,
-                                ensure_ascii=False,
-                                separators=(",", ":"),
-                            )
+                    on_evidence_store(
+                        json.dumps(
+                            evidence_snapshot,
+                            ensure_ascii=False,
+                            separators=(",", ":"),
                         )
+                    )
                 except Exception:
                     logger.warning(
                         "[orchestrator] could not persist conversation evidence store conversation_id=%s",
@@ -471,7 +570,11 @@ class OrchestratorAgent:
     ):
         query = ctx.query
         progress_callback = ctx.progress_callback
-        restore_shared_findings(ctx.request_state, prior_findings or [])
+        lead_label = coordinator_label(ctx.request_state)
+        safe_prior_findings = redact_sensitive_tree(
+            prior_findings or [], ctx.request_state, prefix="shared_findings"
+        )
+        restore_shared_findings(ctx.request_state, safe_prior_findings)
         initialize_curl_evidence(ctx.request_state)
         if not attachment_entries and (reply := social_reply(query)):
             ctx.request_state["_short_circuit"] = "social_reply"
@@ -506,12 +609,12 @@ class OrchestratorAgent:
         report_progress(
             progress_callback,
             "tool_selection",
-            "Preparing query-relevant tools for CORE's initial evidence pass",
+            f"Preparing query-relevant tools for {lead_label}'s initial evidence pass",
         )
         report_progress(
             progress_callback,
             "routing",
-            "CORE is reviewing context and planning team work",
+            f"{lead_label} is reviewing context and planning team work",
         )
         try:
             plan = self._core.plan(query, ctx=ctx)
@@ -544,7 +647,11 @@ class OrchestratorAgent:
                     user_statements=ctx.request_state.get(
                         "_learning_user_statements", []
                     ),
-                    shared_findings=shared_findings(ctx.request_state),
+                    shared_findings=redact_sensitive_tree(
+                        shared_findings(ctx.request_state),
+                        ctx.request_state,
+                        prefix="shared_findings",
+                    ),
                 )
             except Exception as exc:
                 logger.warning(
@@ -557,7 +664,7 @@ class OrchestratorAgent:
             report_progress(
                 progress_callback,
                 "collating",
-                "CORE is connecting the team's findings and checking material gaps",
+                f"{lead_label} is connecting the team's findings and checking material gaps",
             )
             try:
                 draft = self._core.collate(ctx, findings)
@@ -621,6 +728,7 @@ class OrchestratorAgent:
     ) -> QueryResult:
         self._finalize_tool_usefulness(ctx)
         auth_notes = authentication_notes(ctx.request_state)
+        response_text = str(resolve_known_secret_refs(response_text, ctx.request_state))
         response_text = append_authentication_note(response_text, auth_notes)
         audit_calls, audit_info = compact_tool_calls(ctx.tool_calls_log)
         tracker = get_token_tracker()
@@ -657,7 +765,9 @@ class OrchestratorAgent:
             },
         }
         if note := investigation_note(ctx):
-            result["investigation_context"] = note
+            result["investigation_context"] = redact_sensitive_tree(
+                note, ctx.request_state, prefix="investigation_context"
+            )
         if error:
             result["error"] = True
         if auth_notes:
@@ -802,5 +912,7 @@ class OrchestratorAgent:
             "total_output_tokens": 0,
             "total_cache_creation_input_tokens": 0,
             "total_cache_read_input_tokens": 0,
+            "effective_cache_hit_pct": 0.0,
+            "estimated_cost_usd": 0.0,
             "llm_requests": [],
         }

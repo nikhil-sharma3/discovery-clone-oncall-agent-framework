@@ -73,21 +73,69 @@ _NON_SECRET_LITERAL_VALUES = frozenset(
 _SCHEMA_TYPE_WRAPPER_RE = re.compile(r"^\[*([A-Za-z_][A-Za-z0-9_]*)[!\]]*$")
 _SECRET_FIELD = re.compile(
     r"(?i)(token|password|passwd|secret|credential|authorization|cookie|"
-    r"api[_-]?key|signature|\bsig\b|jwt|session|state|code_verifier|"
-    r"client_secret|private_key|x-bf-vk|email|phone|mobile|msisdn)"
+    r"api[_-]?key|signature|\bsig\b|jwt|\bsession(?:_?(?:id|key|token|secret))?\b|"
+    r"(?:^|_)state$|code_verifier|"
+    r"client_secret|private_key|x-bf-vk|email|phone|mobile|msisdn|"
+    r"\bfirst_?name\b|\blast_?name\b|\bfname\b|\blname\b|"
+    r"\bhid\b|\bpid\b|\bfpid\b|\bext_?auth_?id\b|"
+    r"\buser_?id\b|\bprofile_?id\b|\bdevice_?id\b|\bservice_?entity_?id\b|\bip_?address\b)"
 )
 _NON_SECRET_FIELD = re.compile(
     r"(?i)^(?:"
     r"(?:next_?|prev_?|previous_?|continuation_?)?page_?token|"
     r"next_?token|"
     r"(?:input|output|total|cached|cache_write|cache_read|reasoning|max_input)_?tokens?|"
-    r"(?:is_?)?token_?(?:type|status|ttl|expir\w*|count|usage|budget|limit|rate|tenant|refreshed|valid)|"
+    r"(?:is_?)?token_?(?:type|status|ttl|expir\w*|count|usage|budget|limit|rate|tenant|refreshed|valid|version|format|kind|issuer|audience|scope|alg(?:orithm)?)|"
     r"(?:page|degradation|rollout|lifecycle|widget|space|entity|pod|deployment|"
     r"circuit|breaker|circuit_breaker|cache|build|job|task|run|check|filter|"
-    r"request|response|target|review|draft|live)_?state|"
+    r"request|response|target|review|draft|live|desired|current|observed|actual)_?state|"
     r"state_?machine|"
-    r"session_?(?:count|timeout|ttl|mode)"
+    r"sessions?_?(?:count|timeout|ttl|mode|type|status|platform|source)|"
+    r"cookie_?(?:consent|policy|banner|name|domain|path|same_?site|secure|http_?only)|"
+    r"(?:error|crash|method|type|function|stack)_?signature|"
+    r"(?:available_)?secret_?(?:keys?|refs?|names?|count)|"
+    r"is_?(?:email|phone|mobile|user)_?\w*"
     r")$"
+)
+_NON_SECRET_STATE_VALUES = frozenset(
+    {
+        "open",
+        "closed",
+        "merged",
+        "active",
+        "inactive",
+        "running",
+        "pending",
+        "queued",
+        "completed",
+        "succeeded",
+        "failed",
+        "error",
+        "cancelled",
+        "canceled",
+        "aborted",
+        "healthy",
+        "unhealthy",
+        "degraded",
+        "enabled",
+        "disabled",
+        "on",
+        "off",
+        "draft",
+        "published",
+        "ready",
+        "not_ready",
+        "stale",
+        "hit",
+        "miss",
+        "expired",
+        "valid",
+        "invalid",
+        "in_progress",
+        "checked",
+        "supported",
+        "unreviewed",
+    }
 )
 _BEARER_RE = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/-]+=*")
 _INLINE_SECRET_RE = re.compile(
@@ -96,8 +144,12 @@ _INLINE_SECRET_RE = re.compile(
     r"jwt|session[_-]?id|code_verifier|api[_-]?key|private[_-]?key|x-bf-vk)"
     r'["\']?\s*[:=]\s*["\']?)([^"\'&,\s}\]]+)'
 )
+_JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9._-]+\.[A-Za-z0-9._-]+\b")
 _EMAIL_RE = re.compile(
     r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECASE
+)
+_PHONE_RE = re.compile(
+    r"(?<![A-Za-z0-9])\+\d{1,3}[\s\-()]?\d[\d\s\-()]{6,}\d(?![A-Za-z0-9])"
 )
 _URL_RE = re.compile(r'https?://[^\s<>"\'`]+', re.IGNORECASE)
 _URL_SECRET_PARAM_RE = re.compile(r"([?&])([^=&#]+)=([^&#]*)")
@@ -151,6 +203,38 @@ def scratchpad(state: dict[str, Any]) -> dict[str, Any]:
     return state.setdefault(_STATE_KEY, {"values": {}, "user_urls": set()})
 
 
+def _known_secrets_matcher(
+    pad: dict[str, Any],
+) -> tuple[re.Pattern[str] | None, dict[str, str]]:
+    """Build and cache a single compiled regex for all stored secrets on this scratchpad."""
+    values = pad.get("values") or {}
+    if not values:
+        return None, {}
+    sig = (len(values), pad.get("_version", 0))
+    cached = pad.get("_known_matcher_cache")
+    if cached is not None and cached[0] == sig:
+        return cached[1], cached[2]
+    variant_to_ref: dict[str, str] = {}
+    for key, secret in values.items():
+        if not secret or len(secret) < _MIN_REDACT_CHARS:
+            continue
+        reference = f"{{{{secret:{key}}}}}"
+        for variant in (secret, quote(secret, safe=""), quote_plus(secret, safe="")):
+            if (
+                variant
+                and len(variant) >= _MIN_REDACT_CHARS
+                and variant not in variant_to_ref
+            ):
+                variant_to_ref[variant] = reference
+    if not variant_to_ref:
+        pad["_known_matcher_cache"] = (sig, None, {})
+        return None, {}
+    ordered = sorted(variant_to_ref, key=len, reverse=True)
+    pattern = re.compile("|".join(re.escape(item) for item in ordered))
+    pad["_known_matcher_cache"] = (sig, pattern, variant_to_ref)
+    return pattern, variant_to_ref
+
+
 def store_secret(state: dict[str, Any], key: str, value: Any) -> str:
     if value is None or value == "" or isinstance(value, bool):
         return ""
@@ -166,13 +250,25 @@ def store_secret(state: dict[str, Any], key: str, value: Any) -> str:
     for existing_key, existing_val in values.items():
         if existing_val == text:
             return f"{{{{secret:{existing_key}}}}}"
+    if key in values:
+        base_key = key
+        suffix = 2
+        while True:
+            tag = f"_{suffix}"
+            candidate = f"{base_key[: 180 - len(tag)]}{tag}"
+            if candidate not in values:
+                key = candidate
+                break
+            suffix += 1
     current_total = sum(len(item) for item in values.values())
-    if key not in values and len(values) >= _MAX_SECRET_VALUES:
+    if len(values) >= _MAX_SECRET_VALUES:
         return _UNAVAILABLE_REF
-    new_total = current_total - len(values.get(key, "")) + len(text)
+    new_total = current_total + len(text)
     if new_total > _MAX_SECRET_TOTAL_CHARS:
         return _UNAVAILABLE_REF
     values[key] = text
+    pad = scratchpad(state)
+    pad["_version"] = pad.get("_version", 0) + 1
     return f"{{{{secret:{key}}}}}"
 
 
@@ -208,14 +304,52 @@ def resolve_secret_refs(value: Any, state: dict[str, Any] | None = None) -> Any:
     return value
 
 
+def resolve_known_secret_refs(value: Any, state: dict[str, Any] | None = None) -> Any:
+    """Resolve all known {{secret:...}} refs back to actual values without failing on unknown refs."""
+    target_state = _effective_state(state)
+    values = (
+        scratchpad(target_state).get("values", {}) if target_state is not None else {}
+    )
+    if not values:
+        return value
+
+    def resolve(text: str) -> str:
+        def replace(match: re.Match) -> str:
+            key = match.group(1)
+            if key not in values:
+                return match.group(0)
+            if match.group(3) == "url":
+                return quote_plus(values[key], safe="")
+            if match.group(3) == "path":
+                return quote(values[key], safe="")
+            return values[key]
+
+        return _SECRET_REF.sub(replace, text)
+
+    if isinstance(value, str):
+        return resolve(value)
+    if isinstance(value, dict):
+        return {
+            key: resolve_known_secret_refs(item, state) for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [resolve_known_secret_refs(item, state) for item in value]
+    return value
+
+
 def redact_known_secrets(value: Any, state: dict[str, Any]) -> Any:  # noqa: C901
     if isinstance(value, dict):
         return {key: redact_known_secrets(item, state) for key, item in value.items()}
     if isinstance(value, list):
         return [redact_known_secrets(item, state) for item in value]
-    if not isinstance(value, str):
+    if not isinstance(value, str) or len(value) < _MIN_REDACT_CHARS:
         return value
-    values = scratchpad(state).get("values", {})
+    pad = scratchpad(state)
+    pattern, variant_to_ref = _known_secrets_matcher(pad)
+    if pattern is None:
+        return value
+    if "{{secret:" not in value:
+        return pattern.sub(lambda m: variant_to_ref[m.group(0)], value)
     protected_refs: dict[str, str] = {}
 
     def protect_reference(match: re.Match) -> str:
@@ -224,18 +358,7 @@ def redact_known_secrets(value: Any, state: dict[str, Any]) -> Any:  # noqa: C90
         return marker
 
     value = _SECRET_REF.sub(protect_reference, value)
-    replacements = []
-    for key, secret in values.items():
-        if not secret or len(secret) < _MIN_REDACT_CHARS:
-            continue
-        reference = f"{{{{secret:{key}}}}}"
-        for variant in {secret, quote(secret, safe=""), quote_plus(secret, safe="")}:
-            if variant and len(variant) >= _MIN_REDACT_CHARS:
-                replacements.append((variant, reference))
-    for secret, reference in sorted(
-        replacements, key=lambda item: len(item[0]), reverse=True
-    ):
-        value = value.replace(secret, reference)
+    value = pattern.sub(lambda m: variant_to_ref[m.group(0)], value)
     for marker, reference in protected_refs.items():
         value = value.replace(marker, reference)
     return value
@@ -285,14 +408,14 @@ def _redact_url_secrets_in_text(
     if query:
         query = _URL_SECRET_PARAM_RE.sub(_replace_param, f"?{query}")[1:]
     if fragment and not _SECRET_REF.fullmatch(fragment.strip()):
-        updated_fragment = (
-            re.sub(r"(^|&)([^=&#]+)=([^&#]*)", _replace_param, fragment)
-            if "=" in fragment
-            else fragment
-        )
-        if updated_fragment != fragment:
-            fragment = updated_fragment
-        else:
+        if "=" in fragment and not re.fullmatch(r"[A-Za-z0-9+/=_-]+", fragment):
+            fragment = re.sub(r"(^|&)([^=&#]+)=([^&#]*)", _replace_param, fragment)
+        elif (
+            _JWT_RE.search(fragment)
+            or _EMAIL_RE.search(fragment)
+            or re.search(r"[+/=]", fragment)
+            or re.fullmatch(r"[A-Za-z0-9]{20,}", fragment)
+        ):
             fragment = (
                 store_secret(target_state, f"{prefix}.url.fragment", fragment)
                 if target_state is not None
@@ -306,8 +429,21 @@ def redact_text_secrets(text: str, state: dict[str, Any] | None, prefix: str) ->
     if not text:
         return text
     state = _effective_state(state)
+    version_before = scratchpad(state).get("_version", 0) if state is not None else 0
     if state is not None:
         text = str(redact_known_secrets(text, state))
+
+    # Fast path: none of Bearer/URL/inline-kv/JWT/email/phone regexes can match
+    # without at least one of these characters/substrings.
+    if (
+        "@" not in text
+        and ":" not in text
+        and "=" not in text
+        and "+" not in text
+        and "eyJ" not in text
+        and " " not in text
+    ):
+        return text
 
     protected_refs: dict[str, str] = {}
 
@@ -360,6 +496,17 @@ def redact_text_secrets(text: str, state: dict[str, Any] | None, prefix: str) ->
 
     text = _INLINE_SECRET_RE.sub(_inline_ref, text)
 
+    def _jwt_ref(match: re.Match) -> str:
+        raw = match.group()
+        ref = (
+            store_secret(state, f"{prefix}.jwt", raw)
+            if state is not None
+            else _UNAVAILABLE_REF
+        )
+        return _protect(ref)
+
+    text = _JWT_RE.sub(_jwt_ref, text)
+
     def _email_ref(match: re.Match) -> str:
         raw = match.group()
         ref = (
@@ -371,17 +518,30 @@ def redact_text_secrets(text: str, state: dict[str, Any] | None, prefix: str) ->
 
     text = _EMAIL_RE.sub(_email_ref, text)
 
+    def _phone_ref(match: re.Match) -> str:
+        raw = match.group()
+        ref = (
+            store_secret(state, f"{prefix}.phone", raw)
+            if state is not None
+            else _UNAVAILABLE_REF
+        )
+        return _protect(ref)
+
+    text = _PHONE_RE.sub(_phone_ref, text)
+
     for marker, ref in protected_refs.items():
         text = text.replace(marker, ref)
-    if state is not None:
+    if state is not None and scratchpad(state).get("_version", 0) != version_before:
         text = str(redact_known_secrets(text, state))
     return text
 
 
-def _is_redactable_secret(name: str, item: Any) -> bool:
+def _is_sensitive_field_name(name: str) -> bool:
+    return bool(_SECRET_FIELD.search(name)) and not bool(_NON_SECRET_FIELD.match(name))
+
+
+def _is_redactable_scalar(item: Any) -> bool:
     if isinstance(item, bool) or not isinstance(item, (str, int, float)):
-        return False
-    if _NON_SECRET_FIELD.match(name) or not _SECRET_FIELD.search(name):
         return False
     if isinstance(item, (int, float)) and len(str(item)) < 6:
         return False
@@ -393,6 +553,15 @@ def _is_redactable_secret(name: str, item: Any) -> bool:
     return True
 
 
+def _is_redactable_secret(name: str, item: Any) -> bool:
+    if not (_is_sensitive_field_name(name) and _is_redactable_scalar(item)):
+        return False
+    if name.lower() == "state" and isinstance(item, str):
+        if item.strip().lower() in _NON_SECRET_STATE_VALUES:
+            return False
+    return True
+
+
 def redact_sensitive_tree(value: Any, state: dict[str, Any], prefix: str) -> Any:
     if isinstance(value, dict):
         result = {}
@@ -400,6 +569,13 @@ def redact_sensitive_tree(value: Any, state: dict[str, Any], prefix: str) -> Any
             name = str(key)
             if _is_redactable_secret(name, item):
                 result[name] = store_secret(state, f"{prefix}.{name}", item)
+            elif _is_sensitive_field_name(name) and isinstance(item, list):
+                result[name] = [
+                    store_secret(state, f"{prefix}.{name}.{index}", elem)
+                    if _is_redactable_scalar(elem)
+                    else redact_sensitive_tree(elem, state, f"{prefix}.{name}.{index}")
+                    for index, elem in enumerate(item)
+                ]
             else:
                 result[name] = redact_sensitive_tree(item, state, f"{prefix}.{name}")
         return result
@@ -408,18 +584,36 @@ def redact_sensitive_tree(value: Any, state: dict[str, Any], prefix: str) -> Any
             redact_sensitive_tree(item, state, f"{prefix}.{index}")
             for index, item in enumerate(value)
         ]
-    if isinstance(value, str) and value.lstrip().startswith(("{", "[")):
-        try:
-            nested = json.loads(value)
-        except json.JSONDecodeError:
-            return value
-        if isinstance(nested, (dict, list)):
-            return json.dumps(
-                redact_sensitive_tree(nested, state, prefix),
-                ensure_ascii=False,
-                separators=(",", ":"),
-            )
+    if isinstance(value, str):
+        if value.lstrip().startswith(("{", "[")):
+            try:
+                nested = json.loads(value)
+            except json.JSONDecodeError:
+                nested = None
+            if isinstance(nested, (dict, list)):
+                return json.dumps(
+                    redact_sensitive_tree(nested, state, prefix),
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                )
+        return redact_text_secrets(value, state, prefix)
     return value
+
+
+def redact_tool_payload(raw: str, state: dict[str, Any], prefix: str) -> str:
+    """Reversibly tokenize sensitive fields/text in a tool output into {{secret:...}} refs."""
+    if not raw:
+        return raw
+    stripped = raw.lstrip()
+    if stripped.startswith(("{", "[")):
+        try:
+            parsed = json.loads(raw)
+        except (TypeError, ValueError):
+            parsed = None
+        if isinstance(parsed, (dict, list)):
+            tokenized = redact_sensitive_tree(parsed, state, prefix)
+            return json.dumps(tokenized, ensure_ascii=False)
+    return redact_text_secrets(raw, state, prefix)
 
 
 def scrub_output_secrets(
@@ -556,8 +750,14 @@ def decrypt_clipboard(
     stored_values = parsed.get("values")
     if isinstance(stored_values, dict):
         for k, v in stored_values.items():
-            if isinstance(k, str) and isinstance(v, str) and k not in pad_values:
+            if (
+                isinstance(k, str)
+                and isinstance(v, str)
+                and ".available_secret_keys." not in k
+                and k not in pad_values
+            ):
                 pad_values[k] = v
+                pad["_version"] = pad.get("_version", 0) + 1
     stored_urls = parsed.get("user_urls")
     if isinstance(stored_urls, list):
         pad_urls = pad.setdefault("user_urls", set())

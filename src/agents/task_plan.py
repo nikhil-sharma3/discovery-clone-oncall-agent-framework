@@ -15,6 +15,7 @@ from src.agents.collaboration import evidence_fingerprint, normalized_question
 from src.agents.evidence_requirements import required_evidence_providers
 from src.agents.research_policy import knowledge_source_enabled
 from src.agents.shared_findings import record_delegation_finding
+from src.agents.team_labels import agent_progress_label
 from src.agents.team_context import optional_profile_json
 from src.agents.tool_selection import mcp_provider_for_tool
 from src.llm.async_runner import run_async
@@ -326,7 +327,7 @@ async def _run_assigned_task(ctx, task, *, agents, learning_search):
     report_progress(
         ctx.progress_callback,
         "agent_task",
-        f"{task.agent.replace('_', ' ').title()} is investigating its task",
+        f"{agent_progress_label(task.agent, state)} is investigating its task",
     )
     state.setdefault("trace", []).append(
         {
@@ -362,8 +363,11 @@ async def _run_assigned_task(ctx, task, *, agents, learning_search):
     }
     question = (
         task.task
-        + "\nReuse existing shared findings and cached reads; avoid repeating already-completed queries. "
-        "Batch independent reads and answer directly once you have supporting evidence (or explain any concrete source limitation)."
+        + (
+            "\nReuse existing shared findings and cached reads; avoid repeating "
+            "already-completed queries. Batch independent reads and answer directly "
+            "once you have supporting evidence (or explain any concrete source limitation)."
+        )
         + (
             "\nTarget coverage: " + ", ".join(task.required_coverage)
             if task.required_coverage

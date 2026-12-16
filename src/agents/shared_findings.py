@@ -8,8 +8,28 @@ import threading
 from datetime import UTC, datetime
 from typing import Any
 
+from src.agents.tools.secret_scratchpad import redact_sensitive_tree
+
 MAX_SHARED_FINDINGS = 32
 _lock = threading.RLock()
+
+
+def _is_transient_delegation(finding: dict[str, Any]) -> bool:
+    fid = str(finding.get("id") or "")
+    return fid.startswith("delegation-") and finding.get("status") in {
+        "unreviewed",
+        "open",
+    }
+
+
+def _sanitize_finding(finding: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]:
+    sanitized = dict(finding)
+    for field in ("finding", "reasoning_chain", "coverage", "sources"):
+        if field in sanitized and sanitized[field] is not None:
+            sanitized[field] = redact_sensitive_tree(
+                sanitized[field], state, prefix=f"shared_findings.{field}"
+            )
+    return sanitized
 
 
 def shared_findings(state: dict[str, Any]) -> list[dict[str, Any]]:
@@ -85,7 +105,10 @@ def upsert_shared_findings(
             )
         now = datetime.now(UTC).isoformat(timespec="seconds")
         for finding in findings:
-            cleaned = {k: v for k, v in finding.items() if k != "carried_forward"}
+            cleaned = _sanitize_finding(
+                {k: v for k, v in finding.items() if k != "carried_forward"},
+                state,
+            )
             items[finding["id"]] = {
                 **cleaned,
                 "updated_by": updated_by,
@@ -100,11 +123,23 @@ def restore_shared_findings(
     """Carry a validated thread note into the new request as historical context."""
     if not findings:
         return
+    durable = [
+        finding
+        for finding in findings
+        if isinstance(finding, dict)
+        and finding.get("id")
+        and not _is_transient_delegation(finding)
+    ]
+    if not durable:
+        return
     state["_shared_findings"] = {
         "version": 1,
         "items": {
-            finding["id"]: {**finding, "carried_forward": True}
-            for finding in findings[:MAX_SHARED_FINDINGS]
+            finding["id"]: {
+                **_sanitize_finding(finding, state),
+                "carried_forward": True,
+            }
+            for finding in durable[:MAX_SHARED_FINDINGS]
         },
     }
 

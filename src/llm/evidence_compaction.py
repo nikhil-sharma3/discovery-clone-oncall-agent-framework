@@ -538,7 +538,8 @@ def format_evidence_manifest(state: dict[str, Any], *, max_entries: int = 32) ->
         )
     if len(outputs) > max_entries:
         lines.append(
-            f"- ... ({len(outputs) - max_entries} earlier artifact(s); call list_evidence_ids() in run_local_python to inspect all)"
+            f"- ... ({len(outputs) - max_entries} earlier artifact(s); "
+            "call list_evidence_ids() in run_local_python to inspect all)"
         )
     return "\n".join(lines)
 

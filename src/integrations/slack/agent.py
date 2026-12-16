@@ -18,6 +18,7 @@ import requests
 from slack_sdk.errors import SlackApiError
 from slack_sdk.models.blocks import Block, RichTextBlock
 
+from src.agents.team_router import TeamRouter
 from src.agents.file_inspection import (
     classify_file_bytes,
     extract_video_keyframes,
@@ -26,6 +27,7 @@ from src.agents.file_inspection import (
 )
 from src.agents.thread_context import (
     build_playground_thread_query,
+    compact_thread_history,
     thread_shared_findings,
     validated_note,
 )
@@ -237,6 +239,69 @@ def _format_slack_date_token(target: str, label: str) -> str:
     if utc_str:
         return utc_str
     return target
+
+
+def restore_slack_user_mentions(
+    text: str,
+    user_names: dict[str, str] | None = None,
+) -> str:
+    """Convert plain-text @DisplayName mentions back into Slack <@U...> tokens outside code spans."""
+    if not text or "@" not in text:
+        return text
+
+    code_spans: list[str] = []
+
+    def _stash_code(match: re.Match[str]) -> str:
+        code_spans.append(match.group(0))
+        return f"\x00CODE{len(code_spans) - 1}\x00"
+
+    protected = _CODE_SPAN_RE.sub(_stash_code, text)
+
+    # Protect existing valid Slack tokens like <@U12345> or <mailto:a@b.com>
+    slack_tokens: list[str] = []
+
+    def _stash_token(match: re.Match[str]) -> str:
+        slack_tokens.append(match.group(0))
+        return f"\x00SLKT{len(slack_tokens) - 1}\x00"
+
+    protected = _SLACK_TOKEN_RE.sub(_stash_token, protected)
+
+    # Build unambiguous lowercase-name -> uid map from resolved Slack users
+    name_to_uids: dict[str, set[str]] = {}
+    for uid, display in (user_names or {}).items():
+        clean_uid = str(uid or "").strip()
+        clean_name = str(display or "").strip().lstrip("@")
+        if clean_uid and clean_name and re.fullmatch(r"[UW][A-Z0-9]+", clean_uid):
+            name_to_uids.setdefault(clean_name.casefold(), set()).add(clean_uid)
+
+    unambiguous = {
+        name: next(iter(uids)) for name, uids in name_to_uids.items() if len(uids) == 1
+    }
+    if unambiguous:
+        ordered_names = sorted(unambiguous, key=len, reverse=True)
+        mention_re = re.compile(
+            r"(?<![A-Za-z0-9_./])@("
+            + "|".join(re.escape(name) for name in ordered_names)
+            + r")(?![A-Za-z0-9_])",
+            re.IGNORECASE,
+        )
+        protected = mention_re.sub(
+            lambda m: f"<@{unambiguous[m.group(1).casefold()]}>",
+            protected,
+        )
+
+    # Also wrap bare @U... / @W... Slack user IDs if the model emitted them without angle brackets
+    protected = re.sub(
+        r"(?<![A-Za-z0-9_./<])@([UW][A-Z0-9]{8,})(?![A-Za-z0-9_>])",
+        r"<@\1>",
+        protected,
+    )
+
+    for idx, tok in enumerate(slack_tokens):
+        protected = protected.replace(f"\x00SLKT{idx}\x00", tok)
+    for idx, span in enumerate(code_spans):
+        protected = protected.replace(f"\x00CODE{idx}\x00", span)
+    return protected
 
 
 def parse_slack_mrkdwn(
@@ -922,6 +987,7 @@ class SlackAgentMixin:
                 assistant_entry,
             ]
         )
+        messages = compact_thread_history(messages)
         try:
             await asyncio.to_thread(conversations.save, conversation_id, messages)
             return True
@@ -1360,6 +1426,7 @@ class SlackAgentMixin:
         *,
         user_statements: list[str] | None = None,
         prior_findings: list[dict] | None = None,
+        team: str = "core",
         conversation_id: str | None = None,
         prior_secret_clipboard: str | None = None,
         on_secret_clipboard: Any = None,
@@ -1368,8 +1435,12 @@ class SlackAgentMixin:
         user_attachments: list[dict[str, Any]] | None = None,
         user_attachment_paths: list[dict[str, Any]] | None = None,
     ) -> dict:
+        router = getattr(self.services, "team_router", TeamRouter({"core", "identity"}))
+        route = router.route(query, requested_team=team)
         loop = asyncio.get_running_loop()
-        logger.debug("[slack] agent query starting len=%d", len(query))
+        logger.debug(
+            "[slack] agent query starting team=%s len=%d", route.team, len(route.query)
+        )
         started = loop.time()
 
         def run_query() -> dict:
@@ -1392,7 +1463,9 @@ class SlackAgentMixin:
                 kwargs["user_attachments"] = user_attachments
             if user_attachment_paths:
                 kwargs["user_attachment_paths"] = user_attachment_paths
-            return self.agent.process_query(query, **kwargs).to_dict()
+            return self.agent.process_query(
+                route.query, team=route.team, **kwargs
+            ).to_dict()
 
         result = await asyncio.to_thread(run_query)
         logger.debug(
@@ -1441,22 +1514,35 @@ class SlackAgentMixin:
         bot_id: str | None,
         nested_context: str = "",
         user_names: dict[str, str] | None = None,
+        invoker_user_id: str | None = None,
     ) -> str:
         """Build the exact Playground prompt format (compacted thread history + UTC Current time)."""
         history = visible_messages[-MAX_THREAD_MESSAGES:]
         transcript: list[str] = []
         notes: dict[int, dict[str, Any]] = {}
         characters = len(question)
-        human_speakers = {
-            str(m.get("user") or "")
-            for m in history
-            if isinstance(m, dict)
-            and not m.get("bot_id")
-            and not m.get("bot_profile")
-            and not (bot_id and m.get("user") == bot_id)
-            and m.get("user")
-        }
-        multi_human = len(human_speakers) > 1
+        prior_human_uids: list[str] = []
+        for m in history:
+            if (
+                isinstance(m, dict)
+                and not m.get("bot_id")
+                and not m.get("bot_profile")
+                and not (bot_id and m.get("user") == bot_id)
+                and m.get("user")
+            ):
+                uid = str(m.get("user") or "").strip()
+                if uid and uid not in prior_human_uids:
+                    prior_human_uids.append(uid)
+
+        all_human_uids = set(prior_human_uids)
+        clean_invoker = str(invoker_user_id or "").strip()
+        if clean_invoker and not (bot_id and clean_invoker == bot_id):
+            all_human_uids.add(clean_invoker)
+        multi_human = len(all_human_uids) > 1
+
+        def _display_handle(uid: str, fallback_username: str = "") -> str:
+            name = (user_names or {}).get(uid) or fallback_username or uid
+            return f"@{name.lstrip('@')}" if name else ""
 
         for message in history:
             content = str(message.get("text") or "").strip()
@@ -1470,9 +1556,7 @@ class SlackAgentMixin:
             role = "assistant" if is_bot else "user"
             if not is_bot and multi_human:
                 uid = str(message.get("user") or "").strip()
-                speaker = (user_names or {}).get(uid) or str(
-                    message.get("username") or uid
-                )
+                speaker = _display_handle(uid, str(message.get("username") or ""))
                 if speaker:
                     content = f"{speaker}: {content}"
             if characters + len(content) > MAX_THREAD_CHARACTERS:
@@ -1494,6 +1578,28 @@ class SlackAgentMixin:
         if nested_context:
             effective_question = f"{question}\n\n{nested_context}"
 
+        if multi_human and prior_human_uids and clean_invoker:
+            starter_uid = prior_human_uids[0]
+            if starter_uid != clean_invoker:
+                starter_handle = _display_handle(starter_uid)
+                invoker_handle = _display_handle(clean_invoker)
+                other_requesters = [
+                    _display_handle(uid)
+                    for uid in prior_human_uids
+                    if uid != clean_invoker
+                ]
+                requesters_label = (
+                    ", ".join(h for h in other_requesters if h) or starter_handle
+                )
+                participant_note = (
+                    f"[Slack thread participants: started by {starter_handle}; "
+                    f"prior thread requester(s): {requesters_label}; "
+                    f"bot invoked by {invoker_handle}. "
+                    f"Address or tag the relevant requester(s) who raised the issue rather than thanking {invoker_handle}, "
+                    f"unless {invoker_handle} is the one who needs to take action.]"
+                )
+                effective_question = f"{participant_note}\n\n{effective_question}"
+
         if transcript:
             effective_question = build_playground_thread_query(
                 effective_question, transcript, notes
@@ -1514,6 +1620,7 @@ class SlackAgentMixin:
         bot_id: str | None = None,
         nested_context: str = "",
         user_names: dict[str, str] | None = None,
+        invoker_user_id: str | None = None,
     ) -> str:
         visible = (
             self._visible_thread_messages(thread_history, current_ts, bot_id)
@@ -1526,6 +1633,7 @@ class SlackAgentMixin:
             bot_id,
             nested_context=nested_context,
             user_names=user_names,
+            invoker_user_id=invoker_user_id,
         )
 
     async def _process_user_query(
@@ -1539,6 +1647,7 @@ class SlackAgentMixin:
         is_thread_reply: bool,
         show_context_status: bool = False,
         files: list[dict] | None = None,
+        team: str = "core",
         user_attachments: list[dict[str, Any]] | None = None,
         user_attachment_paths: list[dict[str, Any]] | None = None,
         blocks: list[dict[str, Any]] | None = None,
@@ -1675,6 +1784,7 @@ class SlackAgentMixin:
                 bot_id=bot_id,
                 nested_context=nested_context,
                 user_names=user_names,
+                invoker_user_id=user_id,
             )
 
             # Persist secret clipboard & KV evidence across Slack thread turns just like Playground.
@@ -1709,6 +1819,7 @@ class SlackAgentMixin:
                     prepared_query,
                     user_statements=user_statements,
                     prior_findings=thread_shared_findings(all_context_messages),
+                    team=team,
                     conversation_id=conversation_id,
                     prior_secret_clipboard=prior_clipboard,
                     on_secret_clipboard=lambda blob: updated_clipboard.__setitem__(
@@ -1833,7 +1944,13 @@ class SlackAgentMixin:
         bot_id: str | None = None,
         user_names: dict[str, str] | None = None,
     ) -> None:
-        text = self._format_response(result).strip()
+        merged_user_names = {
+            **(getattr(self, "_user_display_names_cache", None) or {}),
+            **(user_names or {}),
+        }
+        text = restore_slack_user_mentions(
+            self._format_response(result).strip(), merged_user_names
+        )
         resolved_bot_id = bot_id or await self._get_bot_user_id()
         mention = (
             f"<@{resolved_bot_id}>" if resolved_bot_id else "the on-call framework"
@@ -1935,6 +2052,7 @@ class SlackAgentMixin:
         try:
             result = await self._run_agent_query(
                 query,
+                team=str(pending.get("team") or "core"),
                 conversation_id=conversation_id,
                 prior_secret_clipboard=prior_clipboard,
                 on_secret_clipboard=lambda blob: updated_clipboard.__setitem__(
@@ -2059,7 +2177,13 @@ class SlackAgentMixin:
             bot_id=bot_id,
             user_names=user_names,
         )
-        response_text = self._format_response(result)
+        merged_user_names = {
+            **(getattr(self, "_user_display_names_cache", None) or {}),
+            **(user_names or {}),
+        }
+        response_text = restore_slack_user_mentions(
+            self._format_response(result), merged_user_names
+        )
         posted_ts = await self._reply_in_thread(
             channel_id=channel_id,
             thread_ts=thread_ts,

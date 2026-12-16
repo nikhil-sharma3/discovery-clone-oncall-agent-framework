@@ -68,6 +68,7 @@ class QueryJobRouteTests(unittest.TestCase):
     def test_long_running_work_returns_accepted_and_polls_without_rerunning(self):
         body = {
             "question": "PP",
+            "team": "identity",
             "agent_role": "deployment",
             "thread_history": [{"role": "user", "content": "Which image?"}],
         }
@@ -91,6 +92,7 @@ class QueryJobRouteTests(unittest.TestCase):
         self.assertTrue(self.agent.call_args.args[0].endswith("PP"))
         self.assertIn("Which image?", self.agent.call_args.args[0])
         self.assertNotIn("agent_role", self.agent.call_args.kwargs)
+        self.assertEqual(self.agent.call_args.kwargs["team"], "identity")
         self.release.set()
         completed = wait_for(
             lambda: (

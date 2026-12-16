@@ -35,7 +35,11 @@ class CodeSymbolSearchInput(BaseModel):
     )
     repo: str = Field(
         default="",
-        description="Optional owner/repo or Hotstar repo slug (e.g. 'hotstar/um-token-validator'). Empty searches all indexed repos (local + GitHub MCP).",
+        description=(
+            "Optional owner/repo or Hotstar repo slug (e.g. "
+            "'hotstar/um-token-validator'). Empty searches all indexed repos "
+            "(local + GitHub MCP)."
+        ),
     )
     kind: str = Field(
         default="",

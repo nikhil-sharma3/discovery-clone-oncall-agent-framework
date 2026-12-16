@@ -1,0 +1,125 @@
+version: 1
+team: identity
+
+# The Slack app's immutable user ID, not its public @handle. Fill this with the
+# Identity on-call app metadata before enabling trusted planner hand-offs.
+slack:
+  oncall_bot_user_id: U087DE3FTPY
+
+repositories:
+  user_management: [um-user-management-service, um-user-management-models, um-user-management-models-go, hs-user-service]
+  tokens_auth: [um-token-validator]
+  sessions: [um-session-tracking-service, um-orchestrator, hs-um-dds]
+  communication: [um-communication-service, um-communication-service-consumer]
+  security: [seceng-gateway-enrich-service, seceng-gateway-dummy-service]
+  platform: [identity-infra, harness-ng-projects, hs-k8s-app-inventory]
+
+services:
+  user_management:
+    repository: um-user-management-service
+    harness_services: [hs-um]
+    launchdarkly_projects: {pp: um-ums-np, prod: um-ums-prod}
+  communication:
+    repository: um-communication-service
+    harness_services: [communications_api_server, communications_consumer]
+    launchdarkly_projects: {pp: um-comms-np, prod: um-comms-prod}
+  user_service:
+    repository: hs-user-service
+    harness_services: [hs-user-service]
+    launchdarkly_projects: {pp: um-user-service-np, prod: um-user-service-prod}
+  session_tracking:
+    repository: um-session-tracking-service
+    harness_services: [um-session-tracking-service]
+    launchdarkly_projects: {pp: um-session-tracking-service-np, prod: um-session-tracking-service-prod}
+  um_dds:
+    repository: hs-um-dds
+    harness_services: [m-dds]
+    launchdarkly_projects: {pp: um-dds-np, prod: um-dds-prod}
+
+harness_project: identity
+architecture_source:
+  page_id: "4381345675"
+  version: 15
+  url: https://hotstar.atlassian.net/wiki/spaces/HP2/pages/4381345675/Identity+High+Level+Overview
+
+# Navigation aids only. Investigations always resolve immutable revisions.
+context_snapshots:
+  um-user-management-service: {branch: master-mena, commit: ec4ed88bb2b9d3e26e4ad8b878c769f1d60efa77}
+  um-communication-service: {branch: master, commit: d3b3fe6f005e423147a5a3f35dab44d4a0294b31}
+  hs-user-service: {branch: master, commit: 85c2e48071bf1d18c29721f2604e83907b24e724}
+  um-session-tracking-service: {branch: master, commit: 634e58552b92d9141e69a38cec8a043971bdcb0f}
+  hs-um-dds: {branch: master, commit: b9a9901eabe8610554df51c5eadb1526497738e9}
+
+agent_groups:
+  user_management: [user_management, um_dds]
+  communication: [communication]
+  sessions: [session_tracking]
+  location: [user_service]
+  operations: [deployment, launchdarkly, coralogix]
+agent_catalog:
+  auth_services: "UMS agent: login, profile, OTP, refresh, partner flows, and the UMS-to-Trust/Core boundaries."
+  pcomp: "Communication agent: Communication API, Kafka hand-off, consumer delivery, and provider failures."
+  layout_service: "Location agent: hs-user-service location, proxy-state, geo-provider, and mapping paths."
+  gql_router: "UM-DDS agent: GraphQL/domain-data composition across profile, session, consent, QR, and location."
+  deployment: "Session agent: Session Tracking persistence, activity consumption, session lifecycle, and deployment evidence."
+  launchdarkly: "Identity configuration agent: resolve the mapped Identity LaunchDarkly project before flag investigation."
+  coralogix: "Identity telemetry agent: scope logs and traces to the mapped Identity service and environment."
+  atlassian: "Identity documentation agent: retrieve runbooks, ownership, and incident history only when needed."
+  core: "Identity lead: plan service-group work, reconcile boundaries, and produce the on-call answer."
+role_to_group:
+  auth_services: user_management
+  pcomp: communication
+  layout_service: location
+  gql_router: sessions
+  deployment: sessions
+  launchdarkly: operations
+  coralogix: operations
+  atlassian: operations
+  core: operations
+agent_contexts:
+  user_management: "UMS owns profile, login, OTP, partner-login, refresh, session creation and GDPR flows. Its current trunk repository is um-user-management-service. Escalate Passport/proto contract questions to Core and device-fingerprint ownership to Trust."
+  communication: "Communication API validates and accepts client-facing communication requests and partner callbacks; it publishes asynchronous work to the consumer through Kafka. The consumer delivers SMS, email, WhatsApp, push, and IVR through providers. Investigate API and consumer separately when tracing delivery failures."
+  location: "hs-user-service is Identity's location service, not the login service. It provides IP/GPS-derived location, location views, encrypted proxy state, mapping reloads, and audit events. It depends on NetAcuity, GeoMPrint, S3, Kafka, LaunchDarkly, and Passport middleware."
+  sessions: "Session Tracking records active login sessions and consumes activity events. UM-DDS is the Identity GraphQL/domain-data boundary for profile, session, previous-login, QR, consent, and location reads. Distinguish session persistence/event consumption from DDS query composition."
+  operations: "Use Harness project identity and the mapped service identifiers for deployment history. Use EKS for current workload state and Coralogix for scoped runtime evidence. Resolve each LaunchDarkly project by target environment from IDENTITY_SERVICES before reading flags."
+architecture_diagram: |-
+  flowchart LR
+      Clients[Clients / partner apps] --> UMS[UMS\nprofile, login, OTP, refresh]
+      UMS --> CommsAPI[Communication API]
+      CommsAPI --> Kafka[Kafka]
+      Kafka --> CommsConsumer[Communication consumer]
+      CommsConsumer --> Providers[SMS / email / push / WhatsApp / IVR providers]
+      UMS --> Session[Session Tracking]
+      UMS --> DDS[UM-DDS\nGraphQL/domain data]
+      DDS --> UMS
+      DDS --> Session
+      DDS --> Location[User/Location Service]
+      Location --> NetAcuity[NetAcuity / GeoMPrint]
+      Location --> ProxyState[Encrypted location proxy state]
+      UMS --> Trust[Trust-owned Device Fingerprint]
+      UMS --> CoreContracts[Core-owned Passport/proto contracts]
+external_dependencies:
+  trust: [seceng-device-fingerprint-service]
+  core_contracts: [passport-go, passport-java, passport-proto]
+
+# Endpoint roots are non-secret operational configuration sourced from Identity
+# Service Endpoints. Credentials remain environment variables.
+api_base_urls:
+  ums:
+    pp: https://origin-hs-um-service.preprod.hotstar-labs.com
+    prod: https://origin-hs-um-service.sgp.hotstar-prod.com
+  session_tracking:
+    pp: https://origin-hs-um-session-tracking-service.preprod.hotstar-labs.com
+    prod: https://origin-hs-um-session-tracking-service.sgp.hotstar-prod.com
+  communication_api_management:
+    pp: http://hs-um-comms-api-server.internal.preprod.hotstar.com:8082
+    prod: http://hs-um-comms-api-server.internal.sgp.hotstar.com:8082
+  communication_consumer_management:
+    pp: http://hs-um-comms-consumer.internal.preprod.hotstar.com:8083
+    prod: http://hs-um-comms-consumer.internal.sgp.hotstar.com:8083
+  user_service:
+    pp: http://origin-hs-user-service.preprod.hotstar-labs.com
+    prod: http://origin-hs-user-service.sgp.hotstar-prod.com
+  um_dds:
+    pp: https://origin-hs-um-dds.preprod.hotstar-labs.com
+    prod: https://origin-hs-um-dds.sgp.hotstar-prod.com

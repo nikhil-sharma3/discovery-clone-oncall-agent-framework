@@ -42,6 +42,30 @@ credentials the app logs that Slack was not started while keeping the API runnin
 Local environments behind the corporate TLS proxy can reuse the trusted
 `REQUESTS_CA_BUNDLE`; Slack HTTP/WebSocket clients share verified TLS context.
 
+## Identity on-call hand-off
+
+There are two deterministic flows. A direct mention of this framework bot uses
+the Core planner. A mention of `@oncall-identity-backend-engg` is handled by the
+oncall-slackbot, which tags this framework bot and emits `[[oncall-team:identity]]`.
+The marker is accepted only when the sender's Slack user ID equals
+`slack.oncall_bot_user_id` in `configs/teams/identity.yaml`; it is stripped
+before model execution, and the selected Identity route is retained for later
+replies in that thread. After a framework restart, it is recovered from Slack
+thread history before any direct framework mention falls back to Core. Set this
+non-secret value from the Identity on-call app's Slack metadata, never from its
+public handle.
+
+Configure the oncall-slackbot deployment with names only (values belong in its
+secret manager):
+
+```dotenv
+ONCALL_APPS=...,ONCALL_UMS_ENGG
+```
+
+The `ONCALL_UMS_ENGG` custom message mentions the framework bot in the
+whitelisted channel. A user cannot select the Identity planner merely by
+writing the marker in a Slack message.
+
 ## Agent limits
 
 `AGENT_MAX_TURNS=24` limits model/tool turns within each individual agent run,

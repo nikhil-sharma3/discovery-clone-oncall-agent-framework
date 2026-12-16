@@ -5,6 +5,7 @@ import threading
 import time
 from collections import OrderedDict
 from datetime import datetime, timezone
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -25,11 +26,117 @@ class FollowupNote(BaseModel):
     truncated: bool = False
 
 
-def validated_note(value):
-    note = FollowupNote.model_validate(value).model_dump()
+def _dedupe_source_files(files: list[dict]) -> list[dict]:
+    """Deduplicate (repo, path) pairs, preferring pinned commit SHAs over HEAD."""
+    by_key: dict[tuple[str, str], dict] = {}
+    order: list[tuple[str, str]] = []
+    for entry in files:
+        if not isinstance(entry, dict):
+            continue
+        repo = str(entry.get("repo") or "")
+        path = str(entry.get("path") or "")
+        ref = str(entry.get("ref") or "")
+        key = (repo, path)
+        if key not in by_key:
+            by_key[key] = entry
+            order.append(key)
+        else:
+            existing_ref = str(by_key[key].get("ref") or "")
+            if (not existing_ref or existing_ref == "HEAD") and ref and ref != "HEAD":
+                by_key[key] = entry
+    return [by_key[k] for k in order]
+
+
+def _dedupe_source_revisions(revisions: list[dict]) -> list[dict]:
+    seen: set[tuple[str, str, str]] = set()
+    deduped: list[dict] = []
+    for entry in revisions:
+        if not isinstance(entry, dict):
+            continue
+        key = (
+            str(entry.get("repo") or ""),
+            str(entry.get("ref") or ""),
+            str(entry.get("commit") or ""),
+        )
+        if key not in seen:
+            seen.add(key)
+            deduped.append(entry)
+    return deduped
+
+
+def _prune_shared_findings(findings: list[dict]) -> list[dict]:
+    by_id: dict[str, dict] = {}
+    order: list[str] = []
+    for item in findings:
+        if not isinstance(item, dict):
+            continue
+        fid = str(item.get("id") or "")
+        if fid.startswith("delegation-") and item.get("status") in {
+            "unreviewed",
+            "open",
+        }:
+            continue
+        key = fid or json.dumps(item, sort_keys=True, default=str)
+        if key not in by_id:
+            order.append(key)
+        by_id[key] = item
+    return [by_id[k] for k in order]
+
+
+def validated_note(value: Any) -> dict[str, Any]:
+    if isinstance(value, dict):
+        raw: dict[str, Any] = dict(value)
+        if isinstance(raw.get("source_files"), list):
+            raw["source_files"] = _dedupe_source_files(raw["source_files"])[:12]
+        if isinstance(raw.get("source_revisions"), list):
+            raw["source_revisions"] = _dedupe_source_revisions(raw["source_revisions"])[
+                :12
+            ]
+        if isinstance(raw.get("shared_findings"), list):
+            raw["shared_findings"] = _prune_shared_findings(raw["shared_findings"])[:32]
+        target: Any = raw
+    else:
+        target = value
+    note = FollowupNote.model_validate(target).model_dump()
     if len(json.dumps(note)) > 64000:
         raise ValueError("Investigation context exceeds 64000 characters")
     return note
+
+
+def compact_thread_history(history: list[dict]) -> list[dict]:
+    """Preserve per-turn investigation_context on every assistant message without O(N^2) duplication."""
+    if not isinstance(history, list):
+        return []
+    seen_finding_ids: set[str] = set()
+    compacted: list[dict] = []
+    for message in history:
+        if not isinstance(message, dict):
+            continue
+        cleaned: dict[str, Any] = {
+            k: v
+            for k, v in message.items()
+            if k not in {"investigation_context", "_investigation_context"}
+        }
+        if message.get("role") == "assistant":
+            raw_note = message.get("investigation_context") or message.get(
+                "_investigation_context"
+            )
+            if raw_note is not None:
+                note = validated_note(raw_note)
+                turn_findings: list[dict] = []
+                for item in note.get("shared_findings", []):
+                    if not isinstance(item, dict):
+                        continue
+                    fid = str(item.get("id") or "")
+                    if item.get("carried_forward") and fid and fid in seen_finding_ids:
+                        continue
+                    if fid:
+                        seen_finding_ids.add(fid)
+                    turn_findings.append(item)
+                note["shared_findings"] = turn_findings[:32]
+                cleaned["investigation_context"] = note
+        compacted.append(cleaned)
+    return compacted
 
 
 def _note_prompt_summary(note: dict) -> dict:
@@ -38,17 +145,28 @@ def _note_prompt_summary(note: dict) -> dict:
 
 
 def thread_shared_findings(history: list[dict]) -> list[dict]:
-    """Return the latest structured findings pad included in supplied thread history."""
-    for message in reversed(history):
+    """Merge structured findings chronologically across assistant turns in thread history."""
+    merged_by_id: dict[str, dict] = {}
+    order: list[str] = []
+    for message in history:
+        if not isinstance(message, dict):
+            continue
         note = message.get("investigation_context") or message.get(
             "_investigation_context"
         )
         if note is None or ("role" in message and message.get("role") != "assistant"):
             continue
         validated = validated_note(note)
-        if validated["shared_findings"]:
-            return validated["shared_findings"]
-    return []
+        for item in validated["shared_findings"]:
+            if not isinstance(item, dict):
+                continue
+            fid = str(item.get("id") or "")
+            key = fid or json.dumps(item, sort_keys=True, default=str)
+            if key not in merged_by_id:
+                order.append(key)
+            merged_by_id[key] = item
+    merged = [merged_by_id[k] for k in order]
+    return merged[-32:]
 
 
 def investigation_note(ctx):
@@ -59,16 +177,26 @@ def investigation_note(ctx):
     findings = shared_findings(ctx.request_state)
     if not checks and not findings:
         return None
-    revisions = [
-        {"repo": repo, "ref": ref, "commit": commit}
-        for (repo, ref), commit in ctx.request_state.get(
-            "_repository_revisions", {}
-        ).items()
+    revisions = _dedupe_source_revisions(
+        [
+            {"repo": repo, "ref": ref, "commit": commit}
+            for (repo, ref), commit in ctx.request_state.get(
+                "_repository_revisions", {}
+            ).items()
+        ]
+    )
+    files = _dedupe_source_files(
+        [
+            {"repo": repo, "path": path, "ref": ref}
+            for repo, path, ref in ctx.request_state.get("_repository_files", {})
+        ]
+    )
+    own_findings = [
+        item
+        for item in findings
+        if isinstance(item, dict) and not item.get("carried_forward")
     ]
-    files = [
-        {"repo": repo, "path": path, "ref": ref}
-        for repo, path, ref in ctx.request_state.get("_repository_files", {})
-    ]
+    findings = _prune_shared_findings(own_findings)
     note = {
         "version": 1,
         "observed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),

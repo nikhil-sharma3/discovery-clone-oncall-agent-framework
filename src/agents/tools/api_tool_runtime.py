@@ -10,6 +10,8 @@ from pydantic import BaseModel, Field, create_model
 
 from src.agents.tools.helpers import fmt
 from src.agents.tools.tool_def import ToolDef
+from src.agents.team_config import team_config_value
+from src.agents.tools.secret_scratchpad import redact_text_secrets
 from src.services.metrics import track_api_call
 from src.settings import setting
 
@@ -48,19 +50,65 @@ class ApiClient:
         headers: dict[str, str] | None = None,
         include_response_metadata: bool = False,
     ) -> Any:
+        return self._request(
+            "GET",
+            path,
+            params,
+            response_type,
+            timeout=timeout,
+            headers=headers,
+            include_response_metadata=include_response_metadata,
+        )
+
+    def post(
+        self,
+        path: str,
+        params: dict[str, Any],
+        response_type: str,
+        *,
+        json_body: Any,
+        timeout: int | None = None,
+        headers: dict[str, str] | None = None,
+        include_response_metadata: bool = False,
+    ) -> Any:
+        return self._request(
+            "POST",
+            path,
+            params,
+            response_type,
+            json_body=json_body,
+            timeout=timeout,
+            headers=headers,
+            include_response_metadata=include_response_metadata,
+        )
+
+    def _request(
+        self,
+        method: str,
+        path: str,
+        params: dict[str, Any],
+        response_type: str,
+        *,
+        json_body: Any = None,
+        timeout: int | None = None,
+        headers: dict[str, str] | None = None,
+        include_response_metadata: bool = False,
+    ) -> Any:
         request_headers = {**self.headers, **(headers or {})}
         if response_type == "text":
             request_headers = {
                 key: value for key, value in request_headers.items() if key != "Accept"
             }
 
-        response = requests.get(
+        response = requests.request(
+            method,
             f"{self.base_url}{path}",
             headers=request_headers,
             params={
                 key: value for key, value in params.items() if value not in (None, "")
             },
             auth=self.auth,
+            json=json_body,
             timeout=timeout if timeout is not None else _TIMEOUT_SECONDS,
             allow_redirects=False,
             verify=setting("REQUESTS_CA_BUNDLE") or True,
@@ -121,6 +169,8 @@ def build_api_tool(  # noqa: C901 - builds request lifecycle and user-facing err
     request_headers = definition.get("request_headers", {})
     client_spec = definition.get("client", {})
     environment_url_map = client_spec.get("base_url_config_by_environment")
+    team_environment_url_map = client_spec.get("base_url_team_config_by_environment")
+    environment_url_map = team_environment_url_map or environment_url_map
     input_params = dict(params)
     if environment_url_map:
         environment_param = client_spec.get("environment_param", "environment")
@@ -140,6 +190,9 @@ def build_api_tool(  # noqa: C901 - builds request lifecycle and user-facing err
         None if environment_url_map else _get_client(definition, env_values, clients)
     )
     response_type = definition.get("response_type", "json")
+    method = str(definition.get("method", "GET")).upper()
+    if method not in {"GET", "POST"}:
+        raise ValueError(f"Unsupported API method '{method}' for {name}")
     include_response_metadata = bool(
         definition.get("include_response_metadata")
         or client_spec.get("include_response_metadata")
@@ -166,14 +219,29 @@ def build_api_tool(  # noqa: C901 - builds request lifecycle and user-facing err
             selected_definition["client"] = {
                 key: value
                 for key, value in client_spec.items()
-                if key not in {"base_url_config_by_environment", "environment_param"}
+                if key
+                not in {
+                    "base_url_config_by_environment",
+                    "base_url_team_config_by_environment",
+                    "environment_param",
+                    "team_config",
+                }
             }
-            selected_definition["client"]["base_url_config"] = base_url_key
+            if team_environment_url_map:
+                team = str(client_spec.get("team_config", "")).strip()
+                base_url = team_config_value(team, str(base_url_key)) if team else ""
+                selected_definition["client"]["base_url"] = base_url
+            else:
+                selected_definition["client"]["base_url_config"] = base_url_key
             request_client = _get_client(selected_definition, env_values, clients)
 
         if not request_client or not request_client.base_url:
             missing = (
-                base_url_key
+                (
+                    f"{client_spec.get('team_config')}:{base_url_key}"
+                    if team_environment_url_map
+                    else base_url_key
+                )
                 if environment_url_map
                 else definition.get("client", {}).get("base_url_config")
                 or "<no base_url_config in yaml>"
@@ -188,6 +256,7 @@ def build_api_tool(  # noqa: C901 - builds request lifecycle and user-facing err
         if error:
             return error
         query = _build_query(definition.get("query_params", {}), values)
+        json_body = _build_json_body(definition.get("json_body"), values)
         headers = {
             header_name: str(values[param_name])
             for header_name, param_name in request_headers.items()
@@ -196,26 +265,42 @@ def build_api_tool(  # noqa: C901 - builds request lifecycle and user-facing err
 
         started = time.monotonic()
         try:
-            result = request_client.get(
-                endpoint,
-                query,
-                response_type,
-                timeout=timeout_seconds,
-                headers=headers,
-                include_response_metadata=include_response_metadata,
-            )
+            if method == "GET":
+                result = request_client.get(
+                    endpoint,
+                    query,
+                    response_type,
+                    timeout=timeout_seconds,
+                    headers=headers,
+                    include_response_metadata=include_response_metadata,
+                )
+            else:
+                result = request_client.post(
+                    endpoint,
+                    query,
+                    response_type,
+                    json_body=json_body,
+                    timeout=timeout_seconds,
+                    headers=headers,
+                    include_response_metadata=include_response_metadata,
+                )
         except requests.Timeout:
             track_api_call(name, "failure", time.monotonic() - started)
             return f"Error: {name} timed out (configured bound: {timeout_seconds}s)"
         except requests.HTTPError as error:
             track_api_call(name, "failure", time.monotonic() - started)
-            detail = _http_error_detail(error)
+            detail = redact_text_secrets(
+                _http_error_detail(error), None, prefix=f"tool.{name}.error"
+            )
             logger.warning("Tool %s failed: %s", name, detail)
             return f"Error: {name} {detail}"
         except Exception as error:
             track_api_call(name, "failure", time.monotonic() - started)
-            logger.warning("Tool %s failed: %s", name, error)
-            return f"Error: {error}"
+            safe_error = redact_text_secrets(
+                str(error), None, prefix=f"tool.{name}.error"
+            )
+            logger.warning("Tool %s failed: %s", name, safe_error)
+            return f"Error: {safe_error}"
 
         track_api_call(name, "success", time.monotonic() - started)
         try:
@@ -398,7 +483,13 @@ def _resolve_endpoint(
 def _build_query(mapping: dict[str, Any], values: dict[str, Any]) -> dict[str, str]:
     query: dict[str, str] = {}
     for api_name, source in mapping.items():
-        value = values.get(source) if isinstance(source, str) else source
+        value = (
+            source["literal"]
+            if isinstance(source, dict) and set(source) == {"literal"}
+            else values.get(source)
+            if isinstance(source, str)
+            else source
+        )
         if value in (None, "", "null"):
             continue
         if isinstance(value, list):
@@ -410,6 +501,19 @@ def _build_query(mapping: dict[str, Any], values: dict[str, Any]) -> dict[str, s
         else:
             query[api_name] = str(value).removesuffix("Z")
     return query
+
+
+def _build_json_body(template: Any, values: dict[str, Any]) -> Any:
+    """Resolve a declarative JSON body without accepting caller-defined shapes."""
+    if template is None:
+        return None
+    if isinstance(template, dict):
+        if set(template) == {"from_param"}:
+            return values.get(str(template["from_param"]))
+        return {key: _build_json_body(value, values) for key, value in template.items()}
+    if isinstance(template, list):
+        return [_build_json_body(value, values) for value in template]
+    return template
 
 
 def _apply_time_defaults(

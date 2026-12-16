@@ -73,12 +73,18 @@ class ResponseFormatter:
             formatted = _remove_raw_tool_citation_lines(
                 formatted, set(internal_tool_names)
             )
+        if (request_state or {}).get("team") == "identity":
+            formatted = _identity_oncall_heading(formatted)
         return formatted
 
 
 _TOOL_CITATION_LABEL = re.compile(
     r"^\s*(?:[-*]\s*)?(?:\*\*)?(?:evidence|sources?)\s*:?\s*(.*?)\s*(?:\*\*)?\s*$",
     re.IGNORECASE,
+)
+
+_ONCALL_HEADING = re.compile(
+    r"(?im)^([ \t]*(?:#{1,6}[ \t]*)?)(?:\*\*CORE ON-CALL\*\*|CORE ON-CALL)[ \t]*$"
 )
 
 
@@ -111,3 +117,13 @@ def _remove_raw_tool_citation_lines(answer: str, tool_names: set[str]) -> str:
             continue
         kept_lines.append(line)
     return "\n".join(kept_lines).strip()
+
+
+def _identity_oncall_heading(answer: str) -> str:
+    """Keep a generated Identity response from self-labeling as CORE."""
+
+    def replace(match: re.Match[str]) -> str:
+        label = "**IDENTITY ON-CALL**" if "**" in match.group(0) else "IDENTITY ON-CALL"
+        return match.group(1) + label
+
+    return _ONCALL_HEADING.sub(replace, answer)

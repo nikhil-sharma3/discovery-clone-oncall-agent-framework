@@ -3,6 +3,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from src.agents.team_config import team_config_value
 from src.settings import setting
 
 logger = logging.getLogger(__name__)
@@ -86,6 +87,7 @@ class SlackConfig:
     app_token: str = field(repr=False)
     bot_token: str = field(repr=False)
     denied_channel_ids: list[str] = field(default_factory=list)
+    identity_oncall_bot_user_id: str = ""
 
 
 LLM_MODEL_ID_FIELDS: tuple[str, ...] = (
@@ -455,6 +457,9 @@ class Config:
                     for value in get("SLACK_DENIED_CHANNEL_IDS", "").split(",")
                     if value.strip()
                 ],
+                identity_oncall_bot_user_id=str(
+                    team_config_value("identity", "slack.oncall_bot_user_id")
+                ),
             ),
             knowledge_search_mode=get(
                 "KNOWLEDGE_SEARCH_MODE", DEFAULT_KNOWLEDGE_SEARCH_MODE

@@ -13,7 +13,6 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 
 from src.agents.tools.secret_scratchpad import (
-    redact_known_secrets,
     redact_sensitive_tree,
     redact_text_secrets,
 )

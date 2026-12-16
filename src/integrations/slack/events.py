@@ -7,6 +7,7 @@ import time
 from collections import OrderedDict
 
 from slack_sdk.socket_mode.request import SocketModeRequest
+from src.agents.team_router import TeamRouter
 
 logger = logging.getLogger(__name__)
 _BOT_REQUEST_DEDUP_TTL_SECONDS = 24 * 60 * 60
@@ -61,6 +62,29 @@ class SlackEventsMixin:
             cache=self._seen_bot_requests,
         )
 
+    async def _recover_thread_team(
+        self, channel_id: str, thread_ts: str, router: TeamRouter
+    ) -> str | None:
+        """Recover a trusted hand-off after an application restart.
+
+        The in-process cache handles the usual path. When it is empty, inspect
+        Slack's canonical thread history and accept a routing marker only from
+        the configured Identity on-call bot.
+        """
+        oncall_bot_user_id = self.slack_cfg.identity_oncall_bot_user_id
+        if not oncall_bot_user_id:
+            return None
+        for message in reversed(await self._read_thread(channel_id, thread_ts)):
+            if message.get("user") != oncall_bot_user_id:
+                continue
+            try:
+                route = router.route(str(message.get("text") or ""), allow_marker=True)
+            except ValueError:
+                continue
+            if route.source == "slack_marker":
+                return route.team
+        return None
+
     async def _handle_event(self, req: SocketModeRequest) -> None:
         event = (req.payload or {}).get("event", {})
         event_type = event.get("type", "")
@@ -91,10 +115,42 @@ class SlackEventsMixin:
             return
         if bot_id and user_id == bot_id:
             return
-        files = event.get("files") if isinstance(event.get("files"), list) else []
+        raw_files = event.get("files")
+        files: list[dict] = (
+            [f for f in raw_files if isinstance(f, dict)]
+            if isinstance(raw_files, list)
+            else []
+        )
         query = _mention_query(event, bot_id, files)
         if query is None:
             return
+        trusted_identity_handoff = (
+            bool(self.slack_cfg.identity_oncall_bot_user_id)
+            and user_id == self.slack_cfg.identity_oncall_bot_user_id
+        )
+        router = getattr(self.services, "team_router", TeamRouter({"core", "identity"}))
+        try:
+            route = router.route(query, allow_marker=trusted_identity_handoff)
+        except ValueError as error:
+            logger.warning(
+                "[slack] rejected team hand-off channel=%s: %s", channel_id, error
+            )
+            return
+        thread_teams = getattr(self, "_thread_teams", None)
+        if thread_teams is None:
+            thread_teams = self._thread_teams = OrderedDict()
+        thread_key = (channel_id, thread_ts)
+        if trusted_identity_handoff:
+            thread_teams[thread_key] = route.team
+        elif thread_key in thread_teams:
+            route = router.route(query, requested_team=thread_teams[thread_key])
+        elif event.get("thread_ts"):
+            recovered_team = await self._recover_thread_team(
+                channel_id, thread_ts, router
+            )
+            if recovered_team:
+                thread_teams[thread_key] = recovered_team
+                route = router.route(query, requested_team=recovered_team)
         if event.get("bot_id") or event.get("bot_profile"):
             if not self._claim_bot_request(channel_id, thread_ts, user_id, query):
                 logger.info(
@@ -107,14 +163,29 @@ class SlackEventsMixin:
         if not self._claim_message(channel_id, current_ts):
             return
         await self._add_reaction(channel_id, current_ts, "acknowledge")
+        raw_blocks = event.get("blocks")
+        blocks = (
+            [b for b in raw_blocks if isinstance(b, dict)]
+            if isinstance(raw_blocks, list)
+            else None
+        )
+        raw_attachments = event.get("attachments")
+        attachments = (
+            [a for a in raw_attachments if isinstance(a, dict)]
+            if isinstance(raw_attachments, list)
+            else None
+        )
         await self._process_user_query(
             channel_id=channel_id,
             current_ts=current_ts,
             thread_ts=thread_ts,
             user_id=user_id,
-            query=query,
+            query=route.query,
             is_thread_reply=bool(event.get("thread_ts")),
             files=files,
+            team=route.team,
+            blocks=blocks,
+            attachments=attachments,
         )
 
 

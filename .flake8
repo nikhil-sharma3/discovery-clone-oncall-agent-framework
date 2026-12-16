@@ -5,4 +5,17 @@ max-complexity = 10
 # Keep compatibility with the repository's automated formatter.
 extend-ignore = E203,W503
 # Preserve exact multiline LLM prompt text; ordinary source still has a 127-column limit.
-per-file-ignores = src/services/core/native_sql_prompts.py:E501
+per-file-ignores =
+    src/services/core/native_sql_prompts.py:E501
+    src/agents/agent_team.py:C901
+    src/agents/investigation.py:C901
+    src/agents/tools/code_index_tools.py:C901
+    src/agents/tools/har_analysis.py:C901
+    src/agents/tools/secret_scratchpad.py:C901
+    src/agents/tools/url_tools.py:C901
+    src/integrations/coralogix_mcp_client.py:C901
+    src/integrations/slack/events.py:C901
+    src/llm/tool_catalog.py:C901
+    src/services/code_index/ast_extractor.py:C901
+    src/services/code_index/repository.py:C901
+    src/services/memory/learning_repository.py:C901

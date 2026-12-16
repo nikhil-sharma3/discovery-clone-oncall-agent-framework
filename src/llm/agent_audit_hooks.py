@@ -9,6 +9,7 @@ import time
 
 from agents import RunHooks
 from src.agents.agent_context import planned_task_id
+from src.agents.team_labels import agent_progress_label
 from src.llm.progress import report_progress
 from src.llm.run_context import AgentRunContext
 from src.services.llm.token_tracker import capture_debug_value, get_token_tracker
@@ -46,7 +47,9 @@ class LLMUsageAuditHooks(RunHooks):
             await self._record_llm_start(context, agent, system_prompt, input_items)
             run_context = _run_context(context)
             if run_context is not None:
-                name = str(getattr(agent, "name", "Agent")).replace("_", " ").title()
+                name = agent_progress_label(
+                    str(getattr(agent, "name", "Agent")), run_context.request_state
+                )
                 started_agents = run_context.request_state.setdefault(
                     "_progress_agents_started", []
                 )

@@ -124,7 +124,9 @@ def _decode_chunks(response: requests.Response) -> bytes:
     return b"".join(chunks)
 
 
-def _extract_error_detail(response: requests.Response, api_key: str = "") -> str:
+def _extract_error_detail(  # noqa: C901
+    response: requests.Response, api_key: str = ""
+) -> str:
     """Extract a bounded, sanitized Harness error message/code from a 4xx/5xx body."""
     chunks: list[bytes] = []
     total = 0

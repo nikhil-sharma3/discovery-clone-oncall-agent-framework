@@ -15,7 +15,6 @@ from src.agents.agent_context import planned_task_id
 from src.agents.tool_selection import is_discovered_mcp_tool, mcp_provider_for_tool
 from src.agents.tool_guidance import input_contract_for_tool
 from src.agents.tools.secret_scratchpad import (
-    redact_known_secrets,
     redact_sensitive_tree,
     redact_text_secrets,
 )
@@ -81,10 +80,9 @@ def _tokenize_evidence_payload(raw: str, state: dict[str, Any], *, prefix: str) 
             parsed = None
         if isinstance(parsed, (dict, list)):
             tokenized = redact_sensitive_tree(parsed, state, prefix)
-            rendered = json.dumps(
+            return json.dumps(
                 tokenized, ensure_ascii=False, default=str, separators=(",", ":")
             )
-            return str(redact_known_secrets(rendered, state))
     return redact_text_secrets(raw, state, prefix)
 
 
@@ -337,7 +335,9 @@ async def _invoke_tool(  # noqa: C901
         call_number = tool_log.append(
             {
                 "tool": tool.name,
-                "input": arguments,
+                "input": redact_sensitive_tree(
+                    arguments, state, prefix=f"tool.{tool.name}.input"
+                ),
                 "output": result,
                 "status": "failure",
                 "duration_ms": round((time.monotonic() - started) * 1000),
@@ -467,7 +467,9 @@ async def _invoke_tool(  # noqa: C901
     call_number = tool_log.append(
         {
             "tool": tool.name,
-            "input": arguments,
+            "input": redact_sensitive_tree(
+                arguments, state, prefix=f"tool.{tool.name}.input"
+            ),
             "output": result,
             "status": status,
             "duration_ms": round((time.monotonic() - started) * 1000),

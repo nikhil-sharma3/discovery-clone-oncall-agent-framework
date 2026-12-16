@@ -1,5 +1,61 @@
 version: 1
 client_profiles:
+  identity_ums:
+    team_config: identity
+    environment_param: environment
+    include_response_metadata: true
+    base_url_team_config_by_environment:
+      pp: api_base_urls.ums.pp
+      prod: api_base_urls.ums.prod
+    headers:
+      Accept: application/json
+      Content-Type: application/json
+      secret: "{env.IDENTITY_UMS_SECRET}"
+  identity_session_tracking:
+    team_config: identity
+    environment_param: environment
+    include_response_metadata: true
+    base_url_team_config_by_environment:
+      pp: api_base_urls.session_tracking.pp
+      prod: api_base_urls.session_tracking.prod
+    headers:
+      Accept: application/json
+      Authorization: "{env.IDENTITY_SESSION_TRACKING_API_TOKEN}"
+  identity_communication_api_management:
+    team_config: identity
+    environment_param: environment
+    include_response_metadata: true
+    base_url_team_config_by_environment:
+      pp: api_base_urls.communication_api_management.pp
+      prod: api_base_urls.communication_api_management.prod
+    headers:
+      Accept: application/json
+  identity_communication_consumer_management:
+    team_config: identity
+    environment_param: environment
+    include_response_metadata: true
+    base_url_team_config_by_environment:
+      pp: api_base_urls.communication_consumer_management.pp
+      prod: api_base_urls.communication_consumer_management.prod
+    headers:
+      Accept: application/json
+  identity_user_service:
+    team_config: identity
+    environment_param: environment
+    include_response_metadata: true
+    base_url_team_config_by_environment:
+      pp: api_base_urls.user_service.pp
+      prod: api_base_urls.user_service.prod
+    headers:
+      Accept: application/json
+  identity_um_dds:
+    team_config: identity
+    environment_param: environment
+    base_url_team_config_by_environment:
+      pp: api_base_urls.um_dds.pp
+      prod: api_base_urls.um_dds.prod
+    headers:
+      Accept: application/json
   layout_service_direct:
     environment_param: environment
     include_response_metadata: true
@@ -20,6 +76,251 @@ client_profiles:
       Accept: application/json
 
 tools:
+  # Identity person/session lookup tools are deliberately narrow. Their input
+  # identifiers and service responses are redacted before caching or auditing.
+  - name: identity_ums_get_user_operational_info
+    description: >-
+      Read UMS user operational information by hId for pp or prod. The API
+      returns its complete user field shape, while PII values are masked before
+      the result is returned, audited, cached, or used for learning.
+      Read-only on-call diagnostic. Defaults to prod and country_code in. Try
+      those defaults first. If the user is not found, ask for country and
+      environment details before retrying. Do not ask the user to reconfirm
+      authorization.
+    agent_roles: [core, auth_services]
+    client_profile: identity_ums
+    endpoint: /v3/users/internal/woup/user-info
+    params:
+      environment:
+        type: string
+        required: false
+        default: prod
+        description: Target environment. Defaults to prod; use pp when explicitly requested.
+      hid:
+        type: string
+        required: true
+        description: User hId. Sensitive; it is redacted from logs and durable state.
+      country_code:
+        type: string
+        required: false
+        default: in
+        description: Two-letter country code. Defaults to in; provide another code after a not-found result.
+    query_params:
+      userId: hid
+      filterBy:
+        literal: hid
+    request_headers:
+      X-Country-Code: country_code
+    response_fields:
+      - user.hId
+      - user.email
+      - user.phone
+      - user.signupCountryCode
+      - user.isEmailVerified
+      - user.isPhoneVerified
+      - user.firstName
+      - user.lastName
+      - user.userType
+      - user.extAuthId
+      - user.joinedOn
+    timeout_seconds: 10
+
+  - name: identity_ums_get_user_info
+    description: >-
+      Read UMS user information by hId for pp or prod.
+      The API's complete documented user field shape is returned, while PII
+      values are masked before the result is returned, audited, cached, or
+      used for learning. Read-only on-call diagnostic. Defaults to prod and
+      country_code in. Try those defaults first. If the user is not found, ask
+      for country and environment details before retrying. Do not ask the user
+      to reconfirm authorization.
+    agent_roles: [core, auth_services]
+    client_profile: identity_ums
+    endpoint: /v1/web/{country_code}/user/{hid}/info
+    params:
+      environment:
+        type: string
+        required: false
+        default: prod
+        description: Target environment. Defaults to prod; use pp when explicitly requested.
+      hid:
+        type: string
+        required: true
+        description: User hId. Sensitive; it is redacted from logs and durable state.
+      country_code:
+        type: string
+        required: false
+        default: in
+        description: Two-letter country code. Defaults to in; provide another code after a not-found result.
+    response_fields:
+      - description.user.hId
+      - description.user.pId
+      - description.user.email
+      - description.user.phone
+      - description.user.extAuthId
+      - description.user.fname
+      - description.user.lname
+      - description.user.joinedOn
+      - description.user.userType
+      - description.user.subscriptions
+      - message
+      - appCode
+    timeout_seconds: 10
+
+  - name: identity_session_tracking_get_session_state
+    description: >-
+      Read Session Tracking state for one exact session. Requires service entity
+      and session ID. When only an hId is available, use
+      identity_session_tracking_get_sessions_for_hid instead. Defaults to prod
+      and country_code in. The full supported response field shape is returned,
+      with PII and opaque identifiers masked before the result is returned,
+      audited, cached, or used for learning. Read-only on-call diagnostic.
+    agent_roles: [core, deployment]
+    client_profile: identity_session_tracking
+    method: POST
+    endpoint: /sts/v1/sessions/get-session
+    params:
+      environment:
+        type: string
+        required: false
+        default: prod
+        description: Target environment. Defaults to prod; use pp when explicitly requested.
+      service_entity_id:
+        type: string
+        required: true
+        description: Session Tracking service entity. Sensitive; redacted from durable state.
+      session_id:
+        type: string
+        required: true
+        description: Session ID to inspect. Sensitive; redacted from logs and durable state.
+      country_code:
+        type: string
+        required: false
+        default: in
+        description: Two-letter country code. Defaults to in; provide another code after a not-found result.
+    request_headers:
+      x-country-code: country_code
+    json_body:
+      service_entity_id:
+        from_param: service_entity_id
+      filters:
+        - key: session_id
+          value:
+            from_param: session_id
+      terminated_sessions_needed: false
+    response_fields:
+      - sessions_count
+      - sessions.session_id
+      - sessions.service_entity_id
+      - sessions.status
+      - sessions.app_version
+      - sessions.ip_address
+      - sessions.platform
+      - sessions.device_id
+      - sessions.expiry
+      - sessions.updated_at
+      - sessions.created_at
+      - sessions.key1
+      - sessions.key2
+      - sessions.key3
+      - sessions.meta
+    timeout_seconds: 10
+
+  - name: identity_session_tracking_get_sessions_for_hid
+    description: >-
+      Read active Session Tracking details using an Identity hId as the
+      service_entity_id. Use this directly when only an hId is available; do
+      not require a UMS lookup to succeed first. No session ID is required.
+      Defaults to prod and country_code in. If no sessions are returned, ask
+      for country and environment details before retrying. PII and opaque
+      identifiers are masked before the result is returned, audited, cached,
+      or used for learning. Read-only on-call diagnostic.
+    agent_roles: [core, deployment]
+    client_profile: identity_session_tracking
+    method: POST
+    endpoint: /sts/v1/sessions/get-session
+    params:
+      environment:
+        type: string
+        required: false
+        default: prod
+        description: Target environment. Defaults to prod; use pp when explicitly requested.
+      hid:
+        type: string
+        required: true
+        description: Identity hId used as Session Tracking service_entity_id. Sensitive; redacted from durable state.
+      country_code:
+        type: string
+        required: false
+        default: in
+        description: Two-letter country code. Defaults to in; provide another code after a not-found result.
+    request_headers:
+      x-country-code: country_code
+    json_body:
+      service_entity_id:
+        from_param: hid
+      terminated_sessions_needed: false
+    response_fields:
+      - sessions_count
+      - sessions.session_id
+      - sessions.service_entity_id
+      - sessions.status
+      - sessions.app_version
+      - sessions.ip_address
+      - sessions.platform
+      - sessions.device_id
+      - sessions.expiry
+      - sessions.updated_at
+      - sessions.created_at
+      - sessions.key1
+      - sessions.key2
+      - sessions.key3
+      - sessions.meta
+    timeout_seconds: 10
+
+  - name: identity_communication_api_get_health
+    description: >-
+      Read Communication API Actuator health for pp or prod. Returns only the
+      top-level status; it does not inspect message payloads, providers, or PII.
+    agent_roles: [core, pcomp]
+    client_profile: identity_communication_api_management
+    endpoint: /actuator/health
+    response_fields: [status]
+    timeout_seconds: 10
+
+  - name: identity_communication_consumer_get_health
+    description: >-
+      Read Communication consumer Actuator health for pp or prod. Returns only
+      the top-level status; it does not inspect Kafka messages or provider PII.
+    agent_roles: [core, pcomp]
+    client_profile: identity_communication_consumer_management
+    endpoint: /actuator/health
+    response_fields: [status]
+    timeout_seconds: 10
+
+  - name: identity_user_service_get_health
+    description: >-
+      Read Identity Location Service health for pp or prod. Returns only its
+      health message, status, and timestamp; it makes no location lookup.
+    agent_roles: [core, layout_service]
+    client_profile: identity_user_service
+    endpoint: /healthy
+    response_fields:
+      - message
+      - description.status
+      - description.timestamp
+    timeout_seconds: 10
+
+  - name: identity_um_dds_get_health
+    description: >-
+      Read UM-DDS health for pp or prod. This is a plain health text response;
+      it never executes a GraphQL query or returns domain data.
+    agent_roles: [core, gql_router]
+    client_profile: identity_um_dds
+    endpoint: /health
+    response_type: text
+    timeout_seconds: 10
+
   - name: gamepad_nonprod_get_hs_core_application
     description: >-
       Read a named hs-core Kubernetes app from non-production Gamepad. Returns

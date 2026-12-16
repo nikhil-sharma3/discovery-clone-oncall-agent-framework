@@ -84,6 +84,79 @@ class SlackBotTests(unittest.IsolatedAsyncioTestCase):
             bot._process_user_query.call_args.kwargs["user_id"], "UBOT_OTHER"
         )
 
+    async def test_trusted_identity_oncall_handoff_selects_identity_planner(self):
+        bot = client()
+        bot.slack_cfg = SlackConfig(
+            "test-app", "test-bot", [], identity_oncall_bot_user_id="UIDENTITY"
+        )
+
+        await bot._handle_app_mention(
+            mention(
+                "<@UBOT> [[oncall-team:identity]] Please investigate session failures",
+                user="UIDENTITY",
+                bot_id="BIDENTITY",
+            )
+        )
+
+        args = bot._process_user_query.call_args.kwargs
+        self.assertEqual(args["team"], "identity")
+        self.assertNotIn("[[oncall-team", args["query"])
+
+    async def test_identity_thread_route_is_recovered_after_restart(self):
+        bot = client()
+        bot.slack_cfg = SlackConfig(
+            "test-app", "test-bot", [], identity_oncall_bot_user_id="UIDENTITY"
+        )
+        bot._read_thread = AsyncMock(
+            return_value=[
+                {
+                    "ts": "99.1",
+                    "user": "UIDENTITY",
+                    "bot_id": "BIDENTITY",
+                    "text": (
+                        "<@UBOT> [[oncall-team:identity]] Investigate session failures"
+                    ),
+                }
+            ]
+        )
+
+        await bot._handle_app_mention(
+            mention("<@UBOT> Any update?", ts="99.2", thread_ts="99.0")
+        )
+
+        args = bot._process_user_query.call_args.kwargs
+        self.assertEqual(args["team"], "identity")
+        bot._read_thread.assert_awaited_once_with("CONE", "99.0")
+
+    async def test_untrusted_thread_marker_does_not_select_identity_planner(self):
+        bot = client()
+        bot.slack_cfg = SlackConfig(
+            "test-app", "test-bot", [], identity_oncall_bot_user_id="UIDENTITY"
+        )
+        bot._read_thread = AsyncMock(
+            return_value=[
+                {
+                    "ts": "99.1",
+                    "user": "UALICE",
+                    "text": "[[oncall-team:identity]] Investigate session failures",
+                }
+            ]
+        )
+
+        await bot._handle_app_mention(
+            mention("<@UBOT> Any update?", ts="99.2", thread_ts="99.0")
+        )
+
+        self.assertEqual(bot._process_user_query.call_args.kwargs["team"], "core")
+
+    async def test_untrusted_identity_marker_is_rejected(self):
+        bot = client()
+        await bot._handle_app_mention(
+            mention("<@UBOT> [[oncall-team:identity]] Please investigate")
+        )
+
+        bot._process_user_query.assert_not_awaited()
+
     async def test_repeated_bot_request_in_one_thread_is_processed_only_once(self):
         bot = client()
         with patch(
@@ -283,6 +356,7 @@ class SlackConfigurationTests(unittest.TestCase):
             config = Config.load()
         self.assertEqual(config.agent_max_turns, 32)
         self.assertEqual(config.slack.denied_channel_ids, ["CONE", "CTWO"])
+        self.assertEqual(config.slack.identity_oncall_bot_user_id, "U087DE3FTPY")
         self.assertFalse(hasattr(config.llm, "formatting_model_id"))
         self.assertNotIn("bot-secret", repr(config.slack))
         self.assertNotIn("app-secret", repr(config.slack))

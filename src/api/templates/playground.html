@@ -1108,6 +1108,17 @@
             </button>
           </div>
           <div class="field">
+            <label for="team">Investigation team</label>
+            <select id="team" name="team">
+              <option value="core">Core</option>
+              <option value="identity">Identity</option>
+            </select>
+            <p class="hint">
+              Choose Identity to test its planner and service-group agents
+              locally. Start a new thread when changing teams.
+            </p>
+          </div>
+          <div class="field">
             <label for="question">What do you want to investigate?</label>
             <textarea
               id="question"
@@ -1341,6 +1352,7 @@
     <script>
       const form = document.getElementById("query-form");
       const questionField = document.getElementById("question");
+      const teamField = document.getElementById("team");
       const fileInput = document.getElementById("file-input");
       const attachFilesButton = document.getElementById("attach-files-button");
       const attachmentList = document.getElementById("attachment-list");
@@ -1407,7 +1419,7 @@
         const saved = JSON.parse(sessionStorage.getItem(storageKey()) || (!routedConversationId ? sessionStorage.getItem("core-oncall-playground-thread-v1") : null) || "[]");
         if (Array.isArray(saved) && saved.every(message =>
           ["user", "assistant"].includes(message?.role) && typeof message.content === "string")) {
-          threadHistory = saved.map(({ role, content, query_id, investigation_context }) => ({ role, content, query_id, investigation_context }));
+          threadHistory = saved.map(({ role, content, query_id, investigation_context, team, token_usage }) => ({ role, content, query_id, investigation_context, team, token_usage }));
         }
       } catch (_error) { /* Browser storage may be unavailable; keep this tab in memory. */ }
       let pendingJob = null;
@@ -1705,13 +1717,21 @@
           query_id: assistant.query_id || null,
           question: question || null,
           response: assistant.content,
+          token_usage: assistant.token_usage || null,
+          investigation_token_usage: accumulatedInvestigationTokenUsage(threadHistory),
           investigation_context: assistant.investigation_context || null,
           full_run_trace_available: false,
           note: "This saved conversation does not include the original tool trace or prompts.",
         }, null, 2);
+        renderAccumulatedMetaFromThread();
         detailsContent.textContent = lastRunDetails;
         details.dataset.visible = "true";
         copyDetailsButton.hidden = false;
+      }
+
+      function assistantOnCallLabel(message) {
+        const team = message.team || teamField.value;
+        return team === "identity" ? "IDENTITY ON-CALL" : "CORE ON-CALL";
       }
 
       function renderThread(pendingQuestion = "", pendingFiles = []) {
@@ -1725,7 +1745,7 @@
           if (message.pending) article.dataset.pending = "true";
           const label = document.createElement("div");
           label.className = "message-label";
-          label.textContent = message.role === "user" ? "YOU" : "CORE ON-CALL";
+          label.textContent = message.role === "user" ? "YOU" : assistantOnCallLabel(message);
           const content = document.createElement("div");
           if (message.role === "user") {
             content.className = "user-content";
@@ -1940,6 +1960,77 @@
         chip.className = "meta-chip";
         chip.textContent = label;
         metaBox.appendChild(chip);
+      }
+
+      function formatUsd(amount) {
+        const value = Number(amount || 0);
+        if (!Number.isFinite(value) || value <= 0) return "$0.0000";
+        return value >= 0.01 ? `$${value.toFixed(4)}` : `$${value.toFixed(6)}`;
+      }
+
+      function compactTokenUsageForHistory(usage) {
+        if (!usage || typeof usage !== "object") return undefined;
+        const totalIn = Number(usage.total_input_tokens || 0);
+        const totalOut = Number(usage.total_output_tokens || 0);
+        const cacheWrite = Number(usage.total_cache_creation_input_tokens || 0);
+        const cacheRead = Number(usage.total_cache_read_input_tokens || 0);
+        if (!totalIn && !totalOut && !cacheWrite && !cacheRead) return undefined;
+        const effectiveCachePct = usage.effective_cache_hit_pct != null
+          ? Number(usage.effective_cache_hit_pct)
+          : (totalIn > 0 ? Math.round((cacheRead / totalIn) * 1000) / 10 : 0);
+        return {
+          total_input_tokens: totalIn,
+          total_output_tokens: totalOut,
+          total_cache_creation_input_tokens: cacheWrite,
+          total_cache_read_input_tokens: cacheRead,
+          effective_cache_hit_pct: effectiveCachePct,
+          estimated_cost_usd: Number(usage.estimated_cost_usd || 0),
+        };
+      }
+
+      function accumulatedInvestigationTokenUsage(messages) {
+        let turns = 0;
+        let totalIn = 0;
+        let totalOut = 0;
+        let cacheWrite = 0;
+        let cacheRead = 0;
+        let totalCost = 0;
+        for (const msg of messages || []) {
+          if (msg?.role !== "assistant") continue;
+          const summary = compactTokenUsageForHistory(msg.token_usage);
+          if (!summary) continue;
+          turns += 1;
+          totalIn += summary.total_input_tokens;
+          totalOut += summary.total_output_tokens;
+          cacheWrite += summary.total_cache_creation_input_tokens;
+          cacheRead += summary.total_cache_read_input_tokens;
+          totalCost += summary.estimated_cost_usd;
+        }
+        const effectiveCachePct = totalIn > 0
+          ? Math.round((cacheRead / totalIn) * 1000) / 10
+          : 0;
+        return {
+          turns,
+          total_input_tokens: totalIn,
+          total_output_tokens: totalOut,
+          total_cache_creation_input_tokens: cacheWrite,
+          total_cache_read_input_tokens: cacheRead,
+          effective_cache_hit_pct: effectiveCachePct,
+          estimated_cost_usd: Math.round(totalCost * 1e6) / 1e6,
+        };
+      }
+
+      function renderAccumulatedMetaFromThread() {
+        const acc = accumulatedInvestigationTokenUsage(threadHistory);
+        metaBox.replaceChildren();
+        if (acc.turns > 0) {
+          addChip(
+            `Investigation total (${acc.turns} turn${acc.turns === 1 ? "" : "s"}) · ${formatUsd(acc.estimated_cost_usd)} · ${acc.effective_cache_hit_pct.toFixed(1)}% effective cache (${acc.total_input_tokens.toLocaleString()} in / ${acc.total_output_tokens.toLocaleString()} out)`
+          );
+          metaBox.dataset.visible = "true";
+        } else {
+          metaBox.dataset.visible = "false";
+        }
       }
 
       function compactAuditValue(value, depth = 0) {
@@ -2178,14 +2269,23 @@
         addChip(`${agentCalls.length} agent tool entries · ${providerCalls.length} provider calls · ${cachedCalls} cache hits`);
         const usage = data.token_usage || {};
         if (usage.total_input_tokens != null || usage.total_output_tokens != null) {
-          addChip(`Tokens · ${usage.total_input_tokens || 0} in / ${usage.total_output_tokens || 0} out`);
+          addChip(`Tokens · ${(usage.total_input_tokens || 0).toLocaleString()} in / ${(usage.total_output_tokens || 0).toLocaleString()} out`);
         }
         const cacheRead = usage.total_cache_read_input_tokens || 0;
         const cacheWrite = usage.total_cache_creation_input_tokens || 0;
-        const cacheRate = usage.total_input_tokens
-          ? Math.round((cacheRead / usage.total_input_tokens) * 100)
-          : 0;
-        addChip(`Prompt cache · ${cacheRead} read / ${cacheWrite} written · ${cacheRate}% read`);
+        const cacheRate = usage.effective_cache_hit_pct != null
+          ? Number(usage.effective_cache_hit_pct).toFixed(1)
+          : (usage.total_input_tokens ? ((cacheRead / usage.total_input_tokens) * 100).toFixed(1) : "0.0");
+        addChip(`Prompt cache · ${cacheRead.toLocaleString()} read / ${cacheWrite.toLocaleString()} written · ${cacheRate}% effective`);
+        if (usage.estimated_cost_usd != null) {
+          addChip(`Turn cost · ${formatUsd(usage.estimated_cost_usd)}`);
+        }
+        const invUsage = accumulatedInvestigationTokenUsage(threadHistory);
+        if (invUsage.turns > 0) {
+          addChip(
+            `Investigation total (${invUsage.turns} turn${invUsage.turns === 1 ? "" : "s"}) · ${formatUsd(invUsage.estimated_cost_usd)} · ${invUsage.effective_cache_hit_pct.toFixed(1)}% effective cache`
+          );
+        }
         if (data.query_id) addChip(`Query · ${data.query_id.slice(0, 8)}`);
         if (data.thread_context?.previous_messages) addChip(`${data.thread_context.previous_messages} prior messages in thread`);
         if (data.thread_context?.messages_compacted) addChip(`${data.thread_context.messages_compacted} older turns compacted · ~${data.thread_context.approx_context_tokens} context tokens`);
@@ -2203,6 +2303,7 @@
           prompts_and_requests: compactLlmRequests(data.token_usage?.llm_requests),
           audit_capture: data.audit_capture,
           token_usage: tokenSummary,
+          investigation_token_usage: invUsage,
           verifications: data.verifications,
           investigation: data.investigation,
           research_budget: data.research_budget,
@@ -2251,6 +2352,7 @@
         submitButton.disabled = true;
         newThreadButton.disabled = true;
         questionField.disabled = true;
+        teamField.disabled = true;
         submitButton.querySelector("span").textContent = "Running…";
         setStatus("Investigating", "loading");
         activity.hidden = false;
@@ -2267,13 +2369,58 @@
         details.dataset.visible = "false";
         copyDetailsButton.hidden = true;
 
-        const payload = { question, conversation_id: conversationId, thread_history: threadHistory.map(({ role, content, investigation_context }) => ({ role, content, investigation_context })) };
+        const seenFindingIds = new Set();
+        const compactThreadForWire = threadHistory.map(({ role, content, investigation_context, team }) => {
+          if (role !== "assistant" || !investigation_context || typeof investigation_context !== "object") {
+            return { role, content, investigation_context, team };
+          }
+          const rawFindings = Array.isArray(investigation_context.shared_findings)
+            ? investigation_context.shared_findings
+            : [];
+          const turnFindings = [];
+          for (const item of rawFindings) {
+            if (!item || typeof item !== "object") continue;
+            const fid = String(item.id || "");
+            if (fid.startsWith("delegation-") && (item.status === "unreviewed" || item.status === "open")) {
+              continue;
+            }
+            if (item.carried_forward && fid && seenFindingIds.has(fid)) {
+              continue;
+            }
+            if (fid) seenFindingIds.add(fid);
+            turnFindings.push(item);
+          }
+          const rawFiles = Array.isArray(investigation_context.source_files)
+            ? investigation_context.source_files
+            : [];
+          const filesByKey = new Map();
+          for (const entry of rawFiles) {
+            if (!entry || typeof entry !== "object") continue;
+            const key = `${entry.repo || ""}::${entry.path || ""}`;
+            const prev = filesByKey.get(key);
+            if (!prev || ((!prev.ref || prev.ref === "HEAD") && entry.ref && entry.ref !== "HEAD")) {
+              filesByKey.set(key, entry);
+            }
+          }
+          return {
+            role,
+            content,
+            team,
+            investigation_context: {
+              ...investigation_context,
+              source_files: Array.from(filesByKey.values()).slice(0, 12),
+              shared_findings: turnFindings.slice(0, 32),
+            },
+          };
+        });
+        const payload = { question, team: teamField.value, conversation_id: conversationId, thread_history: compactThreadForWire };
 
         try {
           if (!resuming) {
             savePending({ id: crypto.randomUUID(), question, startedAt, files: selectedFiles.map(file => file.name) });
             const requestBody = new FormData();
             requestBody.append("question", payload.question);
+            requestBody.append("team", payload.team);
             requestBody.append("conversation_id", payload.conversation_id);
             requestBody.append("thread_history", JSON.stringify(payload.thread_history));
             selectedFiles.forEach(file => requestBody.append("files", file, file.name));
@@ -2321,7 +2468,17 @@
             const resumedFiles = pendingJob?.files || data.attachment_names || [];
             const attachmentNames = submittedFiles.length ? submittedFiles : resumedFiles;
             const userContent = attachmentNames.length ? `${question}\n\nAttached files: ${attachmentNames.join(", ")}` : question;
-            threadHistory.push({ role: "user", content: userContent }, { role: "assistant", content: text, query_id: data.query_id, investigation_context: data.investigation_context });
+            threadHistory.push(
+              { role: "user", content: userContent, team: teamField.value },
+              {
+                role: "assistant",
+                content: text,
+                query_id: data.query_id,
+                investigation_context: data.investigation_context,
+                token_usage: compactTokenUsageForHistory(data.token_usage),
+                team: teamField.value,
+              },
+            );
             saveThread();
             setConversationUrl();
             questionField.value = "";
@@ -2359,6 +2516,7 @@
           submitButton.disabled = false;
           newThreadButton.disabled = false;
           questionField.disabled = Boolean(pendingJob);
+          teamField.disabled = Boolean(pendingJob);
           updateThreadHint();
           questionField.focus();
         }
@@ -2370,6 +2528,7 @@
         conversationId = crypto.randomUUID();
         window.history.replaceState({}, "", playgroundRoot);
         questionField.disabled = false;
+        teamField.disabled = false;
         threadHistory = [];
         saveThread();
         renderThread();
@@ -2448,6 +2607,7 @@
       async function loadConversationById(targetId) {
         submitButton.disabled = true;
         newThreadButton.disabled = true;
+        teamField.disabled = true;
         setStatus("Loading conversation", "loading");
         try {
           const response = await fetch(`${playgroundRoot}/api/conversations/${targetId}`, { cache: "no-store" });
@@ -2473,6 +2633,7 @@
         } finally {
           submitButton.disabled = false;
           newThreadButton.disabled = false;
+          teamField.disabled = false;
           updateThreadHint();
         }
       }
@@ -2480,6 +2641,19 @@
       async function loadSharedConversation() {
         const params = new URLSearchParams(window.location.search);
         if (!routedConversationId) {
+          if (!threadHistory.length && savedConversationId) {
+            try {
+              const response = await fetch(`${playgroundRoot}/api/conversations/${savedConversationId}`, { cache: "no-store" });
+              if (response.ok) {
+                const data = await response.json().catch(() => ({}));
+                if (Array.isArray(data.messages) && data.messages.length) {
+                  conversationId = data.conversation_id || savedConversationId;
+                  threadHistory = data.messages;
+                  saveThread();
+                }
+              }
+            } catch (_error) { /* Fall back to fresh local thread. */ }
+          }
           renderThread();
           updateThreadHint();
           if (threadHistory.length) {

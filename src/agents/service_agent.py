@@ -26,6 +26,7 @@ from src.agents.shared_findings import (
     format_shared_findings,
     shared_findings,
 )
+from src.agents.team_labels import coordinator_label
 from src.agents.tools.deployment_snapshot import snapshot_evidence
 from src.agents.tools.knowledge_search import format_approved_learning_context
 from src.config import Config
@@ -158,7 +159,7 @@ class ServiceAgent:
             report_progress(
                 ctx.progress_callback,
                 "progress_review",
-                f"CORE is reviewing progress on {task_id}",
+                f"{coordinator_label(ctx.request_state)} is reviewing progress on {task_id}",
             )
             state = ctx.request_state
             reviews = state.setdefault("_core_progress_reviews", {})

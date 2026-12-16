@@ -126,6 +126,26 @@ class PlaygroundRouteTests(unittest.TestCase):
         self.assertNotIn('id="agent-role"', template)
         self.assertNotIn("payload.agent_role", template)
 
+    def test_identity_team_uses_the_identity_orchestrator_path(self):
+        response = self.client.post(
+            "/query", json={"question": "Check UMS health in PP", "team": "identity"}
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.agent.process_query.call_args.kwargs["team"], "identity")
+
+    def test_playground_renders_identity_oncall_for_identity_messages(self):
+        template = self.client.get("/playground").get_data(as_text=True)
+
+        self.assertIn("function assistantOnCallLabel(message)", template)
+        self.assertIn('"IDENTITY ON-CALL"', template)
+
+    def test_unknown_playground_team_is_rejected(self):
+        response = self.client.post(
+            "/query", json={"question": "Check UMS health", "team": "unknown"}
+        )
+        self.assertEqual(response.status_code, 400)
+        self.agent.process_query.assert_not_called()
+
     def test_sse_followup_uses_same_context_path(self):
         response = self.client.post(
             "/query/stream",

@@ -62,6 +62,7 @@ class SlackClient(
         self._pending_clarifications: dict[str, dict] = {}
         self._seen_messages: OrderedDict[tuple[str, str], float] = OrderedDict()
         self._seen_bot_requests: OrderedDict[tuple[str, str], float] = OrderedDict()
+        self._thread_teams: OrderedDict[tuple[str, str], str] = OrderedDict()
         self._job_manager = getattr(services, "async_jobs", None)
         if self._job_manager is not None:
             self._job_manager.register_handler("slack_event", self._run_slack_job)

@@ -43,6 +43,8 @@ docs/*
 !docs/gql-context-evidence.md
 !docs/core-architecture-sources.md
 !docs/gamepad-read-apis.md
+!docs/identity-api-tools.md
+!docs/identity-oncall-runner.md
 !docs/slack-setup.md
 .local-certs/
 logs/

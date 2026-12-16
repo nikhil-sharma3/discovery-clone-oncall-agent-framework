@@ -1828,8 +1828,11 @@ def _replay_curl_locked(  # noqa: C901
                 if str(hk).lower() in {"x-hs-request-id", "x-request-id"} and hv:
                     req_id_val = str(hv)
                     break
+        summary_url = _safe_shared_url(
+            cached.get("request_url", ""), secret_state, f"curl{curl_index}.summary_url"
+        )
         summary_parts = [
-            f"{visible_cached.get('method', 'GET')} {_safe_shared_url(cached.get('request_url', ''), secret_state, f'curl{curl_index}.summary_url')}",
+            f"{visible_cached.get('method', 'GET')} {summary_url}",
             f"HTTP {visible_cached.get('status')}",
             f"body={len(visible_cached.get('body', ''))} chars",
         ]

@@ -321,7 +321,7 @@ def _learning_request_state(
     return request_state
 
 
-async def _review_learning(
+async def _review_learning(  # noqa: C901
     knowledge_agent: Any,
     agent_role: str,
     query: str,

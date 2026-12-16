@@ -18,6 +18,9 @@ from pydantic import BaseModel
 from src.agents.tool_selection import is_discovered_mcp_tool, mcp_provider_for_tool
 from src.agents.tools.secret_scratchpad import (
     redact_known_secrets,
+    redact_sensitive_tree,
+    redact_text_secrets,
+    redact_tool_payload,
     resolve_secret_refs,
 )
 from src.llm.evidence_compaction import cache_large_tool_output
@@ -68,16 +71,22 @@ class ToolDef:
         }
 
     def invoke(self, args: dict) -> str:  # noqa: C901
-        validated = self.args_schema(**args)
-        tool_input = validated.model_dump()
         context = current_request_context.get(None)
         request_state = context.request_state if context is not None else {}
-        resolved_input = resolve_secret_refs(tool_input, request_state)
+        raw_args = dict(args)
+        resolved_args = resolve_secret_refs(raw_args, request_state)
+        validated = self.args_schema(**resolved_args)
+        resolved_input = validated.model_dump()
+        tool_input = redact_sensitive_tree(
+            raw_args, request_state, prefix=f"tool.{self.name}.input"
+        )
         call_log_start = len(context.tool_calls_log) if context is not None else 0
         try:
             result = str(self.func(**resolved_input))
         except Exception as error:
-            safe_error = redact_known_secrets(str(error), request_state)
+            safe_error = redact_text_secrets(
+                str(error), request_state, prefix=f"tool.{self.name}.error"
+            )
             raise RuntimeError(f"{type(error).__name__}: {safe_error}") from None
         finally:
             if context is not None:
@@ -85,7 +94,11 @@ class ToolDef:
                     for key in ("input", "output"):
                         if key in call:
                             call[key] = redact_known_secrets(call[key], request_state)
-        result = redact_known_secrets(result, request_state)
+        result = redact_tool_payload(
+            str(redact_known_secrets(result, request_state)),
+            request_state,
+            prefix=f"tool.{self.name}",
+        )
 
         def remember_cached_source(evidence_id: str) -> None:
             if context is None or evidence_id not in context.request_state.get(

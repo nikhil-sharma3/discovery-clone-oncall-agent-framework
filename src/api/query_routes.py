@@ -13,13 +13,15 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 from flask import Response, jsonify, render_template, request, stream_with_context
-from sqlalchemy import select, text, update
+from sqlalchemy import select, text
 
 from src.agents.research_policy import allows_external_documentation
 from src.agents.thread_context import (
     build_playground_thread_query,
+    compact_thread_history,
     thread_shared_findings,
     validated_note,
 )
@@ -49,6 +51,16 @@ MAX_PLAYGROUND_FILE_COUNT = 5
 MAX_PLAYGROUND_TOTAL_FILE_BYTES = 500 * 1024 * 1024
 MAX_PLAYGROUND_FILE_BYTES = MAX_PLAYGROUND_TOTAL_FILE_BYTES
 MAX_PLAYGROUND_UPLOAD_BYTES = MAX_PLAYGROUND_TOTAL_FILE_BYTES + 2 * 1024 * 1024
+_PLAYGROUND_TEAMS = frozenset({"core", "identity"})
+
+
+def _requested_team(body: dict) -> str:
+    team = body.get("team", "core")
+    if not isinstance(team, str) or team.strip().lower() not in _PLAYGROUND_TEAMS:
+        raise ValueError("team must be one of: core, identity")
+    return team.strip().lower()
+
+
 _MAX_FALLBACK_CLIPBOARDS = 200
 
 
@@ -260,7 +272,7 @@ def _validated_thread_request(body: dict) -> tuple[str, list[dict]]:
         raise ValueError(
             f"thread_history must contain at most {MAX_THREAD_MESSAGES} messages; start a new thread"
         )
-    return question, history
+    return question, compact_thread_history(history)
 
 
 def _thread_transcript(
@@ -328,6 +340,68 @@ def learning_user_statements(body: dict) -> list[str]:
     return statements
 
 
+def _compact_token_usage_summary(
+    token_usage: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    """Keep scalar token/cache/cost totals for per-turn persistence (never llm_requests)."""
+    if not isinstance(token_usage, dict):
+        return None
+    total_in = int(token_usage.get("total_input_tokens", 0) or 0)
+    total_out = int(token_usage.get("total_output_tokens", 0) or 0)
+    cache_write = int(token_usage.get("total_cache_creation_input_tokens", 0) or 0)
+    cache_read = int(token_usage.get("total_cache_read_input_tokens", 0) or 0)
+    if total_in == 0 and total_out == 0 and cache_write == 0 and cache_read == 0:
+        return None
+    cache_pct = token_usage.get("effective_cache_hit_pct")
+    if not isinstance(cache_pct, (int, float)):
+        cache_pct = round((cache_read / total_in) * 100.0, 1) if total_in > 0 else 0.0
+    cost_usd = float(token_usage.get("estimated_cost_usd", 0.0) or 0.0)
+    return {
+        "total_input_tokens": total_in,
+        "total_output_tokens": total_out,
+        "total_cache_creation_input_tokens": cache_write,
+        "total_cache_read_input_tokens": cache_read,
+        "effective_cache_hit_pct": round(float(cache_pct), 1),
+        "estimated_cost_usd": round(cost_usd, 6),
+    }
+
+
+def _accumulated_investigation_token_usage(
+    messages: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Sum token counts, cost USD, and effective cache hit % across all turns in a conversation."""
+    total_in = 0
+    total_out = 0
+    cache_write = 0
+    cache_read = 0
+    total_cost = 0.0
+    turns = 0
+    for message in messages:
+        if not isinstance(message, dict) or message.get("role") != "assistant":
+            continue
+        summary = _compact_token_usage_summary(message.get("token_usage"))
+        if not summary:
+            continue
+        turns += 1
+        total_in += summary["total_input_tokens"]
+        total_out += summary["total_output_tokens"]
+        cache_write += summary["total_cache_creation_input_tokens"]
+        cache_read += summary["total_cache_read_input_tokens"]
+        total_cost += summary["estimated_cost_usd"]
+    effective_cache_pct = (
+        round((cache_read / total_in) * 100.0, 1) if total_in > 0 else 0.0
+    )
+    return {
+        "turns": turns,
+        "total_input_tokens": total_in,
+        "total_output_tokens": total_out,
+        "total_cache_creation_input_tokens": cache_write,
+        "total_cache_read_input_tokens": cache_read,
+        "effective_cache_hit_pct": effective_cache_pct,
+        "estimated_cost_usd": round(total_cost, 6),
+    }
+
+
 def _record_query(
     app: AgentFlask,
     query_id: str,
@@ -338,7 +412,7 @@ def _record_query(
     if getattr(app.services.audit_log, "enabled", True) is False:
         return
     token_usage = result.get("token_usage") or _EMPTY_TOKEN_USAGE
-    audit_token_usage = dict(token_usage)
+    audit_token_usage: dict[str, Any] = dict(token_usage)
     audit_requests = []
     for call in token_usage.get("llm_requests", []) or []:
         audit_call = {
@@ -450,6 +524,7 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
             publish({"type": "checkpoint"})
             result = services.agent.process_query(
                 payload["question"],
+                team=payload["team"],
                 progress_callback=publish,
                 user_statements=payload["user_statements"],
                 user_attachments=uploads,
@@ -466,24 +541,48 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
         except Exception:
             logger.exception("[query_job] failed query_id=%s", query_id)
             raise
+        token_usage = result.get("token_usage") or _EMPTY_TOKEN_USAGE
+        compact_usage = _compact_token_usage_summary(token_usage)
+        investigation_token_usage = None
         conversation_saved = False
         if conversation_id and isinstance(result.get("response"), str):
             messages = list(payload.get("thread_history") or [])
+            if not messages:
+                try:
+                    existing_messages = conversations.load(conversation_id)
+                    if isinstance(existing_messages, list) and existing_messages:
+                        messages = list(existing_messages)
+                except Exception:
+                    logger.debug(
+                        "[playground_conversation] could not load existing conversation before save conversation_id=%s",
+                        conversation_id,
+                        exc_info=True,
+                    )
             user_content = payload.get("user_question", payload["question"])
             attachment_names = [item["filename"] for item in uploads]
             if attachment_names:
                 user_content += "\n\nAttached files: " + ", ".join(attachment_names)
+            assistant_msg: dict[str, Any] = {
+                "role": "assistant",
+                "content": result["response"],
+                "query_id": query_id,
+                "investigation_context": result.get("investigation_context"),
+                "team": payload["team"],
+            }
+            if compact_usage is not None:
+                assistant_msg["token_usage"] = compact_usage
             messages.extend(
                 [
-                    {"role": "user", "content": user_content},
                     {
-                        "role": "assistant",
-                        "content": result["response"],
-                        "query_id": query_id,
-                        "investigation_context": result.get("investigation_context"),
+                        "role": "user",
+                        "content": user_content,
+                        "team": payload["team"],
                     },
+                    assistant_msg,
                 ]
             )
+            messages = compact_thread_history(messages)
+            investigation_token_usage = _accumulated_investigation_token_usage(messages)
             try:
                 conversations.save(conversation_id, messages)
                 conversation_saved = True
@@ -510,7 +609,6 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
                 evidence_fallback_lock,
                 ttl_seconds=conversation_ttl_seconds,
             )
-        token_usage = result.get("token_usage") or _EMPTY_TOKEN_USAGE
         try:
             _record_query(
                 app, query_id, payload["question"], result, payload.get("email")
@@ -532,6 +630,11 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
             "conversation_saved": conversation_saved,
             "attachment_names": [item["filename"] for item in uploads],
             "token_usage": token_usage,
+            **(
+                {"investigation_token_usage": investigation_token_usage}
+                if investigation_token_usage is not None
+                else {}
+            ),
         }
 
     jobs.register_handler("playground_query", run_query_job)
@@ -545,13 +648,16 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
                 and request.content_length > MAX_PLAYGROUND_UPLOAD_BYTES
             ):
                 return jsonify({"error": "Uploads must total 500 MB or less."}), 413
+            request.max_form_memory_size = MAX_PLAYGROUND_UPLOAD_BYTES
             try:
+                raw_history = json.loads(request.form.get("thread_history", "[]"))
                 body = {
                     "question": request.form.get("question", ""),
                     "conversation_id": request.form.get("conversation_id"),
-                    "thread_history": json.loads(
-                        request.form.get("thread_history", "[]")
-                    ),
+                    "team": request.form.get("team", "core"),
+                    "thread_history": compact_thread_history(raw_history)
+                    if isinstance(raw_history, list)
+                    else raw_history,
                 }
             except (TypeError, ValueError):
                 return jsonify({"error": "thread_history must be valid JSON."}), 400
@@ -588,8 +694,14 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
                 )
         else:
             body = request.get_json(silent=True) or {}
+            if isinstance(body, dict) and isinstance(body.get("thread_history"), list):
+                body = {
+                    **body,
+                    "thread_history": compact_thread_history(body["thread_history"]),
+                }
         try:
             question, thread_context = prepare_thread_question(body)
+            team = _requested_team(body)
         except ValueError as error:
             return jsonify({"error": str(error)}), 400
         user_statements = learning_user_statements(body)
@@ -624,6 +736,7 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
         ).hexdigest()
         job_payload = {
             "question": question,
+            "team": team,
             "user_question": body["question"].strip(),
             "conversation_id": conversation_id,
             "thread_history": body.get("thread_history", []),
@@ -684,7 +797,8 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
     @app.post("/query/jobs/<uuid:query_id>/control")
     def control_query_job(query_id):
         body = request.get_json(silent=True) or {}
-        action = body.get("action") if isinstance(body, dict) else None
+        raw_action = body.get("action") if isinstance(body, dict) else None
+        action = raw_action if isinstance(raw_action, str) else ""
         try:
             result = jobs.control(str(query_id), action)
             return jsonify(result), 202
@@ -1044,8 +1158,30 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
             return jsonify(
                 {"error": "This conversation link is invalid or has expired."}
             ), 404
+        try:
+            compacted_messages = compact_thread_history(messages)
+        except ValueError:
+            sanitized_legacy = []
+            for msg in messages:
+                if not isinstance(msg, dict):
+                    continue
+                try:
+                    sanitized_legacy.extend(compact_thread_history([msg]))
+                except ValueError:
+                    sanitized_legacy.append(
+                        {
+                            k: v
+                            for k, v in msg.items()
+                            if k
+                            not in {"investigation_context", "_investigation_context"}
+                        }
+                    )
+            compacted_messages = sanitized_legacy
         response = jsonify(
-            {"conversation_id": str(conversation_id), "messages": messages}
+            {
+                "conversation_id": str(conversation_id),
+                "messages": compacted_messages,
+            }
         )
         response.headers["Cache-Control"] = "no-store"
         return response
@@ -1064,7 +1200,10 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
             return jsonify({"error": str(error)}), 400
         normalized = []
         for message in messages:
-            item = {"role": message["role"], "content": message["content"].strip()}
+            item: dict[str, Any] = {
+                "role": message["role"],
+                "content": message["content"].strip(),
+            }
             if message["role"] == "assistant":
                 if message.get("query_id"):
                     item["query_id"] = str(message["query_id"])
@@ -1072,7 +1211,15 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
                     item["investigation_context"] = validated_note(
                         message["investigation_context"]
                     )
+                compact_msg_usage = _compact_token_usage_summary(
+                    message.get("token_usage")
+                )
+                if compact_msg_usage is not None:
+                    item["token_usage"] = compact_msg_usage
+            if message.get("team") in _PLAYGROUND_TEAMS:
+                item["team"] = message["team"]
             normalized.append(item)
+        normalized = compact_thread_history(normalized)
         try:
             conversations.save(str(conversation_id), normalized)
         except Exception:
@@ -1124,6 +1271,7 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
         body = request.get_json(silent=True) or {}
         try:
             question, thread_context = prepare_thread_question(body)
+            team = _requested_team(body)
         except ValueError as error:
             return jsonify({"error": str(error)}), 400
         user_statements = learning_user_statements(body)
@@ -1153,6 +1301,7 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
         try:
             result = services.agent.process_query(
                 question,
+                team=team,
                 user_statements=user_statements,
                 prior_findings=prior_findings,
                 conversation_id=conversation_id,
@@ -1240,6 +1389,7 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
         body = request.get_json(silent=True) or {}
         try:
             question, thread_context = prepare_thread_question(body)
+            team = _requested_team(body)
         except ValueError as error:
             return jsonify({"error": str(error)}), 400
         user_statements = learning_user_statements(body)
@@ -1275,6 +1425,7 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
             try:
                 result = services.agent.process_query(
                     question,
+                    team=team,
                     progress_callback=publish,
                     user_statements=user_statements,
                     prior_findings=prior_findings,
