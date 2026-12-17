@@ -10,7 +10,7 @@ import queue
 import re
 import threading
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -35,7 +35,7 @@ from src.api.query_jobs import (
     QueryJobs,
 )
 from src.api.types import AgentFlask
-from src.db.models import PlaygroundConversationRecord, ToolGuidance
+from src.db.models import ToolGuidance
 from src.settings import setting
 
 logger = logging.getLogger(__name__)
@@ -59,9 +59,6 @@ def _requested_team(body: dict) -> str:
     if not isinstance(team, str) or team.strip().lower() not in _PLAYGROUND_TEAMS:
         raise ValueError("team must be one of: core, identity")
     return team.strip().lower()
-
-
-_MAX_FALLBACK_CLIPBOARDS = 200
 
 
 def _ensure_secret_clipboard_column(session_factory) -> None:
@@ -90,148 +87,145 @@ def _ensure_secret_clipboard_column(session_factory) -> None:
         )
 
 
+def _safe_load_stores(
+    conversations: PlaygroundConversations,
+    conversation_id: str | None,
+) -> tuple[str | None, str | None]:
+    if not conversation_id:
+        return None, None
+    try:
+        return conversations.load_stores(conversation_id)
+    except Exception:
+        logger.warning(
+            "[playground_conversation] failed to load conversation stores conversation_id=%s",
+            conversation_id,
+            exc_info=True,
+        )
+        return None, None
+
+
+def _safe_save_stores(
+    conversations: PlaygroundConversations,
+    conversation_id: str | None,
+    *,
+    secret_clipboard_blob: str | None = None,
+    evidence_store_blob: str | None = None,
+) -> None:
+    if not conversation_id or (not secret_clipboard_blob and not evidence_store_blob):
+        return
+    save_kwargs: dict[str, Any] = {}
+    if secret_clipboard_blob:
+        save_kwargs["secret_clipboard_blob"] = secret_clipboard_blob
+    if evidence_store_blob:
+        save_kwargs["evidence_store_blob"] = evidence_store_blob
+    try:
+        conversations.save(conversation_id, **save_kwargs)
+    except Exception:
+        logger.warning(
+            "[playground_conversation] failed to persist conversation stores conversation_id=%s",
+            conversation_id,
+            exc_info=True,
+        )
+
+
 def _load_evidence_store(
     session_factory,
     conversation_id: str | None,
-    fallback_store: dict[str, str],
-    fallback_lock: threading.Lock,
+    fallback_store: dict[str, str] | None = None,
+    fallback_lock: threading.Lock | None = None,
+    *,
+    ttl_seconds: int = 30 * 24 * 60 * 60,
 ) -> str | None:
-    if not conversation_id:
-        return None
-    if session_factory is not None:
-        try:
-            conv_uuid = uuid.UUID(str(conversation_id))
-            with session_factory() as session:
-                blob = session.execute(
-                    select(PlaygroundConversationRecord.evidence_store_blob).where(
-                        PlaygroundConversationRecord.conversation_id == conv_uuid
-                    )
-                ).scalar_one_or_none()
-                if isinstance(blob, str) and blob:
-                    return blob
-        except Exception:
-            logger.warning(
-                "[playground_conversation] failed to load evidence store conversation_id=%s",
-                conversation_id,
-                exc_info=True,
-            )
-    with fallback_lock:
+    """Backwards-compatible store loader for callers such as Slack thread persistence."""
+    conv = PlaygroundConversations(
+        session_factory=session_factory,
+        ttl_seconds=ttl_seconds,
+    )
+    _, evidence_blob = _safe_load_stores(conv, conversation_id)
+    if evidence_blob is not None:
+        return evidence_blob
+    if fallback_store is not None and conversation_id:
+        if fallback_lock is not None:
+            with fallback_lock:
+                return fallback_store.get(str(conversation_id))
         return fallback_store.get(str(conversation_id))
+    return None
 
 
 def _save_evidence_store(
     session_factory,
     conversation_id: str | None,
     blob: str | None,
-    fallback_store: dict[str, str],
-    fallback_lock: threading.Lock,
+    fallback_store: dict[str, str] | None = None,
+    fallback_lock: threading.Lock | None = None,
     ttl_seconds: int = 30 * 24 * 60 * 60,
 ) -> None:
+    """Backwards-compatible evidence store saver for callers such as Slack thread persistence."""
     if not conversation_id or not blob:
         return
-    with fallback_lock:
-        fallback_store[str(conversation_id)] = blob
-        while len(fallback_store) > _MAX_FALLBACK_CLIPBOARDS:
-            fallback_store.pop(next(iter(fallback_store)))
-    if session_factory is not None:
-        try:
-            conv_uuid = uuid.UUID(str(conversation_id))
-            now = datetime.now(timezone.utc)
-            expires_at = now + timedelta(seconds=max(60, int(ttl_seconds)))
-            with session_factory() as session:
-                record = session.get(PlaygroundConversationRecord, conv_uuid)
-                if record is None:
-                    session.add(
-                        PlaygroundConversationRecord(
-                            conversation_id=conv_uuid,
-                            messages=[],
-                            evidence_store_blob=blob,
-                            expires_at=expires_at,
-                        )
-                    )
-                else:
-                    record.evidence_store_blob = blob
-                    record.updated_at = now
-                    record.expires_at = expires_at
-                session.commit()
-        except Exception:
-            logger.warning(
-                "[playground_conversation] failed to persist evidence store conversation_id=%s",
-                conversation_id,
-                exc_info=True,
-            )
+    if fallback_store is not None:
+        if fallback_lock is not None:
+            with fallback_lock:
+                fallback_store[str(conversation_id)] = blob
+                while len(fallback_store) > 200:
+                    fallback_store.pop(next(iter(fallback_store)))
+        else:
+            fallback_store[str(conversation_id)] = blob
+    conv = PlaygroundConversations(
+        session_factory=session_factory,
+        ttl_seconds=ttl_seconds,
+    )
+    _safe_save_stores(conv, conversation_id, evidence_store_blob=blob)
 
 
 def _load_secret_clipboard(
     session_factory,
     conversation_id: str | None,
-    fallback_store: dict[str, str],
-    fallback_lock: threading.Lock,
+    fallback_store: dict[str, str] | None = None,
+    fallback_lock: threading.Lock | None = None,
+    *,
+    ttl_seconds: int = 30 * 24 * 60 * 60,
 ) -> str | None:
-    if not conversation_id:
-        return None
-    if session_factory is not None:
-        try:
-            conv_uuid = uuid.UUID(str(conversation_id))
-            with session_factory() as session:
-                blob = session.execute(
-                    select(PlaygroundConversationRecord.secret_clipboard_blob).where(
-                        PlaygroundConversationRecord.conversation_id == conv_uuid
-                    )
-                ).scalar_one_or_none()
-                if isinstance(blob, str) and blob:
-                    return blob
-        except Exception:
-            logger.warning(
-                "[playground_conversation] failed to load secret clipboard conversation_id=%s",
-                conversation_id,
-                exc_info=True,
-            )
-    with fallback_lock:
+    """Backwards-compatible secret clipboard loader for callers such as Slack thread persistence."""
+    conv = PlaygroundConversations(
+        session_factory=session_factory,
+        ttl_seconds=ttl_seconds,
+    )
+    clipboard_blob, _ = _safe_load_stores(conv, conversation_id)
+    if clipboard_blob is not None:
+        return clipboard_blob
+    if fallback_store is not None and conversation_id:
+        if fallback_lock is not None:
+            with fallback_lock:
+                return fallback_store.get(str(conversation_id))
         return fallback_store.get(str(conversation_id))
+    return None
 
 
 def _save_secret_clipboard(
     session_factory,
     conversation_id: str | None,
     blob: str | None,
-    fallback_store: dict[str, str],
-    fallback_lock: threading.Lock,
+    fallback_store: dict[str, str] | None = None,
+    fallback_lock: threading.Lock | None = None,
     ttl_seconds: int = 30 * 24 * 60 * 60,
 ) -> None:
+    """Backwards-compatible secret clipboard saver for callers such as Slack thread persistence."""
     if not conversation_id or not blob:
         return
-    with fallback_lock:
-        fallback_store[str(conversation_id)] = blob
-        while len(fallback_store) > _MAX_FALLBACK_CLIPBOARDS:
-            fallback_store.pop(next(iter(fallback_store)))
-    if session_factory is not None:
-        try:
-            conv_uuid = uuid.UUID(str(conversation_id))
-            now = datetime.now(timezone.utc)
-            expires_at = now + timedelta(seconds=max(60, int(ttl_seconds)))
-            with session_factory() as session:
-                record = session.get(PlaygroundConversationRecord, conv_uuid)
-                if record is None:
-                    session.add(
-                        PlaygroundConversationRecord(
-                            conversation_id=conv_uuid,
-                            messages=[],
-                            secret_clipboard_blob=blob,
-                            expires_at=expires_at,
-                        )
-                    )
-                else:
-                    record.secret_clipboard_blob = blob
-                    record.updated_at = now
-                    record.expires_at = expires_at
-                session.commit()
-        except Exception:
-            logger.warning(
-                "[playground_conversation] failed to persist secret clipboard conversation_id=%s",
-                conversation_id,
-                exc_info=True,
-            )
+    if fallback_store is not None:
+        if fallback_lock is not None:
+            with fallback_lock:
+                fallback_store[str(conversation_id)] = blob
+                while len(fallback_store) > 200:
+                    fallback_store.pop(next(iter(fallback_store)))
+        else:
+            fallback_store[str(conversation_id)] = blob
+    conv = PlaygroundConversations(
+        session_factory=session_factory,
+        ttl_seconds=ttl_seconds,
+    )
+    _safe_save_stores(conv, conversation_id, secret_clipboard_blob=blob)
 
 
 def prepare_thread_question(body: dict) -> tuple[str, dict]:
@@ -546,10 +540,6 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
     services = app.services
     session_factory = getattr(services, "session_factory", None)
     _ensure_secret_clipboard_column(session_factory)
-    clipboard_fallback: dict[str, str] = {}
-    clipboard_fallback_lock = threading.Lock()
-    evidence_fallback: dict[str, str] = {}
-    evidence_fallback_lock = threading.Lock()
 
     jobs = QueryJobs(
         ttl_seconds=max(1, int(setting("PLAYGROUND_JOB_TTL_SECONDS", "1800"))),
@@ -580,17 +570,8 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
             for item in payload.get("uploads", [])
         ]
         conversation_id = payload.get("conversation_id")
-        prior_clipboard = _load_secret_clipboard(
-            session_factory,
-            conversation_id,
-            clipboard_fallback,
-            clipboard_fallback_lock,
-        )
-        prior_evidence = _load_evidence_store(
-            session_factory,
-            conversation_id,
-            evidence_fallback,
-            evidence_fallback_lock,
+        prior_clipboard, prior_evidence = _safe_load_stores(
+            conversations, conversation_id
         )
         updated_clipboard: dict[str, str | None] = {"blob": None}
         updated_evidence: dict[str, str | None] = {"blob": None}
@@ -668,31 +649,27 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
             )
             messages = _compact_thread_history_tolerant(messages)
             investigation_token_usage = _accumulated_investigation_token_usage(messages)
+            save_kwargs: dict[str, Any] = {}
+            if updated_clipboard["blob"]:
+                save_kwargs["secret_clipboard_blob"] = updated_clipboard["blob"]
+            if updated_evidence["blob"]:
+                save_kwargs["evidence_store_blob"] = updated_evidence["blob"]
             try:
-                conversations.save(conversation_id, messages)
+                conversations.save(conversation_id, messages, **save_kwargs)
                 conversation_saved = True
             except Exception:
                 logger.exception(
                     "[playground_conversation] failed to save conversation_id=%s",
                     conversation_id,
                 )
-        if conversation_id and updated_clipboard["blob"]:
-            _save_secret_clipboard(
-                session_factory,
+        elif conversation_id and (
+            updated_clipboard["blob"] or updated_evidence["blob"]
+        ):
+            _safe_save_stores(
+                conversations,
                 conversation_id,
-                updated_clipboard["blob"],
-                clipboard_fallback,
-                clipboard_fallback_lock,
-                ttl_seconds=conversation_ttl_seconds,
-            )
-        if conversation_id and updated_evidence["blob"]:
-            _save_evidence_store(
-                session_factory,
-                conversation_id,
-                updated_evidence["blob"],
-                evidence_fallback,
-                evidence_fallback_lock,
-                ttl_seconds=conversation_ttl_seconds,
+                secret_clipboard_blob=updated_clipboard["blob"],
+                evidence_store_blob=updated_evidence["blob"],
             )
         try:
             _record_query(
@@ -1349,17 +1326,8 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
                 conversation_id = str(uuid.UUID(str(body["conversation_id"])))
             except (TypeError, ValueError):
                 return jsonify({"error": "conversation_id must be a UUID"}), 400
-        prior_clipboard = _load_secret_clipboard(
-            session_factory,
-            conversation_id,
-            clipboard_fallback,
-            clipboard_fallback_lock,
-        )
-        prior_evidence = _load_evidence_store(
-            session_factory,
-            conversation_id,
-            evidence_fallback,
-            evidence_fallback_lock,
+        prior_clipboard, prior_evidence = _safe_load_stores(
+            conversations, conversation_id
         )
         updated_clipboard: dict[str, str | None] = {"blob": None}
         updated_evidence: dict[str, str | None] = {"blob": None}
@@ -1381,23 +1349,14 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
                     "blob", blob
                 ),
             ).to_dict()
-            if conversation_id and updated_clipboard["blob"]:
-                _save_secret_clipboard(
-                    session_factory,
+            if conversation_id and (
+                updated_clipboard["blob"] or updated_evidence["blob"]
+            ):
+                _safe_save_stores(
+                    conversations,
                     conversation_id,
-                    updated_clipboard["blob"],
-                    clipboard_fallback,
-                    clipboard_fallback_lock,
-                    ttl_seconds=conversation_ttl_seconds,
-                )
-            if conversation_id and updated_evidence["blob"]:
-                _save_evidence_store(
-                    session_factory,
-                    conversation_id,
-                    updated_evidence["blob"],
-                    evidence_fallback,
-                    evidence_fallback_lock,
-                    ttl_seconds=conversation_ttl_seconds,
+                    secret_clipboard_blob=updated_clipboard["blob"],
+                    evidence_store_blob=updated_evidence["blob"],
                 )
             query_id = str(uuid.uuid4())
             token_usage = result.get("token_usage") or _EMPTY_TOKEN_USAGE
@@ -1475,17 +1434,8 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
             events.put(event)
 
         def run_query() -> None:
-            prior_clipboard = _load_secret_clipboard(
-                session_factory,
-                conversation_id,
-                clipboard_fallback,
-                clipboard_fallback_lock,
-            )
-            prior_evidence = _load_evidence_store(
-                session_factory,
-                conversation_id,
-                evidence_fallback,
-                evidence_fallback_lock,
+            prior_clipboard, prior_evidence = _safe_load_stores(
+                conversations, conversation_id
             )
             updated_clipboard: dict[str, str | None] = {"blob": None}
             updated_evidence: dict[str, str | None] = {"blob": None}
@@ -1506,23 +1456,14 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
                         "blob", blob
                     ),
                 ).to_dict()
-                if conversation_id and updated_clipboard["blob"]:
-                    _save_secret_clipboard(
-                        session_factory,
+                if conversation_id and (
+                    updated_clipboard["blob"] or updated_evidence["blob"]
+                ):
+                    _safe_save_stores(
+                        conversations,
                         conversation_id,
-                        updated_clipboard["blob"],
-                        clipboard_fallback,
-                        clipboard_fallback_lock,
-                        ttl_seconds=conversation_ttl_seconds,
-                    )
-                if conversation_id and updated_evidence["blob"]:
-                    _save_evidence_store(
-                        session_factory,
-                        conversation_id,
-                        updated_evidence["blob"],
-                        evidence_fallback,
-                        evidence_fallback_lock,
-                        ttl_seconds=conversation_ttl_seconds,
+                        secret_clipboard_blob=updated_clipboard["blob"],
+                        evidence_store_blob=updated_evidence["blob"],
                     )
                 token_usage = result.get("token_usage") or _EMPTY_TOKEN_USAGE
                 try:

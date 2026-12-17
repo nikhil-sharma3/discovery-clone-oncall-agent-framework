@@ -15,12 +15,14 @@ _COMPACTION_THRESHOLD_CHARS = 24_000
 _HISTORY_COMPACTION_THRESHOLD_CHARS = 16_000
 _COMPACTED_OUTPUT_CHARS = 2_400
 _MAX_INLINE_TOOL_RESULT_CHARS = 24_000
-_UNCOMPACTED_HIGH_WATER_CHARS = 96_000
-_UNCOMPACTED_PRESSURE_HIGH_WATER_CHARS = 48_000
+_UNCOMPACTED_HIGH_WATER_CHARS = 240_000
+_UNCOMPACTED_PRESSURE_HIGH_WATER_CHARS = 140_000
+_MIN_COMPACTION_SAVINGS_CHARS = 24_000
 _EVIDENCE_BATCH_CHARS = 12_000
 _MAX_EVIDENCE_ENTRY_CHARS = 2_000_000
-_MAX_PERSISTED_EVIDENCE_ENTRIES = 64
-_MAX_PERSISTED_EVIDENCE_TOTAL_CHARS = 4_000_000
+_MAX_PERSISTED_EVIDENCE_ENTRIES = 128
+_MAX_PERSISTED_EVIDENCE_TOTAL_CHARS = 8_000_000
+_MAX_PERSISTED_EVIDENCE_TOMBSTONES = 256
 _RECENT_OUTPUT_COUNT = 4
 _BOOKKEEPING_TOOLS = frozenset(
     {
@@ -386,6 +388,176 @@ def _evidence_page(evidence_id: str, output: str, offset: int = 0) -> str:
     )
 
 
+def _normalize_derived_from(
+    evidence_id: str,
+    derived_from: list[str] | tuple[str, ...] | set[str] | None,
+) -> list[str]:
+    if not derived_from:
+        return []
+    seen: set[str] = set()
+    cleaned: list[str] = []
+    for raw in derived_from:
+        if not isinstance(raw, str):
+            continue
+        item = raw.strip()
+        if not item or item == evidence_id or item in seen:
+            continue
+        seen.add(item)
+        cleaned.append(item)
+    return cleaned
+
+
+def _record_tombstone(
+    state: dict[str, Any],
+    evidence_id: str,
+    *,
+    reason: str,
+    invalidated_by: str | None = None,
+) -> None:
+    tombstones = state.setdefault("_evidence_tombstones", {})
+    entry: dict[str, Any] = {
+        "reason": str(reason or "invalidated")[:32],
+        "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+    if invalidated_by:
+        entry["invalidated_by"] = str(invalidated_by)[:120]
+    tombstones.pop(evidence_id, None)
+    tombstones[evidence_id] = entry
+    while len(tombstones) > _MAX_PERSISTED_EVIDENCE_TOMBSTONES:
+        tombstones.pop(next(iter(tombstones)))
+
+
+def evidence_tombstone(
+    state: dict[str, Any] | None, evidence_id: str
+) -> dict[str, Any] | None:
+    if not isinstance(state, dict) or not evidence_id:
+        return None
+    tombstones = state.get("_evidence_tombstones")
+    if not isinstance(tombstones, dict):
+        return None
+    entry = tombstones.get(evidence_id)
+    return dict(entry) if isinstance(entry, dict) else None
+
+
+def evidence_miss_message(state: dict[str, Any] | None, evidence_id: str) -> str:
+    """Return a deterministic, fail-fast miss message distinguishing evicted, invalidated, and absent keys."""
+    tombstone = evidence_tombstone(state, evidence_id)
+    if tombstone is not None:
+        reason = tombstone.get("reason")
+        if reason == "evicted":
+            return (
+                f"Error: evidence_id '{evidence_id}' was evicted from the evidence store "
+                "due to capacity limits. Do not retry reading it with another evidence "
+                "tool; re-query the source if still needed."
+            )
+        invalidated_by = tombstone.get("invalidated_by")
+        detail = (
+            f" (upstream changed/invalidated: {invalidated_by})"
+            if invalidated_by
+            else ""
+        )
+        return (
+            f"Error: evidence_id '{evidence_id}' was invalidated{detail}. "
+            "Do not retry reading it with another evidence tool; recompute or re-query "
+            "from current evidence."
+        )
+    return (
+        f"Error: evidence_id '{evidence_id}' is not in the current evidence store. "
+        "Do not retry with other evidence tools; check list_evidence_ids() or run a fresh query."
+    )
+
+
+def _invalidate_dependents(
+    state: dict[str, Any],
+    root_ids: list[str],
+    *,
+    reason: str = "invalidated",
+) -> list[str]:
+    """Transitively invalidate any live artifacts whose derived_from references root_ids."""
+    outputs = state.get("_evidence_outputs")
+    meta_map = state.get("_evidence_meta")
+    if not isinstance(outputs, dict) or not isinstance(meta_map, dict):
+        return []
+    batches = state.get("_evidence_batches")
+    batched_calls = state.get("_evidence_batched_calls")
+    queue = list(root_ids)
+    visited = set(root_ids)
+    invalidated: list[str] = []
+    while queue:
+        upstream = queue.pop(0)
+        dependents = [
+            eid
+            for eid in list(outputs.keys())
+            if eid not in visited
+            and isinstance(meta_map.get(eid), dict)
+            and upstream in (meta_map[eid].get("derived_from") or ())
+        ]
+        for dep_id in dependents:
+            visited.add(dep_id)
+            outputs.pop(dep_id, None)
+            meta_map.pop(dep_id, None)
+            if isinstance(batches, dict):
+                batches.pop(dep_id, None)
+            if isinstance(batched_calls, set):
+                batched_calls.discard(dep_id)
+            _record_tombstone(
+                state,
+                dep_id,
+                reason=reason,
+                invalidated_by=upstream,
+            )
+            invalidated.append(dep_id)
+            queue.append(dep_id)
+    return invalidated
+
+
+def invalidate_evidence(
+    state: dict[str, Any] | None,
+    evidence_id: str,
+    *,
+    reason: str = "invalidated",
+    invalidated_by: str | None = None,
+) -> list[str]:
+    """Deterministically remove an evidence entry, record its tombstone, and cascade to derived artifacts."""
+    if state is None or not evidence_id:
+        return []
+    outputs = state.setdefault("_evidence_outputs", {})
+    meta_map = state.setdefault("_evidence_meta", {})
+    outputs.pop(evidence_id, None)
+    meta_map.pop(evidence_id, None)
+    batches = state.get("_evidence_batches")
+    if isinstance(batches, dict):
+        batches.pop(evidence_id, None)
+    batched_calls = state.get("_evidence_batched_calls")
+    if isinstance(batched_calls, set):
+        batched_calls.discard(evidence_id)
+    _record_tombstone(
+        state,
+        evidence_id,
+        reason=reason,
+        invalidated_by=invalidated_by,
+    )
+    cascaded = _invalidate_dependents(state, [evidence_id], reason="invalidated")
+    return [evidence_id, *cascaded]
+
+
+def reconcile_evidence_store(state: dict[str, Any] | None) -> list[str]:
+    """Cascade invalidation for any live derived artifacts whose upstream is invalidated (eviction does not invalidate derived results)."""
+    if not isinstance(state, dict):
+        return []
+    tombstones = state.get("_evidence_tombstones")
+    if not isinstance(tombstones, dict) or not tombstones:
+        return []
+    invalidated_roots = [
+        eid
+        for eid, info in tombstones.items()
+        if isinstance(info, dict) and info.get("reason") == "invalidated"
+    ]
+    if not invalidated_roots:
+        return []
+    return _invalidate_dependents(state, invalidated_roots, reason="invalidated")
+
+
 def store_evidence(
     state: dict[str, Any] | None,
     evidence_id: str,
@@ -394,6 +566,8 @@ def store_evidence(
     source_tool: str = "",
     summary: str = "",
     content_type: str = "json",
+    derived_from: list[str] | tuple[str, ...] | set[str] | None = None,
+    overwrite_invalidates_dependents: bool = True,
 ) -> str | None:
     """Store a complete tokenized artifact in the conversation KV evidence store."""
     if state is None or not evidence_id:
@@ -407,15 +581,25 @@ def store_evidence(
     if len(text) > _MAX_EVIDENCE_ENTRY_CHARS:
         return None
     outputs = state.setdefault("_evidence_outputs", {})
+    previous = outputs.get(evidence_id)
     outputs[evidence_id] = text
+    tombstones = state.get("_evidence_tombstones")
+    if isinstance(tombstones, dict):
+        tombstones.pop(evidence_id, None)
     meta = state.setdefault("_evidence_meta", {})
-    meta[evidence_id] = {
+    cleaned_lineage = _normalize_derived_from(evidence_id, derived_from)
+    entry_meta: dict[str, Any] = {
         "source_tool": str(source_tool or "")[:80],
         "summary": re.sub(r"\s+", " ", str(summary or "")).strip()[:240],
         "size_chars": len(text),
         "content_type": str(content_type or "text")[:32],
         "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
+    if cleaned_lineage:
+        entry_meta["derived_from"] = cleaned_lineage
+    meta[evidence_id] = entry_meta
+    if overwrite_invalidates_dependents and previous is not None and previous != text:
+        _invalidate_dependents(state, [evidence_id], reason="invalidated")
     return evidence_id
 
 
@@ -425,9 +609,22 @@ def export_evidence_store(
     max_entries: int = _MAX_PERSISTED_EVIDENCE_ENTRIES,
     max_total_chars: int = _MAX_PERSISTED_EVIDENCE_TOTAL_CHARS,
 ) -> dict[str, Any] | None:
-    """Export bounded tokenized KV evidence entries for conversation persistence."""
+    """Export bounded tokenized KV evidence entries and tombstones for conversation persistence."""
+    reconcile_evidence_store(state)
     outputs = state.get("_evidence_outputs")
+    tombstones_map = state.get("_evidence_tombstones")
+    tombstones: dict[str, dict[str, Any]] = (
+        {
+            k: dict(v)
+            for k, v in tombstones_map.items()
+            if isinstance(k, str) and isinstance(v, dict)
+        }
+        if isinstance(tombstones_map, dict)
+        else {}
+    )
     if not isinstance(outputs, dict) or not outputs:
+        if tombstones:
+            return {"version": 2, "entries": {}, "tombstones": tombstones}
         return None
     meta_map = state.get("_evidence_meta")
     if not isinstance(meta_map, dict):
@@ -436,17 +633,17 @@ def export_evidence_store(
     # Preserve newest entries first if total size exceeds the persistence budget.
     ordered_items = list(outputs.items())
     selected: list[tuple[str, dict[str, Any]]] = []
+    evicted_ids: list[str] = []
     total_chars = 0
     for evidence_id, raw in reversed(ordered_items):
-        if len(selected) >= max_entries:
-            break
         if not isinstance(evidence_id, str) or not isinstance(raw, str):
             continue
         if evidence_id.startswith("thread-"):
             continue
         if not raw or len(raw) > _MAX_EVIDENCE_ENTRY_CHARS:
             continue
-        if total_chars + len(raw) > max_total_chars:
+        if len(selected) >= max_entries or total_chars + len(raw) > max_total_chars:
+            evicted_ids.append(evidence_id)
             continue
         raw_meta = meta_map.get(evidence_id)
         entry_meta = (
@@ -466,20 +663,41 @@ def export_evidence_store(
         selected.append((evidence_id, {"payload": raw, "meta": entry_meta}))
         total_chars += len(raw)
 
-    if not selected:
+    now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    for evicted_id in reversed(evicted_ids):
+        tombstones.pop(evicted_id, None)
+        tombstones[evicted_id] = {"reason": "evicted", "at": now_iso}
+    while len(tombstones) > _MAX_PERSISTED_EVIDENCE_TOMBSTONES:
+        tombstones.pop(next(iter(tombstones)))
+
+    if not selected and not tombstones:
         return None
     selected.reverse()
-    return {"version": 1, "entries": dict(selected)}
+    result: dict[str, Any] = {"version": 2, "entries": dict(selected)}
+    if tombstones:
+        result["tombstones"] = tombstones
+    return result
 
 
 def hydrate_evidence_store(
     state: dict[str, Any], snapshot: dict[str, Any] | None
 ) -> int:
-    """Hydrate conversation KV evidence into request_state without clobbering newer entries."""
+    """Hydrate conversation KV evidence and tombstones into request_state without clobbering newer entries."""
     if not isinstance(snapshot, dict):
         return 0
+    tombstones = state.setdefault("_evidence_tombstones", {})
+    raw_tombstones = snapshot.get("tombstones")
+    if isinstance(raw_tombstones, dict):
+        for evidence_id, info in raw_tombstones.items():
+            if (
+                isinstance(evidence_id, str)
+                and isinstance(info, dict)
+                and evidence_id not in tombstones
+            ):
+                tombstones[evidence_id] = dict(info)
     entries = snapshot.get("entries")
     if not isinstance(entries, dict):
+        reconcile_evidence_store(state)
         return 0
     outputs = state.setdefault("_evidence_outputs", {})
     meta_map = state.setdefault("_evidence_meta", {})
@@ -492,6 +710,7 @@ def hydrate_evidence_store(
             continue
         if evidence_id not in outputs:
             outputs[evidence_id] = payload
+            tombstones.pop(evidence_id, None)
             hydrated += 1
         meta = item.get("meta")
         if isinstance(meta, dict) and evidence_id not in meta_map:
@@ -500,6 +719,7 @@ def hydrate_evidence_store(
                 "size_chars": len(payload),
                 "carried_forward": True,
             }
+    reconcile_evidence_store(state)
     return hydrated
 
 
@@ -875,6 +1095,8 @@ def _compact_model_input(data):  # noqa: C901
         1 if pressure else _RECENT_OUTPUT_COUNT,
         _latest_turn_output_count(items),
     )
+    pending_compactions: list[tuple[int, dict, str, str, int]] = []
+    candidate_saved = 0
     for index, item in outputs[:-recent_count]:
         key = item.get("call_id")
         if not key or key in compacted_excerpts:
@@ -909,10 +1131,20 @@ def _compact_model_input(data):  # noqa: C901
             batch_data,
             _task_text(run, call_inputs.get(key, "")),
         )
-        compacted_excerpts[key] = excerpt
-        compacted[index] = {**item, "output": excerpt}
-        newly_saved += len(original) - len(excerpt)
-        changed = True
+        saved = max(0, len(original) - len(excerpt))
+        if saved > 0:
+            pending_compactions.append((index, item, key, excerpt, saved))
+            candidate_saved += saved
+
+    # Avoid busting the prompt cache for a small savings wave unless under budget pressure.
+    if pending_compactions and (
+        pressure or candidate_saved >= _MIN_COMPACTION_SAVINGS_CHARS
+    ):
+        for index, item, key, excerpt, saved in pending_compactions:
+            compacted_excerpts[key] = excerpt
+            compacted[index] = {**item, "output": excerpt}
+            newly_saved += saved
+            changed = True
     if newly_saved:
         run.request_state.setdefault("trace", []).append(
             {"event": "evidence_compacted", "characters_saved": newly_saved}
@@ -931,7 +1163,7 @@ def evidence_slice(
 ) -> str:
     output = state.get("_evidence_outputs", {}).get(evidence_id)
     if output is None:
-        return "Error: unknown evidence_id; use an ID from an older-result excerpt."
+        return evidence_miss_message(state, evidence_id)
     if batch is not None:
         batch_data = state.get("_evidence_batches", {}).get(evidence_id)
         if batch_data is None:
@@ -953,6 +1185,7 @@ def clear_request_evidence_cache(state: dict) -> None:
     for key in (
         "_evidence_outputs",
         "_evidence_meta",
+        "_evidence_tombstones",
         "_evidence_source_records",
         "_evidence_batches",
         "_evidence_batched_calls",

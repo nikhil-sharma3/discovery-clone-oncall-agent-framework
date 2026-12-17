@@ -21,11 +21,16 @@ from src.agents.shared_findings import (
     upsert_shared_findings,
 )
 from src.agents.tools.secret_scratchpad import (
+    redact_sensitive_tree,
     scratchpad,
     scrub_output_secrets,
 )
 from src.agents.tools.tool_def import ToolDef
-from src.llm.evidence_compaction import evidence_slice
+from src.llm.evidence_compaction import (
+    evidence_miss_message,
+    evidence_slice,
+    store_evidence,
+)
 from src.llm.run_context import current_request_context
 
 logger = logging.getLogger(__name__)
@@ -57,21 +62,39 @@ _PYTHON_PACKAGE_SPEC_RE = re.compile(
     r"(?:(?:==|!=|>=|<=|~=|===|>|<)[A-Za-z0-9._*+-]{1,32})?$"
 )
 _FENCED_JSON_RE = re.compile(r"```(?:json)?\s*([\s\S]*?)```", re.IGNORECASE)
+_PYTHON_SAVED_EVIDENCE_FILENAME = ".saved_evidence.json"
 _PYTHON_HARNESS_CODE = r"""
-import ast, json, re, sys
+import ast, json, os, re, sys
 from urllib.parse import quote, quote_plus
 
 _payload = json.loads(sys.stdin.read())
 SECRETS = _payload.get("secrets") or {}
+_SECRET_TOMBSTONES = _payload.get("secret_tombstones") or {}
 _EVIDENCE = _payload.get("evidence") or {}
+_EVIDENCE_TOMBSTONES = _payload.get("evidence_tombstones") or {}
 SHARED_FINDINGS = _payload.get("shared_findings") or []
 _USER_CODE = _payload.get("code") or ""
+_SAVED_EVIDENCE_PATH = _payload.get("saved_evidence_path") or ""
 _SECRET_REF_RE = re.compile(r"\{\{secret:([A-Za-z0-9_.-]+)(\|(url|path))?\}\}")
 _FENCED_JSON_RE = re.compile(r"```(?:json)?\s*([\s\S]*?)```", re.IGNORECASE)
+_EVIDENCE_NAME_RE = re.compile(r"[^A-Za-z0-9_.:-]+")
+_EVIDENCE_READS = set()
+_SAVED_EVIDENCE = []
+_NOTIFIED_MISSES = set()
 
 
 def list_secret_keys():
     return sorted(SECRETS.keys())
+
+
+def _secret_miss_error(key):
+    tomb = _SECRET_TOMBSTONES.get(key)
+    if isinstance(tomb, dict):
+        reason = tomb.get("reason") or "invalidated"
+        return KeyError(
+            f"Secret '{key}' was {reason} from the clipboard. Do not retry with this placeholder."
+        )
+    return KeyError(f"Secret key not found in clipboard: {key}")
 
 
 def get_secret(ref_or_key):
@@ -79,7 +102,7 @@ def get_secret(ref_or_key):
     m = _SECRET_REF_RE.fullmatch(text)
     key = m.group(1) if m else text
     if key not in SECRETS:
-        raise KeyError(f"Secret key not found in clipboard: {key}")
+        raise _secret_miss_error(key)
     return SECRETS[key]
 
 
@@ -88,7 +111,7 @@ def resolve_secrets(value):
         def _rep(match):
             key = match.group(1)
             if key not in SECRETS:
-                raise KeyError(f"Secret key not found in clipboard: {key}")
+                raise _secret_miss_error(key)
             raw = SECRETS[key]
             if match.group(3) == "url":
                 return quote_plus(raw, safe="")
@@ -107,8 +130,63 @@ def list_evidence_ids():
     return sorted(_EVIDENCE.keys())
 
 
+def evidence_status(evidence_id):
+    key = str(evidence_id or "")
+    if key in _EVIDENCE:
+        return "live"
+    tomb = _EVIDENCE_TOMBSTONES.get(key)
+    if isinstance(tomb, dict):
+        return str(tomb.get("reason") or "invalidated")
+    return "missing"
+
+
+def _note_evidence_miss(key):
+    if key in _NOTIFIED_MISSES:
+        return
+    tomb = _EVIDENCE_TOMBSTONES.get(key)
+    if isinstance(tomb, dict):
+        _NOTIFIED_MISSES.add(key)
+        reason = tomb.get("reason") or "invalidated"
+        by = tomb.get("invalidated_by")
+        detail = f" (upstream: {by})" if by else ""
+        print(
+            f"[evidence_store] '{key}' was {reason}{detail}; do not retry reading it with other evidence tools.",
+            file=sys.stderr,
+        )
+
+
 def get_evidence(evidence_id):
-    return _EVIDENCE.get(str(evidence_id))
+    key = str(evidence_id)
+    val = _EVIDENCE.get(key)
+    if val is None:
+        _note_evidence_miss(key)
+        return None
+    _EVIDENCE_READS.add(key)
+    return val
+
+
+def save_evidence(name, data, summary="", derived_from=None):
+    raw_name = _EVIDENCE_NAME_RE.sub("_", str(name or "").strip()).strip("_.")[:96]
+    if not raw_name:
+        raise ValueError("save_evidence requires a nonempty name")
+    eid = raw_name if raw_name.startswith("py:") else f"py:{raw_name}"
+    if derived_from is None:
+        lineage = sorted(k for k in _EVIDENCE_READS if k != eid)
+    else:
+        lineage = sorted({str(k).strip() for k in derived_from if str(k).strip() and str(k).strip() != eid})
+    is_text = isinstance(data, str)
+    serialized = data if is_text else json.dumps(data, ensure_ascii=False, default=str, separators=(",", ":"))
+    _EVIDENCE[eid] = serialized
+    _SAVED_EVIDENCE.append(
+        {
+            "evidence_id": eid,
+            "data": data,
+            "summary": str(summary or "")[:240],
+            "content_type": "text" if is_text else "json",
+            "derived_from": lineage,
+        }
+    )
+    return eid
 
 
 def _parse_json_candidate(text):
@@ -174,7 +252,7 @@ def _parse_json_candidate(text):
 
 
 def get_evidence_json(evidence_id):
-    raw = _EVIDENCE.get(str(evidence_id))
+    raw = get_evidence(evidence_id)
     if raw is None:
         return None
     if not isinstance(raw, str):
@@ -197,10 +275,15 @@ _exec_globals = {
     "get_secret": get_secret,
     "resolve_secrets": resolve_secrets,
     "list_evidence_ids": list_evidence_ids,
+    "evidence_status": evidence_status,
     "get_evidence": get_evidence,
     "get_evidence_json": get_evidence_json,
+    "save_evidence": save_evidence,
 }
 exec(compile(_USER_CODE, "<local_analysis>", "exec"), _exec_globals)
+if _SAVED_EVIDENCE and _SAVED_EVIDENCE_PATH:
+    with open(_SAVED_EVIDENCE_PATH, "w", encoding="utf-8") as _fh:
+        json.dump(_SAVED_EVIDENCE, _fh, ensure_ascii=False, default=str)
 """
 
 
@@ -372,7 +455,13 @@ def _run_local_python(
         if pkg_error:
             return f"Error: {pkg_error}"
 
-    secret_values = dict(scratchpad(state).get("values") or {})
+    pad = scratchpad(state)
+    secret_values = dict(pad.get("values") or {})
+    secret_tombstones = (
+        dict(pad.get("tombstones") or {})
+        if isinstance(pad.get("tombstones"), dict)
+        else {}
+    )
     evidence_outputs = state.get("_evidence_outputs")
     evidence_map = (
         {
@@ -383,17 +472,28 @@ def _run_local_python(
         if isinstance(evidence_outputs, dict)
         else {}
     )
-    stdin_payload = json.dumps(
-        {
-            "secrets": secret_values,
-            "evidence": evidence_map,
-            "shared_findings": shared_findings(state),
-            "code": code,
-        },
-        ensure_ascii=False,
+    raw_tombstones = state.get("_evidence_tombstones")
+    evidence_tombstones = (
+        {str(k): dict(v) for k, v in raw_tombstones.items() if isinstance(v, dict)}
+        if isinstance(raw_tombstones, dict)
+        else {}
     )
 
+    saved_evidence_ids: list[str] = []
     with tempfile.TemporaryDirectory(prefix="core_py_run_") as workdir:
+        saved_evidence_path = os.path.join(workdir, _PYTHON_SAVED_EVIDENCE_FILENAME)
+        stdin_payload = json.dumps(
+            {
+                "secrets": secret_values,
+                "secret_tombstones": secret_tombstones,
+                "evidence": evidence_map,
+                "evidence_tombstones": evidence_tombstones,
+                "shared_findings": shared_findings(state),
+                "code": code,
+                "saved_evidence_path": saved_evidence_path,
+            },
+            ensure_ascii=False,
+        )
         run_env = {
             "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
             "HOME": workdir,
@@ -432,6 +532,49 @@ def _run_local_python(
                 ensure_ascii=False,
             )
 
+        if proc.returncode == 0 and os.path.isfile(saved_evidence_path):
+            try:
+                with open(saved_evidence_path, encoding="utf-8") as fh:
+                    saved_items = json.load(fh)
+            except (OSError, ValueError):
+                saved_items = []
+            if isinstance(saved_items, list):
+                for entry in saved_items[:16]:
+                    if not isinstance(entry, dict):
+                        continue
+                    eid = str(entry.get("evidence_id") or "").strip()
+                    if not eid:
+                        continue
+                    data = entry.get("data")
+                    ctype = str(entry.get("content_type") or "json")
+                    if isinstance(data, str):
+                        safe_payload: object = scrub_output_secrets(
+                            data, state, prefix=f"python.evidence.{eid}"
+                        )
+                    else:
+                        safe_payload = redact_sensitive_tree(
+                            data, state, prefix=f"python.evidence.{eid}"
+                        )
+                    summary = scrub_output_secrets(
+                        str(entry.get("summary") or ""),
+                        state,
+                        prefix=f"python.evidence.{eid}.summary",
+                    )
+                    derived_from = entry.get("derived_from")
+                    stored = store_evidence(
+                        state,
+                        eid,
+                        safe_payload,
+                        source_tool="run_local_python",
+                        summary=summary or f"Derived Python artifact ({eid})",
+                        content_type=ctype,
+                        derived_from=derived_from
+                        if isinstance(derived_from, list)
+                        else None,
+                    )
+                    if stored and stored not in saved_evidence_ids:
+                        saved_evidence_ids.append(stored)
+
     raw_stdout = (proc.stdout or "")[: _PYTHON_OUTPUT_MAX_CHARS * 2]
     raw_stderr = (proc.stderr or "")[: _PYTHON_OUTPUT_MAX_CHARS * 2]
     safe_stdout = scrub_output_secrets(raw_stdout, state, prefix="python.stdout")
@@ -439,16 +582,16 @@ def _run_local_python(
 
     stdout_truncated = len(safe_stdout) > _PYTHON_OUTPUT_MAX_CHARS
     stderr_truncated = len(safe_stderr) > _PYTHON_OUTPUT_MAX_CHARS
-    result = {
+    result: dict[str, object] = {
         "ok": proc.returncode == 0,
         "returncode": proc.returncode,
         "stdout": safe_stdout[:_PYTHON_OUTPUT_MAX_CHARS],
         "stderr": safe_stderr[:_PYTHON_OUTPUT_MAX_CHARS],
         "stdout_truncated": stdout_truncated,
         "stderr_truncated": stderr_truncated,
-        "available_secret_keys": sorted(secret_values.keys()),
-        "available_evidence_ids": sorted(evidence_map.keys()),
     }
+    if saved_evidence_ids:
+        result["saved_evidence_ids"] = saved_evidence_ids
     return json.dumps(result, ensure_ascii=False)
 
 
@@ -471,7 +614,7 @@ def _process_cached_evidence(  # noqa: C901 - validates and processes bounded JS
 ) -> str:
     raw = state.get("_evidence_outputs", {}).get(evidence_id)
     if raw is None:
-        return "Error: unknown evidence_id; use an ID from an older-result excerpt."
+        return evidence_miss_message(state, evidence_id)
     ok, document = _extract_json_document(raw)
     if not ok:
         return "Error: cached evidence is not parseable JSON; use read_investigation_evidence or run_local_python."
@@ -734,7 +877,8 @@ class RunLocalPythonInput(BaseModel):
         description=(
             "Python 3 script to run locally in an isolated subprocess. Pre-defined helpers: "
             "list_secret_keys(), get_secret('{{secret:key}}'), resolve_secrets(val), "
-            "list_evidence_ids(), get_evidence(id), get_evidence_json(id), SHARED_FINDINGS. "
+            "list_evidence_ids(), evidence_status(id), get_evidence(id), get_evidence_json(id), "
+            "save_evidence(name, data, summary='', derived_from=None), SHARED_FINDINGS. "
             "Print only derived non-secret results (for example, equality booleans, JWT exp/iat/iss claims, "
             "decoded non-PII protobuf/JSON fields, or aggregations); stdout/stderr are automatically scrubbed."
         ),
@@ -761,7 +905,9 @@ class SharedFindingInput(BaseModel):
         max_length=80,
         description="Stable ID reused when updating this finding",
     )
-    status: Literal["supported", "inference", "conflict", "open", "unreviewed"]
+    status: Literal[
+        "supported", "inference", "conflict", "open", "unreviewed", "superseded"
+    ]
     finding: str = Field(
         min_length=1,
         max_length=300,
@@ -776,6 +922,16 @@ class SharedFindingInput(BaseModel):
         default_factory=list,
         max_length=6,
         description="Successful tool names supporting this item",
+    )
+    evidence_ids: list[Annotated[str, Field(max_length=120)]] = Field(
+        default_factory=list,
+        max_length=12,
+        description="Optional live evidence_id keys backing this finding for deterministic lineage.",
+    )
+    supersedes: list[Annotated[str, Field(max_length=80)]] = Field(
+        default_factory=list,
+        max_length=8,
+        description="Optional older finding IDs that this finding replaces or corrects.",
     )
     sources: list[Annotated[str, Field(max_length=180)]] = Field(
         default_factory=list,
@@ -1251,7 +1407,10 @@ def create_investigation_tools() -> list[ToolDef]:  # noqa: C901 - builds relate
                 "decode non-sensitive JWT claims (exp/iat/iss/aud), decode base64/protobuf payloads, "
                 "or aggregate large cached evidence. Pre-defined helpers: list_secret_keys(), "
                 "get_secret('{{secret:key}}'), resolve_secrets(val), list_evidence_ids(), "
-                "get_evidence(id), get_evidence_json(id), SHARED_FINDINGS. Optional `packages` installs "
+                "evidence_status(id), get_evidence(id), get_evidence_json(id), "
+                "save_evidence(name, data, summary='', derived_from=None), SHARED_FINDINGS. "
+                "Use save_evidence() to persist reusable computed datasets/tables under a clean py:<name> key "
+                "with automatic derived_from lineage. Optional `packages` installs "
                 "PyPI dependencies into an isolated cache before running. Stdout/stderr are automatically "
                 "scrubbed of raw secrets before returning."
             ),

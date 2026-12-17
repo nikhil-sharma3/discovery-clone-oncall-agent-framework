@@ -232,6 +232,64 @@ class FollowupContextTests(unittest.TestCase):
         clock[0] = 11
         self.assertIsNone(notes.get(("channel", "thread", "3")))
 
+    def test_thread_shared_findings_marks_superseded_and_evicts_oldest_superseded_first(
+        self,
+    ):
+        sup_old = {
+            "id": "sup-old",
+            "status": "supported",
+            "finding": "Oldest baseline",
+            "updated_at": "2026-12-01T00:00:00+00:00",
+        }
+        sup_new = {
+            "id": "sup-new",
+            "status": "supported",
+            "finding": "Newer baseline",
+            "updated_at": "2026-12-10T00:00:00+00:00",
+        }
+        actives = [
+            {
+                "id": f"active-{i}",
+                "status": "supported",
+                "finding": f"Active finding {i}",
+                "updated_at": f"2026-12-05T00:00:{i:02d}+00:00",
+            }
+            for i in range(30)
+        ]
+        replacement = {
+            "id": "active-replacement",
+            "status": "supported",
+            "finding": "Corrected all-type finding",
+            "supersedes": ["sup-old", "sup-new"],
+            "updated_at": "2026-12-16T00:00:00+00:00",
+        }
+        history = [
+            {
+                "role": "assistant",
+                "content": "turn 1",
+                "investigation_context": {
+                    **context_note(),
+                    "shared_findings": [sup_old, sup_new, *actives[:30]],
+                },
+            },
+            {
+                "role": "assistant",
+                "content": "turn 2",
+                "investigation_context": {
+                    **context_note(),
+                    "shared_findings": [replacement],
+                },
+            },
+        ]
+        merged = {item["id"]: item for item in thread_shared_findings(history)}
+        self.assertEqual(len(merged), 32)
+        self.assertNotIn("sup-old", merged)
+        self.assertIn("sup-new", merged)
+        self.assertEqual(merged["sup-new"]["status"], "superseded")
+        self.assertEqual(merged["sup-new"]["superseded_by"], "active-replacement")
+        self.assertIn("active-0", merged)
+        self.assertIn("active-replacement", merged)
+
 
 class SlackFollowupContextTests(unittest.IsolatedAsyncioTestCase):
     async def test_slack_threads_reuse_only_their_posted_message_notes(self):

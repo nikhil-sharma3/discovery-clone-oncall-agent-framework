@@ -5,9 +5,14 @@ from pydantic import BaseModel
 
 from src.agents.tools.secret_scratchpad import (
     clear_scratchpad,
+    decrypt_clipboard,
+    encrypt_clipboard,
+    invalidate_secret,
+    reconcile_secret_clipboard,
     redact_known_secrets,
     redact_sensitive_tree,
     resolve_secret_refs,
+    secret_tombstone,
     store_secret,
 )
 from src.agents.tools.tool_def import ToolDef
@@ -186,6 +191,65 @@ class SecretScratchpadTests(unittest.TestCase):
         ):
             self.assertIsNotNone(_validate_url(blocked_url))
             self.assertFalse(_curl_url_allowed(blocked_url))
+
+    def test_reconcile_sweeps_unreferenced_secrets_with_tombstones_and_fail_fast(self):
+        state = {}
+        live_ref = store_secret(state, "curl.live_token", "LiveSecret123")
+        orphan_ref = store_secret(state, "curl.orphan_token", "OrphanSecret456")
+        evicted_ref = store_secret(state, "curl.evicted_token", "EvictedSecret789")
+
+        state["_evidence_outputs"] = {
+            "ev-live": f"token={live_ref}",
+            "ev-evicted": f"token={evicted_ref}",
+        }
+        stats = reconcile_secret_clipboard(
+            state,
+            live_roots=[{"entries": {"ev-live": {"payload": f"token={live_ref}"}}}],
+            include_evidence_outputs=False,
+        )
+        self.assertEqual(stats, {"swept": 2, "kept": 1})
+        self.assertEqual(resolve_secret_refs(live_ref, state), "LiveSecret123")
+        self.assertEqual(
+            secret_tombstone(state, "curl.orphan_token")["reason"], "swept"
+        )
+        self.assertEqual(
+            secret_tombstone(state, "curl.evicted_token")["reason"], "swept"
+        )
+
+        for ref in (orphan_ref, evicted_ref):
+            with self.assertRaises(ValueError) as ctx:
+                resolve_secret_refs(ref, state)
+            self.assertIn("swept", str(ctx.exception))
+            self.assertIn("Do not retry", str(ctx.exception))
+
+    def test_encrypt_decrypt_clipboard_preserves_tombstones_and_restore_clears_tombstone(
+        self,
+    ):
+        state = {}
+        live_ref = store_secret(state, "auth.live", "LiveTokenABC")
+        dead_ref = store_secret(state, "auth.dead", "DeadTokenXYZ")
+        self.assertTrue(invalidate_secret(state, "auth.dead", reason="invalidated"))
+
+        blob = encrypt_clipboard(state, key="unit-test-key", aad="conv-42")
+        self.assertIsNotNone(blob)
+
+        restored = {}
+        self.assertTrue(
+            decrypt_clipboard(blob, restored, key="unit-test-key", aad="conv-42")
+        )
+        self.assertEqual(resolve_secret_refs(live_ref, restored), "LiveTokenABC")
+        self.assertEqual(
+            secret_tombstone(restored, "auth.dead")["reason"], "invalidated"
+        )
+        with self.assertRaises(ValueError) as ctx:
+            resolve_secret_refs(dead_ref, restored)
+        self.assertIn("invalidated", str(ctx.exception))
+        self.assertIn("Do not retry", str(ctx.exception))
+
+        # Re-storing a tombstoned key clears its tombstone
+        store_secret(restored, "auth.dead", "FreshToken999")
+        self.assertIsNone(secret_tombstone(restored, "auth.dead"))
+        self.assertEqual(resolve_secret_refs(dead_ref, restored), "FreshToken999")
 
 
 if __name__ == "__main__":

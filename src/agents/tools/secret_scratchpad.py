@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import re
+from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import quote, quote_plus, unquote_plus, urlsplit, urlunsplit
 
@@ -20,6 +21,7 @@ _SECRET_REF = re.compile(r"\{\{secret:([A-Za-z0-9_.-]+)(\|(url|path))?\}\}")
 _MAX_SECRET_VALUES = 2_048
 _MAX_SECRET_VALUE_CHARS = 65_536
 _MAX_SECRET_TOTAL_CHARS = 2_097_152
+_MAX_SECRET_TOMBSTONES = 512
 _MIN_REDACT_CHARS = 4
 _UNAVAILABLE_REF = "{{secret:unavailable}}"
 _NON_SECRET_LITERAL_VALUES = frozenset(
@@ -200,7 +202,123 @@ def _effective_state(state: dict[str, Any] | None) -> dict[str, Any] | None:
 
 
 def scratchpad(state: dict[str, Any]) -> dict[str, Any]:
-    return state.setdefault(_STATE_KEY, {"values": {}, "user_urls": set()})
+    pad = state.setdefault(
+        _STATE_KEY, {"values": {}, "user_urls": set(), "tombstones": {}}
+    )
+    if "tombstones" not in pad or not isinstance(pad.get("tombstones"), dict):
+        pad["tombstones"] = {}
+    return pad
+
+
+def _record_secret_tombstone(
+    state: dict[str, Any],
+    key: str,
+    *,
+    reason: str,
+) -> None:
+    if not key:
+        return
+    pad = scratchpad(state)
+    tombstones = pad["tombstones"]
+    tombstones.pop(key, None)
+    tombstones[key] = {
+        "reason": str(reason or "invalidated")[:32],
+        "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+    while len(tombstones) > _MAX_SECRET_TOMBSTONES:
+        tombstones.pop(next(iter(tombstones)))
+
+
+def secret_tombstone(state: dict[str, Any] | None, key: str) -> dict[str, Any] | None:
+    if not isinstance(state, dict) or not key:
+        return None
+    pad = state.get(_STATE_KEY)
+    if not isinstance(pad, dict):
+        return None
+    tombstones = pad.get("tombstones")
+    if not isinstance(tombstones, dict):
+        return None
+    entry = tombstones.get(key)
+    return dict(entry) if isinstance(entry, dict) else None
+
+
+def invalidate_secret(
+    state: dict[str, Any],
+    key: str,
+    *,
+    reason: str = "invalidated",
+) -> bool:
+    """Remove a secret from the clipboard and record a deterministic tombstone."""
+    if not key:
+        return False
+    pad = scratchpad(state)
+    values = pad.setdefault("values", {})
+    existed = key in values
+    values.pop(key, None)
+    _record_secret_tombstone(state, key, reason=reason)
+    if existed:
+        pad["_version"] = pad.get("_version", 0) + 1
+    return existed
+
+
+def _collect_secret_refs(value: Any, found: set[str]) -> None:
+    if isinstance(value, str):
+        if "{{secret:" in value:
+            for match in _SECRET_REF.finditer(value):
+                found.add(match.group(1))
+        return
+    if isinstance(value, dict):
+        for k, v in value.items():
+            if isinstance(k, str) and "{{secret:" in k:
+                for match in _SECRET_REF.finditer(k):
+                    found.add(match.group(1))
+            _collect_secret_refs(v, found)
+        return
+    if isinstance(value, (list, tuple, set)):
+        for item in value:
+            _collect_secret_refs(item, found)
+
+
+def reconcile_secret_clipboard(
+    state: dict[str, Any],
+    *,
+    live_roots: list[Any] | tuple[Any, ...] | None = None,
+    sweep_unreferenced: bool = True,
+    include_evidence_outputs: bool = True,
+) -> dict[str, int]:
+    """Deterministically mark-and-sweep unreferenced secrets and record tombstones.
+
+    Scans surviving live_roots (messages/query/response/investigation_context),
+    surviving evidence_store outputs, shared_findings, user_urls, and curl_commands.
+    Swept keys are recorded in tombstones (never mutating historical text).
+    """
+    pad = state.get(_STATE_KEY)
+    if not isinstance(pad, dict):
+        return {"swept": 0, "kept": 0}
+    values = pad.get("values")
+    if not isinstance(values, dict) or not values:
+        return {"swept": 0, "kept": 0}
+    if not sweep_unreferenced:
+        return {"swept": 0, "kept": len(values)}
+
+    referenced: set[str] = set()
+    if live_roots:
+        _collect_secret_refs(live_roots, referenced)
+    if include_evidence_outputs:
+        _collect_secret_refs(state.get("_evidence_outputs"), referenced)
+    _collect_secret_refs(state.get("_shared_findings"), referenced)
+    _collect_secret_refs(state.get("_user_curl_commands"), referenced)
+    _collect_secret_refs(pad.get("user_urls"), referenced)
+
+    swept = 0
+    for key in list(values.keys()):
+        if key not in referenced:
+            values.pop(key, None)
+            _record_secret_tombstone(state, key, reason="swept")
+            swept += 1
+    if swept:
+        pad["_version"] = pad.get("_version", 0) + 1
+    return {"swept": swept, "kept": len(values)}
 
 
 def _known_secrets_matcher(
@@ -268,6 +386,7 @@ def store_secret(state: dict[str, Any], key: str, value: Any) -> str:
         return _UNAVAILABLE_REF
     values[key] = text
     pad = scratchpad(state)
+    pad["tombstones"].pop(key, None)
     pad["_version"] = pad.get("_version", 0) + 1
     return f"{{{{secret:{key}}}}}"
 
@@ -286,6 +405,13 @@ def resolve_secret_refs(value: Any, state: dict[str, Any] | None = None) -> Any:
                     "Secret value was not stored because it exceeded the request scratchpad limit."
                 )
             if key not in values:
+                tomb = secret_tombstone(target_state, key)
+                if tomb is not None:
+                    reason = tomb.get("reason") or "invalidated"
+                    raise ValueError(
+                        f"Secret '{key}' was {reason} from the clipboard. "
+                        "Do not retry with this placeholder."
+                    )
                 raise ValueError(f"Unknown local secret reference: {key}")
             if match.group(3) == "url":
                 return quote_plus(values[key], safe="")
@@ -664,12 +790,21 @@ def encrypt_clipboard(
     curl_commands = state.get("_user_curl_commands")
     values = data.get("values", {}) if isinstance(data, dict) else {}
     user_urls = data.get("user_urls", set()) if isinstance(data, dict) else set()
+    tombstones = (
+        {
+            str(k): dict(v)
+            for k, v in (data.get("tombstones") or {}).items()
+            if isinstance(k, str) and isinstance(v, dict)
+        }
+        if isinstance(data, dict)
+        else {}
+    )
     commands = (
         [str(cmd) for cmd in curl_commands if isinstance(cmd, str) and cmd.strip()]
         if isinstance(curl_commands, list)
         else []
     )
-    if not values and not user_urls and not commands:
+    if not values and not user_urls and not commands and not tombstones:
         return None
     derived_key = _derive_clipboard_key(key)
     if derived_key is None:
@@ -685,13 +820,16 @@ def encrypt_clipboard(
             "cryptography package is required for SECRET_CLIPBOARD_KEY encryption."
         ) from exc
 
+    payload_dict: dict[str, Any] = {
+        "version": 2,
+        "values": {str(k): str(v) for k, v in values.items()},
+        "user_urls": sorted(str(u) for u in user_urls),
+        "curl_commands": commands,
+    }
+    if tombstones:
+        payload_dict["tombstones"] = tombstones
     payload = json.dumps(
-        {
-            "version": 1,
-            "values": {str(k): str(v) for k, v in values.items()},
-            "user_urls": sorted(str(u) for u in user_urls),
-            "curl_commands": commands,
-        },
+        payload_dict,
         ensure_ascii=False,
         separators=(",", ":"),
     ).encode("utf-8")
@@ -747,6 +885,17 @@ def decrypt_clipboard(
 
     pad = scratchpad(state)
     pad_values = pad.setdefault("values", {})
+    pad_tombstones = pad.setdefault("tombstones", {})
+    stored_tombstones = parsed.get("tombstones")
+    if isinstance(stored_tombstones, dict):
+        for k, v in stored_tombstones.items():
+            if (
+                isinstance(k, str)
+                and isinstance(v, dict)
+                and k not in pad_values
+                and k not in pad_tombstones
+            ):
+                pad_tombstones[k] = dict(v)
     stored_values = parsed.get("values")
     if isinstance(stored_values, dict):
         for k, v in stored_values.items():
@@ -757,6 +906,7 @@ def decrypt_clipboard(
                 and k not in pad_values
             ):
                 pad_values[k] = v
+                pad_tombstones.pop(k, None)
                 pad["_version"] = pad.get("_version", 0) + 1
     stored_urls = parsed.get("user_urls")
     if isinstance(stored_urls, list):
@@ -784,3 +934,6 @@ def clear_scratchpad(state: dict[str, Any]) -> None:
         urls = data.get("user_urls")
         if hasattr(urls, "clear"):
             urls.clear()
+        tombstones = data.get("tombstones")
+        if hasattr(tombstones, "clear"):
+            tombstones.clear()

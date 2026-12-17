@@ -16,6 +16,8 @@ from src.db.models import PlaygroundConversationRecord
 _MAX_SEARCH_CHARS = 200
 _DEFAULT_PAGE_SIZE = 20
 _MAX_PAGE_SIZE = 100
+_MAX_LOCAL_STORES = 200
+_UNSET: Any = object()
 
 
 def _collapse_whitespace(value: str, limit: int) -> str:
@@ -88,20 +90,54 @@ class PlaygroundConversations:
         self._ttl_seconds = max(60, int(ttl_seconds))
         self._local: dict[str, tuple[float, list[dict]]] = {}
         self._local_timestamps: dict[str, tuple[datetime, datetime]] = {}
+        self._local_stores: dict[str, tuple[float, str | None, str | None]] = {}
         self._lock = threading.Lock()
         self._last_cleanup = 0.0
 
-    def save(self, conversation_id: str, messages: list[dict]) -> None:
+    def save(
+        self,
+        conversation_id: str,
+        messages: Any = _UNSET,
+        *,
+        secret_clipboard_blob: Any = _UNSET,
+        evidence_store_blob: Any = _UNSET,
+    ) -> None:
+        """Atomically persist messages, secret_clipboard_blob, and evidence_store_blob in one transaction."""
         key = UUID(conversation_id)
+        key_str = str(key)
         now = datetime.now(timezone.utc)
         expires_at = now + timedelta(seconds=self._ttl_seconds)
-        if self._session_factory is None:
+
+        # Always keep bounded local store cache updated for in-memory mode / DB fallback.
+        if secret_clipboard_blob is not _UNSET or evidence_store_blob is not _UNSET:
             with self._lock:
-                key_str = str(key)
-                existing_ts = self._local_timestamps.get(key_str)
-                created_at = existing_ts[0] if existing_ts else now
-                self._local[key_str] = (expires_at.timestamp(), messages)
-                self._local_timestamps[key_str] = (created_at, now)
+                _prev_exp, prev_clip, prev_ev = self._local_stores.get(
+                    key_str, (0.0, None, None)
+                )
+                next_clip = (
+                    prev_clip
+                    if secret_clipboard_blob is _UNSET
+                    else secret_clipboard_blob
+                )
+                next_ev = (
+                    prev_ev if evidence_store_blob is _UNSET else evidence_store_blob
+                )
+                self._local_stores.pop(key_str, None)
+                self._local_stores[key_str] = (
+                    expires_at.timestamp(),
+                    next_clip,
+                    next_ev,
+                )
+                while len(self._local_stores) > _MAX_LOCAL_STORES:
+                    self._local_stores.pop(next(iter(self._local_stores)))
+
+        if self._session_factory is None:
+            if messages is not _UNSET:
+                with self._lock:
+                    existing_ts = self._local_timestamps.get(key_str)
+                    created_at = existing_ts[0] if existing_ts else now
+                    self._local[key_str] = (expires_at.timestamp(), messages)
+                    self._local_timestamps[key_str] = (created_at, now)
             self.cleanup_expired()
             return
 
@@ -111,12 +147,25 @@ class PlaygroundConversations:
             if record is None:
                 record = PlaygroundConversationRecord(
                     conversation_id=key,
-                    messages=messages,
+                    messages=[] if messages is _UNSET else messages,
+                    secret_clipboard_blob=(
+                        None
+                        if secret_clipboard_blob is _UNSET
+                        else secret_clipboard_blob
+                    ),
+                    evidence_store_blob=(
+                        None if evidence_store_blob is _UNSET else evidence_store_blob
+                    ),
                     expires_at=expires_at,
                 )
                 session.add(record)
             else:
-                record.messages = messages
+                if messages is not _UNSET:
+                    record.messages = messages
+                if secret_clipboard_blob is not _UNSET:
+                    record.secret_clipboard_blob = secret_clipboard_blob
+                if evidence_store_blob is not _UNSET:
+                    record.evidence_store_blob = evidence_store_blob
                 record.updated_at = now
                 record.expires_at = expires_at
             session.commit()
@@ -126,6 +175,37 @@ class PlaygroundConversations:
         finally:
             session.close()
         self.cleanup_expired()
+
+    def load_stores(self, conversation_id: str | None) -> tuple[str | None, str | None]:
+        """Load (secret_clipboard_blob, evidence_store_blob) in a single query."""
+        if not conversation_id:
+            return None, None
+        key = UUID(str(conversation_id))
+        key_str = str(key)
+        if self._session_factory is not None:
+            session = self._session_factory()
+            try:
+                row = session.execute(
+                    select(
+                        PlaygroundConversationRecord.secret_clipboard_blob,
+                        PlaygroundConversationRecord.evidence_store_blob,
+                    ).where(PlaygroundConversationRecord.conversation_id == key)
+                ).one_or_none()
+                if row is not None:
+                    clip = row[0] if isinstance(row[0], str) and row[0] else None
+                    ev = row[1] if isinstance(row[1], str) and row[1] else None
+                    if clip is not None or ev is not None:
+                        return clip, ev
+            finally:
+                session.close()
+        with self._lock:
+            entry = self._local_stores.get(key_str)
+            if entry is None:
+                return None, None
+            if entry[0] <= time.time():
+                self._local_stores.pop(key_str, None)
+                return None, None
+            return entry[1], entry[2]
 
     def load(self, conversation_id: str) -> list[dict] | None:
         key = UUID(conversation_id)

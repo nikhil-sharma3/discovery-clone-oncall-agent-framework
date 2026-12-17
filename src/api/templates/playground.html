@@ -247,8 +247,14 @@
           box-shadow 0.15s;
       }
       select {
+        appearance: none;
+        -webkit-appearance: none;
         height: 44px;
-        padding: 0 12px;
+        padding: 0 34px 0 12px;
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%2345534c' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 4.5L6 8L9.5 4.5'/%3E%3C/svg%3E");
+        background-repeat: no-repeat;
+        background-position: right 12px center;
+        cursor: pointer;
       }
       textarea {
         min-height: 176px;
@@ -1425,7 +1431,9 @@
       let pendingJob = null;
       try {
         const saved = JSON.parse(sessionStorage.getItem(pendingKey()) || "null");
-        if (saved && /^[0-9a-f-]{36}$/i.test(saved.id) && typeof saved.question === "string") pendingJob = saved;
+        if (saved && /^[0-9a-f-]{36}$/i.test(saved.id) && typeof saved.question === "string" && saved.question.trim()) {
+          pendingJob = saved;
+        }
       } catch (_error) { /* Polling still works without browser storage. */ }
       function savePending(value) {
         pendingJob = value;
@@ -1678,14 +1686,22 @@
       });
 
       function updateThreadHint() {
+        const hasPendingJob = Boolean(pendingJob);
         threadHint.textContent = threadHistory.length
           ? `Conversation ${conversationId.slice(0, 8)} · ${threadHistory.length} messages · compact context sent with follow-ups`
           : "New thread · no prior messages";
         shareButton.hidden = threadHistory.length === 0;
-        submitButton.querySelector("span").textContent = pendingJob ? "Resume investigation" : threadHistory.length ? "Send follow-up" : "Run query";
-        questionField.placeholder = threadHistory.length
-          ? "Reply, for example: production SGP, or add another detail…"
-          : "Describe the symptom, service, and any useful trace or request ID…";
+        questionField.required = !hasPendingJob;
+        questionField.disabled = submitButton.disabled || hasPendingJob;
+        teamField.disabled = submitButton.disabled || hasPendingJob;
+        if (!submitButton.disabled) {
+          submitButton.querySelector("span").textContent = hasPendingJob ? "Resume investigation" : threadHistory.length ? "Send follow-up" : "Run query";
+        }
+        questionField.placeholder = hasPendingJob
+          ? "Click Resume investigation to reconnect to the running query…"
+          : threadHistory.length
+            ? "Reply, for example: production SGP, or add another detail…"
+            : "Describe the symptom, service, and any useful trace or request ID…";
       }
 
       function saveThread() {
@@ -2523,10 +2539,8 @@
         } finally {
           submitButton.disabled = false;
           newThreadButton.disabled = false;
-          questionField.disabled = Boolean(pendingJob);
-          teamField.disabled = Boolean(pendingJob);
           updateThreadHint();
-          questionField.focus();
+          if (!pendingJob) questionField.focus();
         }
       }
 
@@ -2615,6 +2629,7 @@
       async function loadConversationById(targetId) {
         submitButton.disabled = true;
         newThreadButton.disabled = true;
+        questionField.disabled = true;
         teamField.disabled = true;
         setStatus("Loading conversation", "loading");
         try {
@@ -2674,10 +2689,11 @@
           if (params.get("tab") === "saved") {
             switchTab("saved");
           }
-          if (pendingJob) window.setTimeout(() => runQuery(), 0);
+          if (pendingJob) window.setTimeout(() => { if (pendingJob) runQuery(); }, 0);
           return;
         }
         await loadConversationById(routedConversationId);
+        if (pendingJob) window.setTimeout(() => { if (pendingJob) runQuery(); }, 0);
       }
 
       loadSharedConversation();

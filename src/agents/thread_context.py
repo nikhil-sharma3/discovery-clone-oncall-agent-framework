@@ -9,7 +9,13 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from src.agents.shared_findings import shared_findings
+from src.agents.shared_findings import (
+    MAX_SHARED_FINDINGS,
+    apply_supersedes_links,
+    finding_eviction_priority,
+    reconcile_shared_findings,
+    shared_findings,
+)
 
 
 class FollowupNote(BaseModel):
@@ -64,6 +70,24 @@ def _dedupe_source_revisions(revisions: list[dict]) -> list[dict]:
     return deduped
 
 
+def _trim_shared_findings(
+    findings: list[dict], limit: int = MAX_SHARED_FINDINGS
+) -> list[dict]:
+    if len(findings) <= limit:
+        return findings
+    # Evict stubs -> oldest superseded -> oldest active, preserving chronological order of survivors.
+    indexed = list(enumerate(findings))
+    drop_count = len(findings) - limit
+    to_drop = {
+        idx
+        for idx, _item in sorted(
+            indexed,
+            key=lambda pair: (finding_eviction_priority(pair[1]), pair[0]),
+        )[:drop_count]
+    }
+    return [item for idx, item in indexed if idx not in to_drop]
+
+
 def _prune_shared_findings(findings: list[dict]) -> list[dict]:
     by_id: dict[str, dict] = {}
     order: list[str] = []
@@ -79,8 +103,9 @@ def _prune_shared_findings(findings: list[dict]) -> list[dict]:
         key = fid or json.dumps(item, sort_keys=True, default=str)
         if key not in by_id:
             order.append(key)
-        by_id[key] = item
-    return [by_id[k] for k in order]
+        by_id[key] = dict(item)
+    apply_supersedes_links(by_id)
+    return _trim_shared_findings([by_id[k] for k in order], MAX_SHARED_FINDINGS)
 
 
 def validated_note(value: Any) -> dict[str, Any]:
@@ -165,8 +190,9 @@ def thread_shared_findings(history: list[dict]) -> list[dict]:
             if key not in merged_by_id:
                 order.append(key)
             merged_by_id[key] = item
+    apply_supersedes_links(merged_by_id)
     merged = [merged_by_id[k] for k in order]
-    return merged[-32:]
+    return _trim_shared_findings(merged, MAX_SHARED_FINDINGS)
 
 
 def investigation_note(ctx):
@@ -174,6 +200,7 @@ def investigation_note(ctx):
     for agent, ledger in ctx.request_state.get("_investigations", {}).items():
         for check in ledger.get("checks", []):
             checks.append({"agent": agent, **check})
+    reconcile_shared_findings(ctx.request_state, drop_transient_delegations=True)
     findings = shared_findings(ctx.request_state)
     if not checks and not findings:
         return None

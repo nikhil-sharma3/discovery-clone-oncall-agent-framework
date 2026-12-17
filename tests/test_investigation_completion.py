@@ -322,7 +322,7 @@ class CompactionTests(unittest.TestCase):
     def test_old_payloads_compact_but_calls_recent_results_and_full_cache_survive(self):
         run = AgentRunContext()
         items = []
-        for index in range(12):
+        for index in range(18):
             items.extend(
                 [
                     {
@@ -420,6 +420,100 @@ class CompactionTests(unittest.TestCase):
                 ),
             )
             self.assertIs(compact_model_input(data), data.model_data)
+
+    def test_moderate_inline_outputs_do_not_bust_prompt_cache_below_high_water(self):
+        run = AgentRunContext()
+        items = []
+        # 10 outputs * ~16K chars = ~160K chars (< 240K high-water mark) -> stays cache-stable
+        for index in range(10):
+            items.extend(
+                [
+                    {
+                        "type": "function_call",
+                        "name": "read",
+                        "call_id": str(index),
+                        "arguments": "{}",
+                    },
+                    {
+                        "type": "function_call_output",
+                        "call_id": str(index),
+                        "output": "x" * 16_000,
+                    },
+                ]
+            )
+        data = SimpleNamespace(
+            context=run,
+            agent=SimpleNamespace(
+                tools=[SimpleNamespace(name="read_investigation_evidence")]
+            ),
+            model_data=ModelInputData(input=items, instructions="stable"),
+        )
+        self.assertIs(compact_model_input(data), data.model_data)
+
+    def test_evidence_store_lineage_tombstones_and_run_local_python_save_evidence(self):
+        from src.agents.investigation import _process_cached_evidence, _run_local_python
+        from src.llm.evidence_compaction import (
+            export_evidence_store,
+            hydrate_evidence_store,
+            invalidate_evidence,
+            store_evidence,
+        )
+
+        state: dict[str, Any] = {}
+        store_evidence(
+            state, "metric-nov", {"vals": [10, 20, 30]}, source_tool="promql"
+        )
+        store_evidence(state, "metric-unused", {"vals": [999]}, source_tool="promql")
+        invalidate_evidence(state, "metric-evicted", reason="evicted")
+
+        py_res = json.loads(
+            _run_local_python(
+                state,
+                """
+assert evidence_status("metric-nov") == "live"
+assert evidence_status("metric-evicted") == "evicted"
+assert get_evidence_json("metric-evicted") is None
+d = get_evidence_json("metric-nov")
+eid = save_evidence("nov_mean", {"avg": sum(d["vals"]) / len(d["vals"])}, summary="Nov mean")
+print("saved", eid)
+""",
+            )
+        )
+        self.assertTrue(py_res["ok"])
+        self.assertNotIn("available_evidence_ids", py_res)
+        self.assertNotIn("available_secret_keys", py_res)
+        self.assertEqual(py_res["saved_evidence_ids"], ["py:nov_mean"])
+        self.assertIn("was evicted", py_res["stderr"])
+        self.assertEqual(
+            state["_evidence_meta"]["py:nov_mean"]["derived_from"], ["metric-nov"]
+        )
+
+        # Changed upstream overwrite transitively invalidates derived artifact
+        store_evidence(state, "metric-nov", {"vals": [100, 200]}, source_tool="promql")
+        self.assertNotIn("py:nov_mean", state["_evidence_outputs"])
+        miss = _process_cached_evidence(state, "py:nov_mean", "", [], [], 10)
+        self.assertIn("invalidated", miss)
+        self.assertIn("metric-nov", miss)
+        self.assertIn("Do not retry", miss)
+
+        # Export/hydrate preserves tombstones and does NOT invalidate derived results on upstream eviction
+        store_evidence(
+            state,
+            "py:kept_summary",
+            {"ok": True},
+            source_tool="run_local_python",
+            derived_from=["metric-unused"],
+        )
+        snap = export_evidence_store(state, max_entries=2, max_total_chars=10_000)
+        assert snap is not None
+        self.assertEqual(snap["version"], 2)
+        self.assertEqual(snap["tombstones"]["metric-nov"]["reason"], "evicted")
+        rehydrated: dict[str, Any] = {}
+        hydrate_evidence_store(rehydrated, snap)
+        self.assertIn("py:kept_summary", rehydrated["_evidence_outputs"])
+        evicted_msg = evidence_slice(rehydrated, "metric-nov")
+        self.assertIn("evicted", evicted_msg)
+        self.assertIn("Do not retry", evicted_msg)
 
 
 class WorkflowTests(unittest.TestCase):
@@ -886,6 +980,61 @@ class SharedFindingsTests(unittest.TestCase):
             self.assertIn("historical", visible)
         finally:
             current_request_context.reset(token)
+
+    def test_shared_findings_reconcile_prunes_dead_evidence_and_evicts_oldest_superseded_first(
+        self,
+    ):
+        from src.agents.shared_findings import (
+            reconcile_shared_findings,
+            shared_findings,
+            upsert_shared_findings,
+        )
+        from src.llm.evidence_compaction import invalidate_evidence, store_evidence
+
+        state: dict[str, Any] = {}
+        store_evidence(state, "metric-live", {"v": 1}, source_tool="promql")
+        invalidate_evidence(state, "metric-dead", reason="invalidated")
+
+        upsert_shared_findings(
+            state,
+            [
+                {
+                    "id": "f-old",
+                    "status": "supported",
+                    "finding": "Widget-only",
+                    "evidence_ids": ["metric-dead"],
+                },
+                {
+                    "id": "delegation-coralogix-abc",
+                    "status": "open",
+                    "finding": "transient stub",
+                },
+            ],
+            updated_by="coralogix",
+        )
+        upsert_shared_findings(
+            state,
+            [
+                {
+                    "id": "f-new",
+                    "status": "supported",
+                    "finding": "All-type",
+                    "supersedes": ["f-old"],
+                    "evidence_ids": ["metric-live"],
+                }
+            ],
+            updated_by="coralogix",
+        )
+        stats = reconcile_shared_findings(state, drop_transient_delegations=True)
+        self.assertEqual(stats["dropped_stubs"], 1)
+        self.assertEqual(stats["pruned_evidence_refs"], 1)
+        self.assertEqual(stats["invalidated_findings"], 1)
+        by_id = {f["id"]: f for f in shared_findings(state)}
+        self.assertNotIn("delegation-coralogix-abc", by_id)
+        self.assertEqual(by_id["f-old"]["status"], "superseded")
+        self.assertEqual(by_id["f-old"]["superseded_by"], "f-new")
+        self.assertTrue(by_id["f-old"]["evidence_invalidated"])
+        self.assertEqual(by_id["f-new"]["evidence_ids"], ["metric-live"])
 
 
 class BudgetTests(unittest.TestCase):

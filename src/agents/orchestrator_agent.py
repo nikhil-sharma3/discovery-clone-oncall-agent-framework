@@ -30,6 +30,7 @@ from src.agents.tools.secret_scratchpad import (
     clear_scratchpad,
     decrypt_clipboard,
     encrypt_clipboard,
+    reconcile_secret_clipboard,
     redact_sensitive_tree,
     redact_text_secrets,
     resolve_known_secret_refs,
@@ -440,10 +441,11 @@ class OrchestratorAgent:
                     safe_prior_evidence = {
                         k: v for k, v in parsed_evidence.items() if k != "_tokenized"
                     }
+                    raw_entries = safe_prior_evidence.get("entries")
+                    if not isinstance(raw_entries, dict):
+                        raw_entries = safe_prior_evidence.get("outputs")
                     ctx.request_state["_pre_tokenized_evidence_ids"] = set(
-                        (safe_prior_evidence.get("outputs") or {}).keys()
-                        if isinstance(safe_prior_evidence.get("outputs"), dict)
-                        else ()
+                        raw_entries.keys() if isinstance(raw_entries, dict) else ()
                     )
                 else:
                     safe_prior_evidence = redact_sensitive_tree(
@@ -456,10 +458,13 @@ class OrchestratorAgent:
                     conversation_id,
                     exc_info=True,
                 )
+        query_result: QueryResult | None = None
         try:
-            return self._run_investigation(
+            result = self._run_investigation(
                 ctx, user_statements, prior_findings, attachment_entries
             )
+            query_result = result
+            return result
         finally:
             evidence_snapshot = None
             if on_evidence_store is not None:
@@ -469,17 +474,26 @@ class OrchestratorAgent:
                         pre_tokenized = ctx.request_state.get(
                             "_pre_tokenized_evidence_ids"
                         )
+                        entries_key = (
+                            "entries"
+                            if isinstance(raw_snapshot.get("entries"), dict)
+                            else (
+                                "outputs"
+                                if isinstance(raw_snapshot.get("outputs"), dict)
+                                else None
+                            )
+                        )
                         if (
                             isinstance(pre_tokenized, set)
                             and pre_tokenized
-                            and isinstance(raw_snapshot.get("outputs"), dict)
+                            and entries_key is not None
                         ):
-                            outputs = {}
-                            for eid, payload in raw_snapshot["outputs"].items():
+                            entries = {}
+                            for eid, payload in raw_snapshot[entries_key].items():
                                 if eid in pre_tokenized:
-                                    outputs[eid] = payload
+                                    entries[eid] = payload
                                 else:
-                                    outputs[eid] = redact_sensitive_tree(
+                                    entries[eid] = redact_sensitive_tree(
                                         payload,
                                         ctx.request_state,
                                         prefix=f"evidence.{eid}",
@@ -487,10 +501,16 @@ class OrchestratorAgent:
                             evidence_snapshot = {
                                 **{
                                     k: (
-                                        outputs
-                                        if k == "outputs"
-                                        else redact_sensitive_tree(
-                                            v, ctx.request_state, prefix=f"evidence.{k}"
+                                        entries
+                                        if k == entries_key
+                                        else (
+                                            v
+                                            if k in {"version", "tombstones"}
+                                            else redact_sensitive_tree(
+                                                v,
+                                                ctx.request_state,
+                                                prefix=f"evidence.{k}",
+                                            )
                                         )
                                     )
                                     for k, v in raw_snapshot.items()
@@ -498,11 +518,17 @@ class OrchestratorAgent:
                                 "_tokenized": True,
                             }
                         else:
-                            tokenized = redact_sensitive_tree(
-                                raw_snapshot, ctx.request_state, prefix="evidence"
-                            )
-                            if isinstance(tokenized, dict):
-                                tokenized["_tokenized"] = True
+                            tokenized = {
+                                k: (
+                                    v
+                                    if k in {"version", "tombstones"}
+                                    else redact_sensitive_tree(
+                                        v, ctx.request_state, prefix=f"evidence.{k}"
+                                    )
+                                )
+                                for k, v in raw_snapshot.items()
+                            }
+                            tokenized["_tokenized"] = True
                             evidence_snapshot = tokenized
                     elif raw_snapshot is not None:
                         evidence_snapshot = redact_sensitive_tree(
@@ -516,6 +542,20 @@ class OrchestratorAgent:
                     )
             if on_secret_clipboard is not None:
                 try:
+                    live_roots: list[Any] = [
+                        ctx.query,
+                        ctx.request_state.get("_learning_user_statements"),
+                        shared_findings(ctx.request_state),
+                    ]
+                    if query_result is not None:
+                        live_roots.append(query_result.get("investigation_context"))
+                    if evidence_snapshot is not None:
+                        live_roots.append(evidence_snapshot)
+                    reconcile_secret_clipboard(
+                        ctx.request_state,
+                        live_roots=live_roots,
+                        include_evidence_outputs=(evidence_snapshot is None),
+                    )
                     encrypted_blob = encrypt_clipboard(
                         ctx.request_state,
                         aad=conversation_id or "",
@@ -567,7 +607,7 @@ class OrchestratorAgent:
 
     def _run_investigation(  # noqa: C901
         self, ctx, user_statements, prior_findings, attachment_entries
-    ):
+    ) -> QueryResult:
         query = ctx.query
         progress_callback = ctx.progress_callback
         lead_label = coordinator_label(ctx.request_state)
