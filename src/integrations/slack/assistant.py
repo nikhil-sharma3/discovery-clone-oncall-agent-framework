@@ -46,6 +46,18 @@ class SlackAssistantMixin:
         if not self._claim_message(channel_id, current_ts):
             return
 
+        raw_blocks = event.get("blocks")
+        blocks = (
+            [b for b in raw_blocks if isinstance(b, dict)]
+            if isinstance(raw_blocks, list)
+            else None
+        )
+        raw_attachments = event.get("attachments")
+        attachments = (
+            [a for a in raw_attachments if isinstance(a, dict)]
+            if isinstance(raw_attachments, list)
+            else None
+        )
         await self._process_user_query(
             channel_id=channel_id,
             current_ts=current_ts,
@@ -55,6 +67,8 @@ class SlackAssistantMixin:
             is_thread_reply=bool(event.get("thread_ts")),
             show_context_status=True,
             files=files,
+            blocks=blocks,
+            attachments=attachments,
         )
 
     async def _set_assistant_status(

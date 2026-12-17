@@ -35,6 +35,30 @@ _ISO_TS_RE = re.compile(
     r"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\b"
 )
 _NUMBER_RE = re.compile(r"(?<![A-Za-z0-9_.-])-?\d+(?:\.\d+)?(?![A-Za-z0-9_.-])")
+_CANONICAL_PAGING_KEYS = (
+    "next_offset",
+    "next_cursor",
+    "next_page",
+    "next_page_token",
+    "next_batch",
+    "nextPageToken",
+    "nextToken",
+    "page_token",
+    "pageToken",
+    "offset",
+    "cursor",
+    "has_more",
+    "hasMore",
+    "total",
+    "total_count",
+    "total_batches",
+    "records_total",
+)
+_PAGING_KEY_RE = re.compile(
+    r"(?i)^(?:next_?(?:page(?:_?token)?|offset|cursor|token|batch)|end_?cursor"
+    r"|page_?(?:token|size|info)|has_?(?:more|next_?page)|complete"
+    r"|total(?:_?(?:count|pages|elements|batches|records|items))?|records_total|offset|cursor)$"
+)
 
 
 def _shape(value: Any) -> str:
@@ -183,8 +207,8 @@ def _safe_failure_detail(output: Any, arguments: dict[str, Any]) -> str:
         message = decoded
     text = str(message).replace("\n", " ").replace("\r", " ")
     text = re.sub(r"(?i)^tool error \([^)]*\):\s*", "", text)
-    for name, value in sorted(
-        arguments.items(), key=lambda item: len(str(item[1])), reverse=True
+    for value in sorted(
+        arguments.values(), key=lambda item: len(str(item)), reverse=True
     ):
         if isinstance(value, str) and len(value) >= 3:
             text = text.replace(value, "<input>")
@@ -289,9 +313,12 @@ def _input_shape(arguments: Any) -> dict[str, str]:
 
 
 def _observation(call: dict[str, Any], usefulness: float | None) -> dict[str, Any]:
-    arguments = call.get("input") or call.get("arguments") or {}
-    if not isinstance(arguments, dict):
-        arguments = {}
+    raw_args = (
+        call.get("input") if call.get("input") is not None else call.get("arguments")
+    )
+    if isinstance(raw_args, str):
+        raw_args = _decode(raw_args)
+    arguments = raw_args if isinstance(raw_args, dict) else {}
     input_shape = _input_shape(arguments)
     raw_contract = call.get("input_contract")
     input_contract = {}
@@ -316,35 +343,45 @@ def _observation(call: dict[str, Any], usefulness: float | None) -> dict[str, An
         for key, value in list(output_mapping.items())[:_MAX_RESPONSE_KEYS]
         if isinstance(value, (list, dict)) and not _SECRET.search(str(key))
     }
+    # Preserve exact ordering for canonical top-level keys, then append extra/nested paging fields.
+    pagination = [key for key in _CANONICAL_PAGING_KEYS if key in output_mapping]
+    seen_paging = set(pagination)
+    extra_paging: list[str] = []
+    for key in list(output_mapping.keys())[:_MAX_RESPONSE_KEYS]:
+        key_str = str(key)[:100]
+        if (
+            key_str not in seen_paging
+            and not _SECRET.search(key_str)
+            and _PAGING_KEY_RE.match(key_str)
+        ):
+            extra_paging.append(key_str)
+            seen_paging.add(key_str)
+    for parent_key, parent_val in list(output_mapping.items())[:_MAX_RESPONSE_KEYS]:
+        if not isinstance(parent_val, dict) or _SECRET.search(str(parent_key)):
+            continue
+        for child_key, child_val in list(parent_val.items())[:_MAX_RESPONSE_KEYS]:
+            if _SECRET.search(str(child_key)):
+                continue
+            if (
+                isinstance(child_val, list)
+                and len(collection_sizes) < _MAX_RESPONSE_KEYS
+            ):
+                collection_sizes[f"{str(parent_key)[:48]}.{str(child_key)[:48]}"] = len(
+                    child_val
+                )
+            if _PAGING_KEY_RE.match(str(child_key)):
+                nested_name = f"{str(parent_key)[:48]}.{str(child_key)[:48]}"
+                if nested_name not in seen_paging:
+                    extra_paging.append(nested_name)
+                    seen_paging.add(nested_name)
+    pagination.extend(sorted(extra_paging))
+    pagination = pagination[:24]
     output_text = call.get("output", "")
     output_chars = (
         len(output_text)
         if isinstance(output_text, str)
         else len(json.dumps(output, default=str))
     )
-    pagination = [
-        key
-        for key in (
-            "next_offset",
-            "next_cursor",
-            "next_page",
-            "next_page_token",
-            "next_batch",
-            "nextPageToken",
-            "nextToken",
-            "page_token",
-            "pageToken",
-            "offset",
-            "cursor",
-            "has_more",
-            "hasMore",
-            "total",
-            "total_count",
-            "total_batches",
-            "records_total",
-        )
-        if key in output_mapping
-    ]
     status = str(call.get("status") or "").strip().lower()
     if status not in {"success", "failure"}:
         if call.get("success") is False:
@@ -384,6 +421,11 @@ def _observation(call: dict[str, Any], usefulness: float | None) -> dict[str, An
         "usefulness": usefulness,
         "retry_input": call.get("_retry_input", ""),
         "retry_outcome": call.get("_retry_outcome", ""),
+        **(
+            {"efficiency_issue": str(call.get("_efficiency_issue"))[:64]}
+            if call.get("_efficiency_issue")
+            else {}
+        ),
     }
 
 
@@ -504,6 +546,10 @@ def _merge_stats(  # noqa: C901 - merges bounded observation aggregates
         if observation["retry_input"] and observation["retry_outcome"]:
             retry_key = f"{observation['retry_input']}_{observation['retry_outcome']}"
             item["retries"][retry_key] = item["retries"].get(retry_key, 0) + 1
+        eff_issue = observation.get("efficiency_issue")
+        if isinstance(eff_issue, str) and eff_issue:
+            eff_bucket = item.setdefault("efficiency_issues", {})
+            eff_bucket[eff_issue] = eff_bucket.get(eff_issue, 0) + 1
         for field_name in ("output_keys", "output_shapes"):
             fields = item[field_name]
             if len(fields) > 32:
@@ -520,6 +566,26 @@ def _merge_stats(  # noqa: C901 - merges bounded observation aggregates
         reverse=True,
     )[:_MAX_PATTERNS]
     return {"patterns": dict(ranked), "input_contract": input_contract}
+
+
+_EFFICIENCY_GUIDANCE = {
+    "duplicate_call": (
+        "Identical calls were repeated {count} time(s) in the same run; reuse prior "
+        "results instead of repeating unchanged arguments."
+    ),
+    "overlapping_pagination": (
+        "Overlapping page or slice ranges occurred {count} time(s); check completion/cursor "
+        "fields and advance strictly from the returned next-page, offset, or cursor value."
+    ),
+    "fragmented_pagination": (
+        "Repeated small-page or multi-slice scans occurred {count} time(s); request a larger "
+        "supported page size or narrower server-side filters, or process cached JSON in one pass."
+    ),
+    "uncited_large_output": (
+        "Oversized responses went unused {count} time(s); narrow filters, project fewer fields, "
+        "or bound item limits before fetching broad collections."
+    ),
+}
 
 
 def guidance_from_stats(  # noqa: C901 - renders the compact procedural guide
@@ -544,6 +610,7 @@ def guidance_from_stats(  # noqa: C901 - renders the compact procedural guide
     large_outputs = 0
     failures: dict[str, int] = {}
     retry_totals: dict[str, int] = {}
+    efficiency_totals: dict[str, int] = {}
     for item in patterns:
         # Read early versions that kept the schema summary inside each pattern.
         input_contract.update(item.get("input_contract") or {})
@@ -564,6 +631,8 @@ def guidance_from_stats(  # noqa: C901 - renders the compact procedural guide
         large_outputs += int(item.get("large_outputs", 0))
         for name, count in item.get("retries", {}).items():
             retry_totals[name] = retry_totals.get(name, 0) + int(count)
+        for name, count in (item.get("efficiency_issues") or {}).items():
+            efficiency_totals[name] = efficiency_totals.get(name, 0) + int(count)
     if useful is not None:
         useful_total = useful
     if not_useful is not None:
@@ -720,6 +789,17 @@ def guidance_from_stats(  # noqa: C901 - renders the compact procedural guide
                 f"and still failed {changed_failed} time(s); switch to an alternate "
                 "tool when the same capability or revision error repeats."
             )
+
+    if efficiency_totals:
+        eff_msgs = [
+            _EFFICIENCY_GUIDANCE[kind].format(count=count)
+            for kind, count in sorted(
+                efficiency_totals.items(), key=lambda pair: pair[1], reverse=True
+            )
+            if count >= 1 and kind in _EFFICIENCY_GUIDANCE
+        ]
+        if eff_msgs:
+            priority_parts.append("Efficiency signals: " + " ".join(eff_msgs[:2]))
 
     required = [name for name, spec in input_contract.items() if spec.get("required")]
     optional = [

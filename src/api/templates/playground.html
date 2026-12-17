@@ -950,14 +950,44 @@
         color: #718078;
         font-size: 11px;
       }
-      details {
+      .message-meta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-top: 14px;
+        padding-top: 12px;
+        border-top: 1px solid #edf0ed;
+      }
+      .turn-details {
+        display: block;
+        margin: 10px 0 0;
+        padding-top: 8px;
+        border-top: 1px dashed #edf0ed;
+      }
+      .turn-details summary {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        min-height: 24px;
+        padding: 2px 0;
+        color: #617067;
+        cursor: pointer;
+        font-size: 11px;
+        font-weight: 700;
+      }
+      .turn-details pre {
+        margin: 8px 0 0;
+        max-height: 220px;
+      }
+      #details {
         position: relative;
         display: none;
         margin: 0 24px 22px;
         border-top: 1px solid #edf0ed;
         padding-top: 14px;
       }
-      details[data-visible="true"] {
+      #details[data-visible="true"] {
         display: block;
       }
       summary {
@@ -1425,7 +1455,7 @@
         const saved = JSON.parse(sessionStorage.getItem(storageKey()) || (!routedConversationId ? sessionStorage.getItem("core-oncall-playground-thread-v1") : null) || "[]");
         if (Array.isArray(saved) && saved.every(message =>
           ["user", "assistant"].includes(message?.role) && typeof message.content === "string")) {
-          threadHistory = saved.map(({ role, content, query_id, investigation_context, team, token_usage }) => ({ role, content, query_id, investigation_context, team, token_usage }));
+          threadHistory = saved.map(({ role, content, query_id, investigation_context, team, token_usage, turn_meta }) => ({ role, content, query_id, investigation_context, team, token_usage, turn_meta }));
         }
       } catch (_error) { /* Browser storage may be unavailable; keep this tab in memory. */ }
       let pendingJob = null;
@@ -1444,6 +1474,7 @@
       }
       let lastAnswer = "";
       let lastRunDetails = "";
+      const runDetailsByQueryId = new Map();
       let startedAt = 0;
       let timerId = null;
       let queryControlAction = null;
@@ -1750,6 +1781,68 @@
         return team === "identity" ? "IDENTITY ON-CALL" : "CORE ON-CALL";
       }
 
+      function turnChipsFromResult(data) {
+        const chips = [];
+        const route = data.agent?.routed_agent || data.agent?.agent_key;
+        if (route) chips.push(`Route · ${route}`);
+        const toolCalls = Array.isArray(data.tool_calls) ? data.tool_calls : [];
+        if (data.audit_capture?.tool_calls_total > toolCalls.length) {
+          chips.push(`Audit preview · ${toolCalls.length}/${data.audit_capture.tool_calls_total} tool entries`);
+        }
+        const agentCalls = toolCalls.filter(call => !call.internal);
+        const providerCalls = toolCalls.filter(call => !call.dedup && (call.internal || /^(github_|sourcebot_|harness_|coralogix_|query_coralogix_|rovo_|search_atlassian$|search_jira$|search_confluence$)/.test(call.tool || "")));
+        const cachedCalls = toolCalls.filter(call => call.dedup).length;
+        chips.push(`${agentCalls.length} agent tool entries · ${providerCalls.length} provider calls · ${cachedCalls} cache hits`);
+        const usage = data.token_usage || {};
+        if (usage.total_input_tokens != null || usage.total_output_tokens != null) {
+          chips.push(`Tokens · ${(usage.total_input_tokens || 0).toLocaleString()} in / ${(usage.total_output_tokens || 0).toLocaleString()} out`);
+        }
+        const cacheRead = usage.total_cache_read_input_tokens || 0;
+        const cacheWrite = usage.total_cache_creation_input_tokens || 0;
+        const cacheRate = usage.effective_cache_hit_pct != null
+          ? Number(usage.effective_cache_hit_pct).toFixed(1)
+          : (usage.total_input_tokens ? ((cacheRead / usage.total_input_tokens) * 100).toFixed(1) : "0.0");
+        chips.push(`Prompt cache · ${cacheRead.toLocaleString()} read / ${cacheWrite.toLocaleString()} written · ${cacheRate}% effective`);
+        if (usage.estimated_cost_usd != null) {
+          chips.push(`Turn cost · ${formatUsd(usage.estimated_cost_usd)}`);
+        }
+        if (data.query_id) chips.push(`Query · ${data.query_id.slice(0, 8)}`);
+        if (data.thread_context?.previous_messages) chips.push(`${data.thread_context.previous_messages} prior messages in thread`);
+        if (data.thread_context?.messages_compacted) chips.push(`${data.thread_context.messages_compacted} older turns compacted · ~${data.thread_context.approx_context_tokens} context tokens`);
+        return chips;
+      }
+
+      function turnChipsForMessage(message) {
+        if (Array.isArray(message.turn_meta) && message.turn_meta.length) {
+          return message.turn_meta;
+        }
+        const chips = [];
+        const usage = compactTokenUsageForHistory(message.token_usage);
+        if (usage) {
+          chips.push(`Tokens · ${usage.total_input_tokens.toLocaleString()} in / ${usage.total_output_tokens.toLocaleString()} out`);
+          chips.push(`Prompt cache · ${usage.total_cache_read_input_tokens.toLocaleString()} read / ${usage.total_cache_creation_input_tokens.toLocaleString()} written · ${usage.effective_cache_hit_pct.toFixed(1)}% effective`);
+          chips.push(`Turn cost · ${formatUsd(usage.estimated_cost_usd)}`);
+        }
+        if (message.query_id) chips.push(`Query · ${String(message.query_id).slice(0, 8)}`);
+        return chips;
+      }
+
+      function turnDetailsForMessage(message) {
+        if (message.query_id && runDetailsByQueryId.has(message.query_id)) {
+          return runDetailsByQueryId.get(message.query_id);
+        }
+        if (!message.query_id && !message.token_usage && !message.investigation_context) {
+          return "";
+        }
+        return JSON.stringify({
+          query_id: message.query_id || null,
+          token_usage: message.token_usage || null,
+          investigation_context: message.investigation_context || null,
+          full_run_trace_available: false,
+          note: "Full tool trace and prompts are only retained for turns executed in this browser tab.",
+        }, null, 2);
+      }
+
       function renderThread(pendingQuestion = "", pendingFiles = []) {
         answerBox.replaceChildren();
         const pendingContent = pendingFiles.length ? `${pendingQuestion}\n\nAttached files: ${pendingFiles.join(", ")}` : pendingQuestion;
@@ -1770,6 +1863,46 @@
             content.innerHTML = renderMarkdown(message.content);
           }
           article.append(label, content);
+          if (message.role === "assistant") {
+            const chips = turnChipsForMessage(message);
+            if (chips.length) {
+              const metaRow = document.createElement("div");
+              metaRow.className = "message-meta";
+              for (const chipText of chips) {
+                const chip = document.createElement("span");
+                chip.className = "meta-chip";
+                chip.textContent = chipText;
+                metaRow.appendChild(chip);
+              }
+              article.appendChild(metaRow);
+            }
+            const turnDetailsText = turnDetailsForMessage(message);
+            if (turnDetailsText) {
+              const turnDetails = document.createElement("details");
+              turnDetails.className = "turn-details";
+              const summary = document.createElement("summary");
+              const title = document.createElement("span");
+              title.textContent = message.query_id && runDetailsByQueryId.has(message.query_id)
+                ? "Show turn prompts, responses & run details"
+                : "Show saved turn details";
+              const copyTurnBtn = document.createElement("button");
+              copyTurnBtn.type = "button";
+              copyTurnBtn.className = "copy";
+              copyTurnBtn.textContent = "Copy turn details";
+              copyTurnBtn.addEventListener("click", async (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                await navigator.clipboard.writeText(turnDetailsText);
+                copyTurnBtn.textContent = "Copied";
+                window.setTimeout(() => { copyTurnBtn.textContent = "Copy turn details"; }, 1200);
+              });
+              summary.append(title, copyTurnBtn);
+              const pre = document.createElement("pre");
+              pre.textContent = turnDetailsText;
+              turnDetails.append(summary, pre);
+              article.appendChild(turnDetails);
+            }
+          }
           answerBox.appendChild(article);
         }
         answerBox.dataset.visible = messages.length ? "true" : "false";
@@ -2267,48 +2400,14 @@
         const response = typeof data.response === "string" ? data.response : JSON.stringify(data.response ?? data, null, 2);
         lastAnswer = response;
         placeholder.hidden = true;
-        renderThread();
-        metaBox.replaceChildren();
         showProgress("Investigation complete", "complete");
         if (timerId) window.clearInterval(timerId);
         activityTime.textContent = elapsedLabel();
 
-        const route = data.agent?.routed_agent || data.agent?.agent_key;
-        if (route) addChip(`Route · ${route}`);
-        const toolCalls = Array.isArray(data.tool_calls) ? data.tool_calls : [];
-        if (data.audit_capture?.tool_calls_total > toolCalls.length) {
-          addChip(`Audit preview · ${toolCalls.length}/${data.audit_capture.tool_calls_total} tool entries`);
-        }
-        const agentCalls = toolCalls.filter(call => !call.internal);
-        const providerCalls = toolCalls.filter(call => !call.dedup && (call.internal || /^(github_|sourcebot_|harness_|coralogix_|query_coralogix_|rovo_|search_atlassian$|search_jira$|search_confluence$)/.test(call.tool || "")));
-        const cachedCalls = toolCalls.filter(call => call.dedup).length;
-        addChip(`${agentCalls.length} agent tool entries · ${providerCalls.length} provider calls · ${cachedCalls} cache hits`);
-        const usage = data.token_usage || {};
-        if (usage.total_input_tokens != null || usage.total_output_tokens != null) {
-          addChip(`Tokens · ${(usage.total_input_tokens || 0).toLocaleString()} in / ${(usage.total_output_tokens || 0).toLocaleString()} out`);
-        }
-        const cacheRead = usage.total_cache_read_input_tokens || 0;
-        const cacheWrite = usage.total_cache_creation_input_tokens || 0;
-        const cacheRate = usage.effective_cache_hit_pct != null
-          ? Number(usage.effective_cache_hit_pct).toFixed(1)
-          : (usage.total_input_tokens ? ((cacheRead / usage.total_input_tokens) * 100).toFixed(1) : "0.0");
-        addChip(`Prompt cache · ${cacheRead.toLocaleString()} read / ${cacheWrite.toLocaleString()} written · ${cacheRate}% effective`);
-        if (usage.estimated_cost_usd != null) {
-          addChip(`Turn cost · ${formatUsd(usage.estimated_cost_usd)}`);
-        }
         const localInvUsage = accumulatedInvestigationTokenUsage(threadHistory);
         const invUsage = (data.investigation_token_usage && data.investigation_token_usage.turns > localInvUsage.turns)
           ? data.investigation_token_usage
           : localInvUsage;
-        if (invUsage.turns > 0) {
-          addChip(
-            `Investigation total (${invUsage.turns} turn${invUsage.turns === 1 ? "" : "s"}) · ${formatUsd(invUsage.estimated_cost_usd)} · ${invUsage.effective_cache_hit_pct.toFixed(1)}% effective cache`
-          );
-        }
-        if (data.query_id) addChip(`Query · ${data.query_id.slice(0, 8)}`);
-        if (data.thread_context?.previous_messages) addChip(`${data.thread_context.previous_messages} prior messages in thread`);
-        if (data.thread_context?.messages_compacted) addChip(`${data.thread_context.messages_compacted} older turns compacted · ~${data.thread_context.approx_context_tokens} context tokens`);
-        metaBox.dataset.visible = "true";
 
         const { llm_requests: _llmRequests, ...tokenSummary } = data.token_usage || {};
         lastRunDetails = JSON.stringify({
@@ -2330,6 +2429,21 @@
           investigation_context: data.investigation_context,
           error: data.error,
         }, null, 2);
+        if (data.query_id) {
+          runDetailsByQueryId.set(data.query_id, lastRunDetails);
+        }
+
+        renderThread();
+        metaBox.replaceChildren();
+        for (const chipText of turnChipsFromResult(data)) {
+          addChip(chipText);
+        }
+        if (invUsage.turns > 0) {
+          addChip(
+            `Investigation total (${invUsage.turns} turn${invUsage.turns === 1 ? "" : "s"}) · ${formatUsd(invUsage.estimated_cost_usd)} · ${invUsage.effective_cache_hit_pct.toFixed(1)}% effective cache`
+          );
+        }
+        metaBox.dataset.visible = "true";
         detailsContent.textContent = lastRunDetails;
         details.dataset.visible = "true";
         details.open = false;
@@ -2384,9 +2498,11 @@
         if (timerId) window.clearInterval(timerId);
         timerId = window.setInterval(() => { activityTime.textContent = elapsedLabel(); }, 1000);
         renderThread(question, resuming ? [] : selectedFiles.map(file => file.name));
-        metaBox.dataset.visible = "false";
-        details.dataset.visible = "false";
-        copyDetailsButton.hidden = true;
+        if (!lastRunDetails) {
+          metaBox.dataset.visible = "false";
+          details.dataset.visible = "false";
+          copyDetailsButton.hidden = true;
+        }
 
         const seenFindingIds = new Set();
         const compactThreadForWire = threadHistory.map(({ role, content, query_id, investigation_context, team, token_usage }) => {
@@ -2500,6 +2616,7 @@
                 query_id: data.query_id,
                 investigation_context: data.investigation_context,
                 token_usage: compactTokenUsageForHistory(data.token_usage),
+                turn_meta: turnChipsFromResult(data),
                 team: teamField.value,
               },
             );
@@ -2530,8 +2647,8 @@
           notice.textContent = error.message || "The request failed. Try sending this reply again.";
           answerBox.prepend(notice);
           answerBox.dataset.visible = "true";
-          copyDetailsButton.hidden = true;
-          copyButton.hidden = true;
+          copyDetailsButton.hidden = !lastRunDetails;
+          copyButton.hidden = !lastAnswer;
           showProgress(error.message || "The request failed", "error");
           if (timerId) window.clearInterval(timerId);
           activityTime.textContent = elapsedLabel();
@@ -2559,6 +2676,7 @@
         renderAttachments();
         lastAnswer = "";
         lastRunDetails = "";
+        runDetailsByQueryId.clear();
         metaBox.dataset.visible = "false";
         details.dataset.visible = "false";
         detailsContent.textContent = "";
@@ -2636,6 +2754,7 @@
           const response = await fetch(`${playgroundRoot}/api/conversations/${targetId}`, { cache: "no-store" });
           const data = await response.json().catch(() => ({}));
           if (!response.ok) throw new Error(data.error || "Could not load this conversation.");
+          runDetailsByQueryId.clear();
           conversationId = data.conversation_id;
           threadHistory = data.messages;
           saveThread();

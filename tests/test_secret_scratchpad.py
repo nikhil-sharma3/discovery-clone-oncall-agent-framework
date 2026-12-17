@@ -91,12 +91,17 @@ class SecretScratchpadTests(unittest.TestCase):
             resolve_secret_refs("{{secret:response.result.0.Authorization}}", state),
             "Bearer NestedSecret",
         )
+        redacted = redact_known_secrets(
+            "Bearer NestedSecret and Bearer%20NestedSecret", state
+        )
         self.assertEqual(
-            redact_known_secrets(
-                "Bearer NestedSecret and Bearer%20NestedSecret", state
-            ),
+            redacted,
             "{{secret:response.result.0.Authorization}} and "
-            "{{secret:response.result.0.Authorization}}",
+            "{{secret:response.result.0.Authorization|path}}",
+        )
+        self.assertEqual(
+            resolve_secret_refs(redacted, state),
+            "Bearer NestedSecret and Bearer%20NestedSecret",
         )
 
     def test_secret_reference_is_resolved_only_for_execution_and_logs_are_scrubbed(
@@ -250,6 +255,41 @@ class SecretScratchpadTests(unittest.TestCase):
         store_secret(restored, "auth.dead", "FreshToken999")
         self.assertIsNone(secret_tombstone(restored, "auth.dead"))
         self.assertEqual(resolve_secret_refs(dead_ref, restored), "FreshToken999")
+
+    def test_bidirectional_redaction_idempotency_and_non_secret_literals(self):
+        from src.agents.tools.secret_scratchpad import redact_text_secrets
+
+        state = {}
+        self.assertEqual(store_secret(state, "curl1.input.body.token", "null"), "null")
+        self.assertEqual(
+            redact_known_secrets('{"next_offset": null, "badge": null}', state),
+            '{"next_offset": null, "badge": null}',
+        )
+
+        # URL double-redaction is idempotent and restores exact original encoding
+        url_text = (
+            "https://user:pass_12345@example.com/a"
+            "?access_token=tok_abc%20def&paginationToken=null#Key12345678901234567890"
+        )
+        red1 = redact_text_secrets(url_text, state, "t")
+        red2 = redact_text_secrets(red1, state, "t")
+        self.assertEqual(red1, red2)
+        self.assertEqual(resolve_secret_refs(red1, state), url_text)
+
+        # Auth scheme word "Bearer" is not redacted as a secret, and short secrets respect word boundaries
+        st2 = {}
+        auth_line = "Authorization: Bearer tok_1234567890"
+        red_auth = redact_text_secrets(auth_line, st2, "t")
+        self.assertIn("Authorization: Bearer {{secret:", red_auth)
+        self.assertEqual(resolve_secret_refs(red_auth, st2), auth_line)
+
+        st3 = {}
+        short_line = "password=pass and bypass the compass"
+        red_short = redact_text_secrets(short_line, st3, "t")
+        self.assertEqual(
+            red_short, "password={{secret:t.password}} and bypass the compass"
+        )
+        self.assertEqual(resolve_secret_refs(red_short, st3), short_line)
 
 
 if __name__ == "__main__":

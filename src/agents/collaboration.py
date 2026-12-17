@@ -93,7 +93,7 @@ def shared_evidence(  # noqa: C901
     calls: list[dict], budget: int = 14_000
 ) -> str:  # noqa: C901
     """Bounded, provider-diverse excerpts, with pointers back to cached source."""
-    groups: dict[str | tuple, list[str]] = {}
+    raw_entries: list[tuple[bool, str | tuple, int, str, dict, str]] = []
     seen = set()
     for index in reversed(range(len(calls))):
         call = calls[index]
@@ -119,7 +119,7 @@ def shared_evidence(  # noqa: C901
         if identity in seen:
             continue
         seen.add(identity)
-        group = str(args.get("repo") or args.get("repository") or name)
+        group: str | tuple = str(args.get("repo") or args.get("repository") or name)
         output = str(call.get("output", ""))
         if name == "eks_filter_resources":
             group = (
@@ -132,7 +132,7 @@ def shared_evidence(  # noqa: C901
         if name == "read_investigation_evidence":
             # Evidence-reader results are the slices that let CORE inspect a
             # truncated tool response without repeating the provider request.
-            # Unwrap the audit envelope(s) and keep the slice identity visible.
+            # Unwrap the audit envelope(s) and keep the slice/batch identity visible.
             decoded: object = output
             for _ in range(4):
                 if not isinstance(decoded, str):
@@ -142,40 +142,73 @@ def shared_evidence(  # noqa: C901
                 except (TypeError, ValueError):
                     break
             if isinstance(decoded, dict):
-                content = decoded.get("content") or decoded.get("excerpt") or ""
-                if isinstance(content, str):
-                    for _ in range(3):
-                        try:
-                            nested = json.loads(content)
-                        except (TypeError, ValueError):
-                            break
-                        if isinstance(nested, dict) and nested.get("content"):
-                            content = str(nested["content"])
-                        elif isinstance(nested, str):
-                            content = nested
-                        else:
-                            break
-                output = (
-                    f"Evidence ID: {decoded.get('evidence_id', args.get('evidence_id', 'unknown'))}; "
-                    f"offset: {decoded.get('offset', args.get('offset', 0))}; "
-                    f"next offset: {decoded.get('next_offset', 'none')}\n"
-                    f"Matching excerpt: {args.get('pattern') or '(unfiltered)'}\n"
-                    f"{content}"
-                )
-        if len(output) > 1000:
+                if "records" in decoded or "record_fragment" in decoded:
+                    payload_body = (
+                        decoded.get("records")
+                        if "records" in decoded
+                        else decoded.get("record_fragment")
+                    )
+                    content = json.dumps(payload_body, ensure_ascii=False, default=str)
+                    output = (
+                        f"Evidence ID: {decoded.get('evidence_id', args.get('evidence_id', 'unknown'))}; "
+                        f"batch: {decoded.get('batch', args.get('batch', 0))}/{decoded.get('total_batches', '?')}; "
+                        f"next batch: {decoded.get('next_batch', 'none')}\n"
+                        f"{content}"
+                    )
+                else:
+                    content = decoded.get("content") or decoded.get("excerpt") or ""
+                    if isinstance(content, str):
+                        for _ in range(3):
+                            try:
+                                nested = json.loads(content)
+                            except (TypeError, ValueError):
+                                break
+                            if isinstance(nested, dict) and nested.get("content"):
+                                content = str(nested["content"])
+                            elif isinstance(nested, str):
+                                content = nested
+                            else:
+                                break
+                    output = (
+                        f"Evidence ID: {decoded.get('evidence_id', args.get('evidence_id', 'unknown'))}; "
+                        f"offset: {decoded.get('offset', args.get('offset', 0))}; "
+                        f"next offset: {decoded.get('next_offset', 'none')}\n"
+                        f"Matching excerpt: {args.get('pattern') or '(unfiltered)'}\n"
+                        f"{content}"
+                    )
+        is_failed = call.get("success") is False or output.lstrip().lower().startswith(
+            ("error:", "tool error", "mcp tool reported an error")
+        )
+        raw_entries.append((is_failed, group, index, name, args, output))
+
+    if not raw_entries:
+        return "No evidence gathered yet."
+
+    # Size per-call excerpts dynamically so high-budget fallbacks retain complete
+    # multi-record lists and code bodies instead of chopping every call at 1,000 chars.
+    per_call_cap = max(1_000, min(3_200, budget // max(1, min(len(raw_entries), 8))))
+    head_chars = int(per_call_cap * 0.70)
+    tail_chars = max(250, per_call_cap - head_chars - 56)
+
+    groups: dict[str | tuple, list[str]] = {}
+    # Order successful calls ahead of failed calls while preserving recency within each.
+    for _is_failed, group, index, name, args, output in sorted(
+        raw_entries, key=lambda item: (item[0], -item[2])
+    ):
+        if len(output) > per_call_cap:
             output = (
-                output[:650]
+                output[:head_chars]
                 + "\n[excerpt omitted; cached evidence remains available]\n"
-                + output[-300:]
+                + output[-tail_chars:]
             )
         section = f"Call #{index + 1} | Tool: {name}\nInput: {json.dumps(args, default=str)[:450]}\nOutput: {output}"
         groups.setdefault(group, []).append(section)
     selected = []
     for index in range(12):
-        for group in groups.values():
-            if index < len(group) and len(group[index]) <= budget:
-                selected.append(group[index])
-                budget -= len(group[index]) + 2
+        for group_entries in groups.values():
+            if index < len(group_entries) and len(group_entries[index]) <= budget:
+                selected.append(group_entries[index])
+                budget -= len(group_entries[index]) + 2
     return "\n\n".join(selected) or "No evidence gathered yet."
 
 
@@ -356,6 +389,10 @@ def guarded_delegation(  # noqa: C901
             target in run.active_agents
             or target in run.request_state.get("_active_agent_roles", set())
             or target in run.request_state.get("_planned_agent_roles", set())
+            or (
+                not initial_assignment
+                and run.request_state.get("_research_budget_exhausted")
+            )
         ):
             return False
         return (
@@ -381,6 +418,14 @@ def guarded_delegation(  # noqa: C901
         completed = state.setdefault("_collaboration_results", {})
         active = state.setdefault("_collaboration_active", set())
         active_roles = state.setdefault("_active_agent_roles", set())
+        if not initial_assignment and state.get("_research_budget_exhausted"):
+            reason = (
+                "The investigation research budget is already exhausted; delegates "
+                "cannot run further research. Synthesize directly from gathered "
+                "evidence and shared findings."
+            )
+            record_stop(state, "research_budget", reason)
+            return reason
         if not initial_assignment and target in state.get(
             "_planned_agent_roles", set()
         ):

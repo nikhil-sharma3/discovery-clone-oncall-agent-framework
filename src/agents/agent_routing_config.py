@@ -27,10 +27,14 @@ ALLOWED_KEYS: tuple[AgentRole, ...] = tuple(AGENT_CATALOG)
 
 SHARED_FINDINGS_RULES = (
     "All agents share one request-scoped findings pad (`read_shared_findings` / "
-    "`update_shared_findings`) and a conversation KV evidence store (`read_investigation_evidence`, "
-    "`process_investigation_evidence`, and `run_local_python` via `get_evidence(id)` / "
-    "`get_evidence_json(id)`). Reuse existing findings and cached evidence rather than repeating "
-    "completed queries, and publish concise supported conclusions or open gaps as you go."
+    "`update_shared_findings`) and a conversation KV evidence store (`process_investigation_evidence`, "
+    "`run_local_python` via `get_evidence(id)` / `get_evidence_json(id)`, and "
+    "`read_investigation_evidence`). For structured JSON cached under an `evidence_id`, filter, "
+    "sort, join, or aggregate locally in one pass with `process_investigation_evidence` or "
+    "`run_local_python` instead of paging raw batches into context with `read_investigation_evidence` "
+    "(reserve `read_investigation_evidence` for unstructured text, logs, or diffs). Reuse existing "
+    "findings and cached evidence rather than repeating completed queries, and publish concise "
+    "supported conclusions or open gaps as you go."
 )
 
 LOCAL_SECRET_REFERENCE_RULES = (

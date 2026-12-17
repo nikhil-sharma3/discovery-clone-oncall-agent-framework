@@ -619,19 +619,80 @@ def _process_cached_evidence(  # noqa: C901 - validates and processes bounded JS
     if not ok:
         return "Error: cached evidence is not parseable JSON; use read_investigation_evidence or run_local_python."
 
+    def _coerce_record_list(candidate: object) -> list | None:
+        if isinstance(candidate, list):
+            return candidate
+        if isinstance(candidate, str) and candidate.lstrip().startswith(("{", "[")):
+            parsed_ok, parsed_val = _extract_json_document(candidate)
+            if parsed_ok:
+                if isinstance(parsed_val, list):
+                    return parsed_val
+                if isinstance(parsed_val, dict):
+                    return [parsed_val]
+        return None
+
+    def _discover_array_paths(doc: dict) -> list[str]:
+        discovered: list[str] = []
+        for k, v in doc.items():
+            if isinstance(v, list):
+                discovered.append(str(k))
+            elif isinstance(v, dict):
+                for ck, cv in v.items():
+                    if isinstance(cv, list):
+                        discovered.append(f"{k}.{ck}")
+            elif (
+                isinstance(v, str) and len(v) >= 2 and v.lstrip().startswith(("{", "["))
+            ):
+                if _coerce_record_list(v) is not None:
+                    discovered.append(str(k))
+        return discovered[:12]
+
     if collection_path:
-        found, records = _path_value(document, collection_path)
+        found, raw_records = _path_value(document, collection_path)
         if not found:
-            return f"Error: collection_path {collection_path!r} was not found in cached JSON."
-        if not isinstance(records, list):
+            hint = ""
+            if isinstance(document, dict):
+                top_keys = [str(k) for k in list(document.keys())[:12]]
+                arr_paths = _discover_array_paths(document)
+                hint = f" Available keys: {top_keys}." + (
+                    f" Candidate collection_path values: {arr_paths}."
+                    if arr_paths
+                    else ""
+                )
+            return f"Error: collection_path {collection_path!r} was not found in cached JSON.{hint}"
+        coerced = _coerce_record_list(raw_records)
+        if coerced is None:
             return f"Error: collection_path {collection_path!r} does not refer to an array."
+        records = coerced
     elif isinstance(document, list):
         records = document
     elif isinstance(document, dict):
-        # A top-level object may itself be one record. A single unambiguous
-        # collection is also convenient for common MCP response envelopes.
+        # Discover an unambiguous collection across top-level lists, 1-level nested
+        # envelope lists (e.g. data.content), or stringified JSON/NDJSON fields (e.g. output).
         arrays = [value for value in document.values() if isinstance(value, list)]
-        records = arrays[0] if len(arrays) == 1 else [document]
+        if len(arrays) == 1:
+            records = arrays[0]
+        else:
+            nested_arrays = [
+                cv
+                for v in document.values()
+                if isinstance(v, dict)
+                for cv in v.values()
+                if isinstance(cv, list) and cv
+            ]
+            if len(nested_arrays) == 1:
+                records = nested_arrays[0]
+            else:
+                string_arrays = [
+                    coerced
+                    for v in document.values()
+                    if isinstance(v, str)
+                    and len(v) >= 2
+                    and v.lstrip().startswith(("{", "["))
+                    if (coerced := _coerce_record_list(v)) is not None
+                    and len(coerced) >= 2
+                ]
+                records = string_arrays[0] if len(string_arrays) == 1 else [document]
     else:
         return "Error: cached JSON root is not an object or array."
 

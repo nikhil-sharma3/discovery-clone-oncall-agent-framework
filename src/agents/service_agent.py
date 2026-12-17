@@ -168,6 +168,7 @@ class ServiceAgent:
                     "id": item["id"],
                     "status": item.get("status"),
                     "finding": item["finding"],
+                    "evidence_ids": item.get("evidence_ids", []),
                     "sources": item.get("sources", []),
                     "coverage": item.get("coverage", []),
                 }
@@ -198,6 +199,11 @@ class ServiceAgent:
                 + f"\nCurrent task checks (including outcome and coverage): {json.dumps(task_checks)}"
                 + "\n"
                 + completed_investigation_findings(state, max_chars=1600)
+                + (
+                    "\n" + manifest
+                    if (manifest := format_evidence_manifest(state))
+                    else ""
+                )
                 + "\n"
                 + shared_evidence(ctx.tool_calls_log, budget=2000)
             )
@@ -261,6 +267,8 @@ class ServiceAgent:
                     "If you agree a supported finding materially changes a teammate's planned check, use "
                     "steer_teammate now with that finding ID and the specific revised check. Each redirect replaces "
                     "the prior direction for its target. Include any still-relevant checks. "
+                    "If you call read_investigation_evidence, pass a cached evidence_id from the "
+                    "evidence manifest or a finding's evidence_ids list—not a shared-finding id. "
                     "Give one concise direction to continue or redirect this task, or begin with FINISH if it "
                     "should return its findings now. Leave unsupported conclusions open for final reconciliation."
                 ),
@@ -324,6 +332,7 @@ class ServiceAgent:
                 for check in ledger.get("checks", []):
                     if check.get("status") == "checked" and check.get("finding"):
                         included_findings.add((role, str(check.get("id", ""))))
+        initial_shared_findings = format_shared_findings(ctx.request_state)
         message = (
             f"Original user question:\n{ctx.query}\n\n"
             + format_approved_learning_context(ctx.request_state, self._agent_key)
@@ -334,7 +343,7 @@ class ServiceAgent:
             + f"\n\nTeam findings:\n{draft}\n\n"
             + self._format_tool_log(ctx.tool_calls_log)
             + "\n"
-            + format_shared_findings(ctx.request_state)
+            + initial_shared_findings
             + (
                 "\n" + manifest
                 if (manifest := format_evidence_manifest(ctx.request_state))
@@ -373,6 +382,7 @@ class ServiceAgent:
             "question and set needs_clarification to true. Otherwise set it to false. "
             'Return JSON {"draft": "...", "needs_clarification": false}.'
         )
+        calls_before_collation = len(ctx.tool_calls_log)
         ctx.request_state["_core_collating"] = True
         if ctx.request_state.get("_research_budget_exhausted"):
             ctx.request_state["_core_collation_after_limit"] = True
@@ -391,11 +401,35 @@ class ServiceAgent:
                     "[core] collation turn limit reached (%s); using gathered evidence",
                     error,
                 )
+                collation_calls = ctx.tool_calls_log[calls_before_collation:]
+                fresh_sections: list[str] = []
+                if collation_calls:
+                    fresh_sections.append(
+                        "New evidence gathered during CORE collation (authoritative; "
+                        "supersedes earlier partial gaps where resolved):\n"
+                        + shared_evidence(collation_calls, budget=16_000)
+                    )
+                fresh_completed = completed_investigation_findings(ctx.request_state)
+                if fresh_completed and fresh_completed != completed:
+                    fresh_sections.append(
+                        "Updated completed investigation findings after collation:\n"
+                        + fresh_completed
+                    )
+                fresh_findings = format_shared_findings(ctx.request_state)
+                if fresh_findings and fresh_findings != initial_shared_findings:
+                    fresh_sections.append(
+                        "Updated shared findings after collation:\n" + fresh_findings
+                    )
+                fallback_message = (
+                    message
+                    + ("\n\n" + "\n\n".join(fresh_sections) if fresh_sections else "")
+                    + "\nThe collation turn limit is exhausted. Use ALL evidence above—"
+                    "including the new evidence gathered during collation—to preserve "
+                    "supported findings and describe only remaining material gaps. Return JSON."
+                )
                 output = run_agent(
                     self._agent.clone(tools=[]),
-                    message
-                    + "\nThe collation turn limit is exhausted. Use the evidence above; "
-                    "preserve supported findings and describe any material gap. Return JSON.",
+                    fallback_message,
                     request_state=ctx.request_state,
                     tool_calls_log=ctx.tool_calls_log,
                     progress_callback=ctx.progress_callback,
@@ -577,6 +611,7 @@ class ServiceAgent:
         agent = self._agent
         if ctx.progress_review_tool:
             agent = agent.clone(tools=self._planned_tools(ctx))
+        calls_before_run = len(ctx.tool_calls_log)
         try:
             output = await run_agent_in_event_loop(
                 agent,
@@ -593,10 +628,19 @@ class ServiceAgent:
                 self._agent_key,
                 error,
             )
+            new_calls = ctx.tool_calls_log[calls_before_run:]
+            recent_evidence = (
+                "\n\nNew evidence gathered during this task (authoritative; "
+                "use these results directly):\n"
+                + shared_evidence(new_calls, budget=12_000)
+                if new_calls and ctx.focused_task
+                else ""
+            )
             try:
                 output = await run_agent_in_event_loop(
                     self._agent.clone(tools=[]),
                     self.build_user_message(ctx)
+                    + recent_evidence
                     + "\nInvestigation turn budget reached. Make no further tool calls. "
                     + "Return the supported partial findings for EVERY investigated service and name "
                     + 'unresolved gaps. Return JSON {"draft": "..."}.',

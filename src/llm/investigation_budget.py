@@ -15,6 +15,16 @@ class InvestigationBudgetExceeded(MaxTurnsExceeded):
 
 
 T = TypeVar("T")
+_COLLATING_LEAD_AGENTS = frozenset({"core", "identity_core"})
+
+
+def _is_lead_collation(run) -> bool:
+    return bool(
+        run
+        and run.request_state.get("_core_collating")
+        and len(run.active_agents) == 1
+        and run.active_agents[0] in _COLLATING_LEAD_AGENTS
+    )
 
 
 async def run_with_investigation_budget(
@@ -23,11 +33,7 @@ async def run_with_investigation_budget(
     """Serialize budgeted model requests so parallel agents cannot race past the cap."""
     run = current_request_context.get(None)
     tracker = get_token_tracker()
-    is_core_collation = bool(
-        run
-        and run.request_state.get("_core_collating")
-        and run.active_agents == ("core",)
-    )
+    is_core_collation = _is_lead_collation(run)
     if (
         run is None
         or tracker is None
@@ -69,10 +75,10 @@ def check_investigation_budget(tools: list) -> None:
     ):
         return
     state = run.request_state
-    # CORE's own synthesis may use tools after the research cap, as requested.
+    # The lead coordinator's own synthesis may use tools after the research cap.
     # Delegated agents share request_state, so they must still obey the cap while
-    # CORE is collating; otherwise a follow-up delegation becomes unbounded.
-    if state.get("_core_collating") and run.active_agents == ("core",):
+    # the lead is collating; otherwise a follow-up delegation becomes unbounded.
+    if _is_lead_collation(run):
         return
     maximum = state.get("_investigation_max_input_tokens", 0)
     # Once initialized, this is the shared research-only counter. The request

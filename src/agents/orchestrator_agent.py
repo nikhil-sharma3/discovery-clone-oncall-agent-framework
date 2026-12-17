@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import logging
 import os
+import re
 import tempfile
 import time
 from collections.abc import Callable
@@ -55,6 +57,67 @@ from src.services.metrics import QUERY_IN_PROGRESS, record_query
 
 logger = logging.getLogger(__name__)
 
+_PAGING_CONTROL_ARGS = frozenset(
+    {
+        "page",
+        "offset",
+        "cursor",
+        "after",
+        "before",
+        "page_token",
+        "pageToken",
+        "next_token",
+        "nextToken",
+        "batch",
+        "start_line",
+        "end_line",
+        "max_pages",
+        "all_pages",
+    }
+)
+_PAGE_SIZE_ARGS = frozenset(
+    {
+        "size",
+        "page_size",
+        "pageSize",
+        "limit",
+        "per_page",
+        "perPage",
+        "max_items",
+        "maxItems",
+    }
+)
+_BOOKKEEPING_AND_META_TOOLS = frozenset(
+    {
+        "discover_tools",
+        "read_shared_findings",
+        "update_shared_findings",
+        "update_investigation",
+        "resolve_runtime_scope",
+        "save_learning",
+        "search_knowledge",
+    }
+)
+_SECRET_KEY_RE = re.compile(
+    r"(?i)(password|secret|credential|authorization|api[_-]?key|access[_-]?token|refresh[_-]?token)"
+)
+_NEXT_CURSOR_FIELDS = (
+    "next_offset",
+    "nextOffset",
+    "next_cursor",
+    "nextCursor",
+    "endCursor",
+    "next_page",
+    "nextPage",
+    "next_page_token",
+    "nextPageToken",
+    "next_token",
+    "nextToken",
+    "next_batch",
+    "nextBatch",
+)
+_LARGE_OUTPUT_CHARS = 24_000
+
 
 def _call_succeeded(call: dict[str, Any]) -> bool:
     status = str(call.get("status") or "").strip().lower()
@@ -63,6 +126,268 @@ def _call_succeeded(call: dict[str, Any]) -> bool:
     if status == "failure":
         return False
     return call.get("success") is True
+
+
+def _decode_json_dict(raw: Any) -> dict[str, Any]:
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, str):
+        stripped = raw.lstrip()
+        if stripped.startswith("[Large result batch; "):
+            _, _, stripped = stripped.partition("]\n")
+        if stripped.startswith("{") and len(stripped) <= 250_000:
+            try:
+                parsed = json.loads(stripped)
+                if isinstance(parsed, dict):
+                    return parsed
+            except (TypeError, ValueError):
+                return {}
+    return {}
+
+
+def _canonical_fingerprint(tool_name: str, mapping: dict[str, Any]) -> str:
+    safe = {
+        str(k): v
+        for k, v in mapping.items()
+        if not _SECRET_KEY_RE.search(str(k)) and v is not None
+    }
+    encoded = json.dumps(
+        {"tool": tool_name, "args": safe},
+        sort_keys=True,
+        ensure_ascii=False,
+        default=str,
+    )
+    return hashlib.sha256(encoded.encode("utf-8", errors="replace")).hexdigest()
+
+
+def _output_has_more(parsed_out: dict[str, Any], raw_out: str) -> bool:
+    def _mapping_incomplete(d: dict[str, Any]) -> bool:
+        if d.get("complete") is False:
+            return True
+        if any(d.get(k) is True for k in ("has_more", "hasMore", "hasNextPage")):
+            return True
+        return any(
+            d.get(k) is not None and d.get(k) != "" and d.get(k) is not False
+            for k in _NEXT_CURSOR_FIELDS
+        )
+
+    if parsed_out:
+        if _mapping_incomplete(parsed_out):
+            return True
+        for val in list(parsed_out.values())[:12]:
+            if isinstance(val, dict) and _mapping_incomplete(val):
+                return True
+        return False
+    lowered = raw_out.lower()
+    return (
+        '"complete": false' in lowered
+        or '"complete":false' in lowered
+        or '"has_more": true' in lowered
+        or '"hasmore": true' in lowered
+        or '"hasnextpage": true' in lowered
+    )
+
+
+def _extract_fetched_pages(
+    args: dict[str, Any], parsed_out: dict[str, Any]
+) -> set[int]:
+    containers = [parsed_out] + [
+        v for v in list(parsed_out.values())[:12] if isinstance(v, dict)
+    ]
+    for container in containers:
+        first_p = container.get("firstPage", container.get("first_page"))
+        last_p = container.get("lastPage", container.get("last_page"))
+        if (
+            isinstance(first_p, int)
+            and not isinstance(first_p, bool)
+            and isinstance(last_p, int)
+            and not isinstance(last_p, bool)
+            and 0 <= first_p <= last_p
+            and (last_p - first_p) <= 100
+        ):
+            return set(range(first_p, last_p + 1))
+    page_arg = args.get("page")
+    if isinstance(page_arg, int) and not isinstance(page_arg, bool) and page_arg >= 0:
+        return {page_arg}
+    return set()
+
+
+def _extract_interval(
+    args: dict[str, Any], parsed_out: dict[str, Any]
+) -> tuple[int, int] | None:
+    start_line = args.get("start_line")
+    end_line = args.get("end_line")
+    if (
+        isinstance(start_line, int)
+        and not isinstance(start_line, bool)
+        and isinstance(end_line, int)
+        and not isinstance(end_line, bool)
+        and end_line >= start_line
+    ):
+        return (start_line, end_line + 1)
+    if args.get("batch") is None and "offset" in args:
+        off = args.get("offset")
+        if isinstance(off, int) and not isinstance(off, bool) and off >= 0:
+            next_off = parsed_out.get("next_offset", parsed_out.get("nextOffset"))
+            if (
+                isinstance(next_off, int)
+                and not isinstance(next_off, bool)
+                and next_off > off
+            ):
+                return (off, next_off)
+            return (off, off + 1)
+    return None
+
+
+def _intervals_overlap(candidate: tuple[int, int], seen: list[tuple[int, int]]) -> bool:
+    c_start, c_end = candidate
+    c_width = max(1, c_end - c_start)
+    for s_start, s_end in seen:
+        overlap = min(c_end, s_end) - max(c_start, s_start)
+        if overlap > 0 and (
+            overlap >= int(0.5 * c_width) or (c_start >= s_start and c_end <= s_end)
+        ):
+            return True
+    return False
+
+
+def _score_generic_call_inefficiencies(  # noqa: C901
+    calls: list[dict[str, Any]],
+    *,
+    explicitly_cited: set[int],
+    supported_finding_tools: set[str],
+    budget_exhausted: bool,
+) -> dict[int, float]:
+    """Score duplicate calls, overlapping pagination, fragmented small-page loops, and uncited oversized dumps generically."""
+    penalties: dict[int, float] = {}
+    seen_full_calls: set[str] = set()
+    seen_pages_by_scope: dict[tuple[str, Any], set[int]] = {}
+    seen_batches_by_scope: dict[str, set[int]] = {}
+    seen_intervals_by_scope: dict[str, list[tuple[int, int]]] = {}
+    paging_calls_by_scope: dict[str, int] = {}
+    small_page_incomplete_by_tool: dict[str, int] = {}
+
+    for index, call in enumerate(calls, start=1):
+        if not isinstance(call, dict) or call.get("internal") or call.get("dedup"):
+            continue
+        tool_name = str(call.get("tool") or "")
+        if (
+            not tool_name
+            or tool_name in _BOOKKEEPING_AND_META_TOOLS
+            or tool_name.startswith("delegate_to_")
+            or not _call_succeeded(call)
+        ):
+            continue
+
+        raw_args = (
+            call.get("input")
+            if call.get("input") is not None
+            else call.get("arguments")
+        )
+        args = (
+            _decode_json_dict(raw_args) if not isinstance(raw_args, dict) else raw_args
+        )
+        raw_out = str(call.get("output") or "")
+        parsed_out = _decode_json_dict(call.get("output"))
+
+        full_fp = _canonical_fingerprint(tool_name, args)
+        if full_fp in seen_full_calls:
+            call["_efficiency_issue"] = "duplicate_call"
+            penalties[index] = 0.1
+            continue
+        seen_full_calls.add(full_fp)
+
+        scope_args = {
+            k: v
+            for k, v in args.items()
+            if k not in _PAGING_CONTROL_ARGS and k not in _PAGE_SIZE_ARGS
+        }
+        scope_fp = _canonical_fingerprint(tool_name, scope_args)
+        size_entry = next(
+            (
+                (k, args[k])
+                for k in _PAGE_SIZE_ARGS
+                if isinstance(args.get(k), int) and not isinstance(args.get(k), bool)
+            ),
+            None,
+        )
+        size_key = size_entry[0] if size_entry else None
+        requested_size = size_entry[1] if size_entry else None
+
+        # 1. Page-number overlap for identical non-paging scope and page size.
+        pages = _extract_fetched_pages(args, parsed_out)
+        if pages:
+            page_scope_key = (scope_fp, requested_size)
+            prior_pages = seen_pages_by_scope.setdefault(page_scope_key, set())
+            if pages & prior_pages:
+                call["_efficiency_issue"] = "overlapping_pagination"
+                penalties[index] = 0.15
+            prior_pages.update(pages)
+
+        # 2. Batch-index overlap for identical non-paging scope.
+        batch_arg = args.get("batch")
+        if isinstance(batch_arg, int) and not isinstance(batch_arg, bool):
+            prior_batches = seen_batches_by_scope.setdefault(scope_fp, set())
+            if batch_arg in prior_batches:
+                call["_efficiency_issue"] = "overlapping_pagination"
+                penalties[index] = 0.15
+            prior_batches.add(batch_arg)
+
+        # 3. Offset or line-range overlap for identical non-paging scope.
+        interval = _extract_interval(args, parsed_out)
+        if interval is not None:
+            prior_intervals = seen_intervals_by_scope.setdefault(scope_fp, [])
+            if _intervals_overlap(interval, prior_intervals):
+                call["_efficiency_issue"] = "overlapping_pagination"
+                penalties[index] = 0.15
+            prior_intervals.append(interval)
+
+        # 4. Fragmented multi-slice scanning on the same scope, or repeatedly requesting
+        # far below the tool's live schema maximum when results remain incomplete.
+        used_paging_arg = any(
+            args.get(k) is not None
+            for k in ("page", "offset", "cursor", "page_token", "pageToken", "batch")
+        )
+        has_more = _output_has_more(parsed_out, raw_out)
+        if used_paging_arg or has_more:
+            paging_calls_by_scope[scope_fp] = paging_calls_by_scope.get(scope_fp, 0) + 1
+            if paging_calls_by_scope[scope_fp] >= 4 and index not in penalties:
+                call["_efficiency_issue"] = "fragmented_pagination"
+                penalties[index] = 0.25
+        raw_contract = call.get("input_contract")
+        field_spec = (
+            raw_contract.get(size_key)
+            if isinstance(raw_contract, dict) and size_key is not None
+            else None
+        )
+        schema_max = field_spec.get("maximum") if isinstance(field_spec, dict) else None
+        is_suboptimal_page_size = (
+            isinstance(requested_size, int)
+            and requested_size > 0
+            and isinstance(schema_max, (int, float))
+            and not isinstance(schema_max, bool)
+            and requested_size * 2 <= schema_max
+        )
+        if is_suboptimal_page_size and has_more:
+            small_page_incomplete_by_tool[tool_name] = (
+                small_page_incomplete_by_tool.get(tool_name, 0) + 1
+            )
+            if small_page_incomplete_by_tool[tool_name] >= 2 and index not in penalties:
+                call["_efficiency_issue"] = "fragmented_pagination"
+                penalties[index] = 0.25
+
+        # 5. Uncited oversized output when the run exhausted its research token budget.
+        if (
+            budget_exhausted
+            and index not in penalties
+            and index not in explicitly_cited
+            and tool_name not in supported_finding_tools
+            and len(raw_out) > _LARGE_OUTPUT_CHARS
+        ):
+            call["_efficiency_issue"] = "uncited_large_output"
+            penalties[index] = 0.25
+
+    return penalties
 
 
 class OrchestratorAgent:
@@ -880,8 +1205,43 @@ class OrchestratorAgent:
                         continue
                     labels.setdefault(call_number, []).append(target)
 
-        # Also credit successful calls cited by current-run supported findings
-        # when no completed check already labeled them.
+        # Credit exact call_id references in supported findings first, then score
+        # generic call inefficiencies before broad tool-name attribution so redundant
+        # or overlapping calls are not falsely rewarded with 0.8.
+        call_index_by_id = {
+            str(call.get("call_id")): idx
+            for idx, call in enumerate(calls, start=1)
+            if isinstance(call, dict) and call.get("call_id")
+        }
+        supported_finding_tools: set[str] = set()
+        for finding in shared_findings(state):
+            if finding.get("carried_forward") or finding.get("status") != "supported":
+                continue
+            for tool_name in finding.get("evidence_tools", []):
+                if isinstance(tool_name, str) and tool_name:
+                    supported_finding_tools.add(tool_name)
+            for eid in finding.get("evidence_ids", []) or []:
+                idx = call_index_by_id.get(str(eid))
+                if (
+                    idx is not None
+                    and _call_succeeded(calls[idx - 1])
+                    and not calls[idx - 1].get("internal")
+                    and not calls[idx - 1].get("dedup")
+                ):
+                    labels.setdefault(idx, []).append(0.9)
+
+        inefficiency_penalties = _score_generic_call_inefficiencies(
+            calls,
+            explicitly_cited=set(labels.keys()),
+            supported_finding_tools=supported_finding_tools,
+            budget_exhausted=bool(state.get("_research_budget_exhausted")),
+        )
+        for index, penalty_score in inefficiency_penalties.items():
+            if index not in labels:
+                labels[index] = [penalty_score]
+
+        # Also credit clean successful calls cited by current-run supported findings
+        # when no completed check or efficiency signal already labeled them.
         for finding in shared_findings(state):
             if finding.get("carried_forward") or finding.get("status") != "supported":
                 continue

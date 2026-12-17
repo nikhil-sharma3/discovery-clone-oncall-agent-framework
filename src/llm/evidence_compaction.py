@@ -15,9 +15,10 @@ _COMPACTION_THRESHOLD_CHARS = 24_000
 _HISTORY_COMPACTION_THRESHOLD_CHARS = 16_000
 _COMPACTED_OUTPUT_CHARS = 2_400
 _MAX_INLINE_TOOL_RESULT_CHARS = 24_000
-_UNCOMPACTED_HIGH_WATER_CHARS = 240_000
-_UNCOMPACTED_PRESSURE_HIGH_WATER_CHARS = 140_000
-_MIN_COMPACTION_SAVINGS_CHARS = 24_000
+_UNCOMPACTED_HIGH_WATER_CHARS = 120_000
+_UNCOMPACTED_PRESSURE_HIGH_WATER_CHARS = 60_000
+_MIN_COMPACTION_SAVINGS_CHARS = 12_000
+_MIN_PRESSURE_COMPACTION_SAVINGS_CHARS = 6_000
 _EVIDENCE_BATCH_CHARS = 12_000
 _MAX_EVIDENCE_ENTRY_CHARS = 2_000_000
 _MAX_PERSISTED_EVIDENCE_ENTRIES = 128
@@ -94,6 +95,201 @@ def _task_text(run, tool_input: str = "") -> str:
     )
 
 
+_CANONICAL_TOP_COLLECTION_KEYS = (
+    "items",
+    "resources",
+    "results",
+    "pods",
+    "deployments",
+)
+_ENVELOPE_COLLECTION_KEYS = frozenset(
+    {
+        *_CANONICAL_TOP_COLLECTION_KEYS,
+        "records",
+        "entries",
+        "content",
+        "nodes",
+        "edges",
+        "hits",
+        "rows",
+        "documents",
+        "events",
+        "logs",
+        "matches",
+        "objects",
+        "files",
+        "commits",
+        "issues",
+        "executions",
+        "runs",
+        "data",
+    }
+)
+_ENVELOPE_SKIP_LIST_KEYS = frozenset({"warnings", "errors", "messages", "notices"})
+
+
+def _unwrap_record_list(items: list) -> list:
+    """Unwrap single-element nested arrays (e.g. `[[...]]` projections) without losing flat lists."""
+    current = items
+    while len(current) == 1 and isinstance(current[0], list):
+        current = current[0]
+    return current
+
+
+def _compact_first_metadata(meta: dict[str, Any]) -> dict[str, Any]:
+    """Order compact scalar/cursor fields ahead of multi-hundred-char strings so context[:1000] retains cursors."""
+    scored: list[tuple[int, int, str, Any]] = []
+    for index, (key, value) in enumerate(meta.items()):
+        encoded_len = len(json.dumps(value, ensure_ascii=False, default=str))
+        bucket = 0 if encoded_len <= 256 else 1
+        scored.append((bucket, index, key, value))
+    scored.sort(key=lambda item: (item[0], item[1]))
+    return {key: value for _bucket, _idx, key, value in scored}
+
+
+def _is_nonempty_collection_candidate(
+    key: str, candidate: list, doc_chars: int
+) -> bool:
+    unwrapped = _unwrap_record_list(candidate)
+    if not unwrapped:
+        return False
+    lowered = str(key).casefold()
+    if lowered in _ENVELOPE_SKIP_LIST_KEYS:
+        return False
+    if lowered in _ENVELOPE_COLLECTION_KEYS:
+        return True
+    if len(unwrapped) < 2 or doc_chars < 4_000:
+        return False
+    list_chars = len(json.dumps(unwrapped, ensure_ascii=False, default=str))
+    return list_chars >= 4_000 and list_chars >= int(doc_chars * 0.6)
+
+
+def _dedup_records(items: list) -> list:
+    seen: set[bytes] = set()
+    unique: list = []
+    for item in items:
+        if isinstance(item, (dict, list)):
+            raw = json.dumps(
+                item, sort_keys=True, ensure_ascii=False, default=str
+            ).encode("utf-8")
+            digest = hashlib.blake2b(raw, digest_size=12).digest()
+            if digest in seen:
+                continue
+            seen.add(digest)
+        unique.append(item)
+    return unique
+
+
+def _metadata_within_envelope_bounds(extracted: list, metadata: dict[str, Any]) -> bool:
+    """Ensure remaining metadata does not dwarf the extracted list (preventing context[:1000] data loss)."""
+    if not metadata:
+        return True
+    meta_chars = len(json.dumps(metadata, ensure_ascii=False, default=str))
+    if meta_chars <= 4_000:
+        return True
+    list_chars = len(json.dumps(extracted, ensure_ascii=False, default=str))
+    return meta_chars <= list_chars
+
+
+def _extract_dict_records(
+    document: dict[str, Any],
+) -> tuple[list, dict[str, Any] | None]:  # noqa: C901
+    """Generically extract record arrays from top-level or 1-level nested JSON envelopes."""
+    doc_chars = len(json.dumps(document, ensure_ascii=False, default=str))
+
+    top_collections = [
+        key
+        for key, value in document.items()
+        if isinstance(value, list)
+        and _is_nonempty_collection_candidate(key, value, doc_chars)
+    ]
+    if top_collections:
+        extracted: list = []
+        for key in top_collections:
+            extracted.extend(_unwrap_record_list(document[key]))
+        if len(top_collections) > 1:
+            extracted = _dedup_records(extracted)
+        raw_meta = {k: v for k, v in document.items() if k not in top_collections}
+        if _metadata_within_envelope_bounds(extracted, raw_meta):
+            ordered = _compact_first_metadata(raw_meta)
+            return extracted, (ordered or None)
+
+    # Scan 1-level nested sub-objects (e.g. REST/GraphQL `{"data": {"content": [...]}, "pagination": {...}}`).
+    nested_extracted: list = []
+    matched_parents: dict[str, set[str]] = {}
+    for parent_key, parent_val in document.items():
+        if not isinstance(parent_val, dict):
+            continue
+        parent_chars = len(json.dumps(parent_val, ensure_ascii=False, default=str))
+        for child_key, child_val in parent_val.items():
+            if isinstance(child_val, list) and _is_nonempty_collection_candidate(
+                child_key, child_val, max(doc_chars, parent_chars)
+            ):
+                matched_parents.setdefault(parent_key, set()).add(child_key)
+                nested_extracted.extend(_unwrap_record_list(child_val))
+    if matched_parents:
+        if sum(len(v) for v in matched_parents.values()) > 1:
+            nested_extracted = _dedup_records(nested_extracted)
+        meta_copy: dict[str, Any] = {}
+        for key, value in document.items():
+            if key in matched_parents and isinstance(value, dict):
+                rem = {k: v for k, v in value.items() if k not in matched_parents[key]}
+                if rem:
+                    meta_copy[key] = rem
+            else:
+                meta_copy[key] = value
+        if _metadata_within_envelope_bounds(nested_extracted, meta_copy):
+            ordered = _compact_first_metadata(meta_copy)
+            return nested_extracted, (ordered or None)
+
+    # Check stringified JSON array or NDJSON fields inside tool wrappers (e.g. `{"output": "[...]" | "{...}\n{...}"}`).
+    for key, value in document.items():
+        if not isinstance(value, str) or len(value) < 512:
+            continue
+        stripped_val = value.lstrip()
+        if stripped_val.startswith("["):
+            try:
+                parsed = json.loads(stripped_val)
+            except (TypeError, ValueError):
+                parsed = None
+            if isinstance(parsed, list) and len(_unwrap_record_list(parsed)) >= 2:
+                unwrapped = _unwrap_record_list(parsed)
+                raw_meta = {k: v for k, v in document.items() if k != key}
+                if _metadata_within_envelope_bounds(unwrapped, raw_meta):
+                    ordered = _compact_first_metadata(raw_meta)
+                    return unwrapped, (ordered or None)
+        elif stripped_val.startswith("{") and "\n" in stripped_val:
+            ndjson_records = []
+            for raw_line in stripped_val.splitlines():
+                line = raw_line.strip()
+                if not line or not line.startswith("{"):
+                    continue
+                try:
+                    obj = json.loads(line)
+                except (TypeError, ValueError):
+                    continue
+                if isinstance(obj, dict):
+                    ndjson_records.append(obj)
+            if len(ndjson_records) >= 2:
+                raw_meta = {k: v for k, v in document.items() if k != key}
+                if _metadata_within_envelope_bounds(ndjson_records, raw_meta):
+                    ordered = _compact_first_metadata(raw_meta)
+                    return ndjson_records, (ordered or None)
+
+    # Preserve original empty-list fallback for canonical top-level collection keys when no records exist.
+    empty_canonical = next(
+        (key for key in _CANONICAL_TOP_COLLECTION_KEYS if document.get(key) == []),
+        None,
+    )
+    if empty_canonical is not None:
+        raw_meta = {k: v for k, v in document.items() if k != empty_canonical}
+        if _metadata_within_envelope_bounds([], raw_meta):
+            ordered = _compact_first_metadata(raw_meta)
+            return [], (ordered or None)
+
+    return [document], None
+
+
 def _extract_records(output: str) -> tuple[str, list]:  # noqa: C901
     """Extract JSON documents or useful text lines without splitting records."""
     decoder = json.JSONDecoder()
@@ -124,27 +320,12 @@ def _extract_records(output: str) -> tuple[str, list]:  # noqa: C901
     records = []
     for document in documents:
         if isinstance(document, list):
-            records.extend(document)
+            records.extend(_unwrap_record_list(document))
         elif isinstance(document, dict):
-            collection_key = next(
-                (
-                    key
-                    for key in ("items", "resources", "results", "pods", "deployments")
-                    if isinstance(document.get(key), list)
-                ),
-                None,
-            )
-            if collection_key is None:
-                records.append(document)
-            else:
-                records.extend(document[collection_key])
-                metadata = {
-                    key: value
-                    for key, value in document.items()
-                    if key != collection_key
-                }
-                if metadata:
-                    context.append(json.dumps(metadata, ensure_ascii=False))
+            extracted, metadata = _extract_dict_records(document)
+            records.extend(extracted)
+            if metadata:
+                context.append(json.dumps(metadata, ensure_ascii=False))
         else:
             records.append(document)
 
@@ -355,8 +536,9 @@ def _ranked_old_result_excerpt(  # noqa: C901 - selects complete records before 
             default=str,
         )
     return (
-        f"{_OLDER_RESULT_MARKER}full evidence_id={evidence_id}. Use read_investigation_evidence "
-        f"to retrieve exact content or more relevant records. This excerpt is relevance-ranked, "
+        f"{_OLDER_RESULT_MARKER}full evidence_id={evidence_id}. Use process_investigation_evidence "
+        f"or run_local_python (get_evidence_json('{evidence_id}')) for structured JSON, or "
+        f"read_investigation_evidence for text excerpts. This excerpt is relevance-ranked, "
         f"not a completeness check.]\n{excerpt}"
     )
 
@@ -367,9 +549,11 @@ def _large_result_batch(evidence_id: str, batch_data: dict) -> str:
     return (
         f"{_BATCH_MARKER}showing the most relevant complete records first "
         f"(batch 1 of {total}; {batch_data['records_total']} records total). "
-        f"This is not the full result. Use read_investigation_evidence with "
-        f"batch=1 for the next group (batch indexes start at 0); inspect all batches before making an "
-        f"absence or completeness claim.]\n{page}"
+        f"This is not the full result. For structured JSON, prefer filtering or aggregating "
+        f"in one pass with process_investigation_evidence or run_local_python "
+        f"(get_evidence_json('{evidence_id}')) instead of paging raw batches; for unstructured text, "
+        f"use read_investigation_evidence with batch=1 for the next group (batch indexes start at 0). "
+        f"Inspect all relevant records before making an absence or completeness claim.]\n{page}"
     )
 
 
@@ -917,16 +1101,51 @@ def compact_model_input(data):  # noqa: C901 - integrates evidence, direction, a
     )
     tool_guidance = state.get("_tool_guidance")
     procedural_guidance = ""
+    extra_guidance_sections: list[str] = []
     if tool_guidance is not None:
         try:
             cache = state.setdefault("_tool_guidance_cache", {})
             delivered = state.setdefault("_tool_guidance_delivered", set())
             key = (recommendation["provider"], recommended_tool)
             if key not in cache:
-                cache[key] = tool_guidance.guidance_for(*key)
+                loaded = tool_guidance.guidance_for(*key)
+                cache[key] = loaded if isinstance(loaded, str) else ""
             if key not in delivered and cache[key]:
                 procedural_guidance = cache[key]
                 delivered.add(key)
+
+            # Also surface guidance once for non-local tools actually invoked in recent turns
+            # when the agent overrode the ranker's prediction (no extra calls on Turn 0).
+            from src.agents.tool_selection import mcp_provider_for_tool
+
+            for call in reversed((getattr(run, "tool_calls_log", []) or [])[-4:]):
+                if len(extra_guidance_sections) >= 2 or not isinstance(call, dict):
+                    break
+                used_name = str(call.get("tool") or "")
+                if (
+                    not used_name
+                    or used_name == recommended_tool
+                    or used_name in _BOOKKEEPING_TOOLS
+                    or used_name.startswith("delegate_to_")
+                    or call.get("internal")
+                ):
+                    continue
+                used_provider = mcp_provider_for_tool(used_name) or "local"
+                if used_provider == "local":
+                    continue
+                used_key = (used_provider, used_name)
+                if used_key in delivered:
+                    continue
+                if used_key not in cache:
+                    loaded_extra = tool_guidance.guidance_for(*used_key)
+                    cache[used_key] = (
+                        loaded_extra if isinstance(loaded_extra, str) else ""
+                    )
+                if cache[used_key]:
+                    extra_guidance_sections.append(
+                        f"Operational guidance for `{used_name}` ({used_provider}):\n{cache[used_key]}"
+                    )
+                    delivered.add(used_key)
         except Exception:
             import logging
 
@@ -951,6 +1170,7 @@ def compact_model_input(data):  # noqa: C901 - integrates evidence, direction, a
         )
     )
     runtime_context.append(tool_context)
+    runtime_context.extend(extra_guidance_sections)
     return _append_runtime_context(model_data, runtime_context)
 
 
@@ -1078,6 +1298,8 @@ def _compact_model_input(data):  # noqa: C901
         len(compacted[idx]["output"])
         for idx, item in outputs
         if (item.get("call_id") or "") not in compacted_excerpts
+        and not compacted[idx]["output"].startswith(_BATCH_MARKER)
+        and not compacted[idx]["output"].startswith(_OLDER_RESULT_MARKER)
     )
     high_water = (
         _UNCOMPACTED_PRESSURE_HIGH_WATER_CHARS
@@ -1136,10 +1358,13 @@ def _compact_model_input(data):  # noqa: C901
             pending_compactions.append((index, item, key, excerpt, saved))
             candidate_saved += saved
 
-    # Avoid busting the prompt cache for a small savings wave unless under budget pressure.
-    if pending_compactions and (
-        pressure or candidate_saved >= _MIN_COMPACTION_SAVINGS_CHARS
-    ):
+    # Avoid busting the prompt cache for tiny savings waves even under budget pressure.
+    min_required_savings = (
+        _MIN_PRESSURE_COMPACTION_SAVINGS_CHARS
+        if pressure
+        else _MIN_COMPACTION_SAVINGS_CHARS
+    )
+    if pending_compactions and candidate_saved >= min_required_savings:
         for index, item, key, excerpt, saved in pending_compactions:
             compacted_excerpts[key] = excerpt
             compacted[index] = {**item, "output": excerpt}

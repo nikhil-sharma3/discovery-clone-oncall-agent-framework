@@ -422,9 +422,12 @@ class CompactionTests(unittest.TestCase):
             self.assertIs(compact_model_input(data), data.model_data)
 
     def test_moderate_inline_outputs_do_not_bust_prompt_cache_below_high_water(self):
+        from src.llm.evidence_compaction import _UNCOMPACTED_HIGH_WATER_CHARS
+
         run = AgentRunContext()
         items = []
-        # 10 outputs * ~16K chars = ~160K chars (< 240K high-water mark) -> stays cache-stable
+        # 10 outputs comfortably below the active high-water mark -> stays cache-stable
+        per_output_chars = max(1_000, (_UNCOMPACTED_HIGH_WATER_CHARS // 10) - 2_000)
         for index in range(10):
             items.extend(
                 [
@@ -437,7 +440,7 @@ class CompactionTests(unittest.TestCase):
                     {
                         "type": "function_call_output",
                         "call_id": str(index),
-                        "output": "x" * 16_000,
+                        "output": "x" * per_output_chars,
                     },
                 ]
             )

@@ -907,6 +907,31 @@ class SlackAgentMixin:
         self._slack_playground_conversations_sf = session_factory
         return conversations
 
+    @staticmethod
+    def _compact_token_usage(usage: Any) -> dict[str, Any] | None:
+        if not isinstance(usage, dict):
+            return None
+        total_in = int(usage.get("total_input_tokens") or 0)
+        total_out = int(usage.get("total_output_tokens") or 0)
+        cache_write = int(usage.get("total_cache_creation_input_tokens") or 0)
+        cache_read = int(usage.get("total_cache_read_input_tokens") or 0)
+        if not (total_in or total_out or cache_write or cache_read):
+            return None
+        pct = usage.get("effective_cache_hit_pct")
+        effective_pct = (
+            float(pct)
+            if pct is not None
+            else (round((cache_read / total_in) * 100.0, 1) if total_in > 0 else 0.0)
+        )
+        return {
+            "total_input_tokens": total_in,
+            "total_output_tokens": total_out,
+            "total_cache_creation_input_tokens": cache_write,
+            "total_cache_read_input_tokens": cache_read,
+            "effective_cache_hit_pct": effective_pct,
+            "estimated_cost_usd": float(usage.get("estimated_cost_usd") or 0.0),
+        }
+
     async def _save_playground_conversation(
         self,
         *,
@@ -918,6 +943,7 @@ class SlackAgentMixin:
         visible_messages: list[dict[str, Any]] | None = None,
         bot_id: str | None = None,
         user_names: dict[str, str] | None = None,
+        team: str = "core",
     ) -> bool:
         """Persist Slack thread turns into PlaygroundConversations so Slack runs appear in Playground."""
         if not conversation_id or not isinstance(result.get("response"), str):
@@ -978,12 +1004,16 @@ class SlackAgentMixin:
             "role": "assistant",
             "content": result["response"],
             "investigation_context": result.get("investigation_context"),
+            "team": team,
         }
         if query_id:
             assistant_entry["query_id"] = str(query_id)
+        compact_usage = self._compact_token_usage(result.get("token_usage"))
+        if compact_usage is not None:
+            assistant_entry["token_usage"] = compact_usage
         messages.extend(
             [
-                {"role": "user", "content": user_content},
+                {"role": "user", "content": user_content, "team": team},
                 assistant_entry,
             ]
         )
@@ -1815,10 +1845,24 @@ class SlackAgentMixin:
             updated_evidence: dict[str, str | None] = {"blob": None}
 
             try:
+                prior_findings = thread_shared_findings(all_context_messages)
+                if not prior_findings and is_thread_reply:
+                    try:
+                        saved_msgs = await asyncio.to_thread(
+                            self._playground_conversations().load, conversation_id
+                        )
+                        if isinstance(saved_msgs, list) and saved_msgs:
+                            prior_findings = thread_shared_findings(saved_msgs)
+                    except Exception:
+                        logger.debug(
+                            "[slack] could not hydrate prior_findings from saved conversation_id=%s",
+                            conversation_id,
+                            exc_info=True,
+                        )
                 result = await self._run_agent_query(
                     prepared_query,
                     user_statements=user_statements,
-                    prior_findings=thread_shared_findings(all_context_messages),
+                    prior_findings=prior_findings,
                     team=team,
                     conversation_id=conversation_id,
                     prior_secret_clipboard=prior_clipboard,
@@ -1904,6 +1948,7 @@ class SlackAgentMixin:
                     visible_messages=visible_messages,
                     bot_id=bot_id,
                     user_names=user_names,
+                    team=team,
                 )
                 return
 
@@ -1920,6 +1965,7 @@ class SlackAgentMixin:
                 visible_messages=visible_messages,
                 bot_id=bot_id,
                 user_names=user_names,
+                team=team,
             )
         finally:
             for temp_path in temp_har_paths:
@@ -1943,6 +1989,7 @@ class SlackAgentMixin:
         visible_messages: list[dict[str, Any]] | None = None,
         bot_id: str | None = None,
         user_names: dict[str, str] | None = None,
+        team: str = "core",
     ) -> None:
         merged_user_names = {
             **(getattr(self, "_user_display_names_cache", None) or {}),
@@ -1981,6 +2028,7 @@ class SlackAgentMixin:
             visible_messages=visible_messages,
             bot_id=resolved_bot_id,
             user_names=user_names,
+            team=team,
         )
         logger.debug(
             "[slack] clarification request posted channel=%s thread=%s",
@@ -2122,6 +2170,7 @@ class SlackAgentMixin:
             user_email=user_email,
             conversation_id=conversation_id,
             user_question=query,
+            team=str(pending.get("team") or "core"),
         )
 
     async def _replace_clarification_message(
@@ -2160,6 +2209,7 @@ class SlackAgentMixin:
         visible_messages: list[dict[str, Any]] | None = None,
         bot_id: str | None = None,
         user_names: dict[str, str] | None = None,
+        team: str = "core",
     ) -> None:
         query_id = await self._record_audit_and_tokens(
             query=query,
@@ -2176,6 +2226,7 @@ class SlackAgentMixin:
             visible_messages=visible_messages,
             bot_id=bot_id,
             user_names=user_names,
+            team=team,
         )
         merged_user_names = {
             **(getattr(self, "_user_display_names_cache", None) or {}),

@@ -52,8 +52,15 @@ _ERRORS = (
 
 
 def _diagnostic(
-    stage, repo="", ref="", path="", *, reason="", fallback="", error_type=""
-):
+    stage: str,
+    repo: str = "",
+    ref: str = "",
+    path: str = "",
+    *,
+    reason: object = "",
+    fallback: str = "",
+    error_type: str = "",
+) -> None:
     if not logger.isEnabledFor(logging.DEBUG):
         return
     event = {
@@ -621,10 +628,27 @@ def create_repository_tools(  # noqa: C901
             )
             owner, repository = _repo_owner_and_name(repo)
             refresh_note = freshness(repo, item.ref)
+            overlap_note = ""
+            if not item.pattern and selected:
+                cur_range = (selected[0] + 1, selected[-1] + 1)
+                read_ranges = state.setdefault("_repository_read_ranges", {})
+                range_key = (repo, item.path, resolved_ref)
+                prior_ranges = read_ranges.setdefault(range_key, [])
+                if any(
+                    min(cur_range[1], prev[1]) >= max(cur_range[0], prev[0])
+                    for prev in prior_ranges
+                ):
+                    overlap_note = (
+                        "Note: part or all of this line range was already read earlier in this "
+                        "investigation; publish key facts to update_shared_findings or use a "
+                        "targeted pattern instead of re-reading overlapping slices.\n"
+                    )
+                prior_ranges.append(cur_range)
             results.append(
                 f"Repo: {owner}/{repository}\nPath: {item.path}\nRef: {item.ref}; "
                 f"resolved commit: {resolved_ref}; file SHA: {sha}; cached: {cached}\n"
                 + (refresh_note + "\n" if refresh_note else "")
+                + overlap_note
                 + f"URL: https://github.com/{owner}/{repository}/blob/{resolved_ref}/{item.path}\n"
                 f"File has {len(lines)} lines, fully cached for this investigation.\n{excerpt or 'No matching lines.'}\n"
                 + (

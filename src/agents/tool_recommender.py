@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import math
 import queue
@@ -21,39 +22,123 @@ from src.db.models import ToolRecommendationWeight
 logger = logging.getLogger(__name__)
 
 _WORD = re.compile(r"[a-z0-9_./-]+", re.IGNORECASE)
+_PREAMBLE_RE = re.compile(
+    r"^Current time:\s*\S+\.\s*Use this as the reference[^\n]*\n+",
+    re.IGNORECASE,
+)
+_ATTACHMENT_FOOTER_RE = re.compile(
+    r"\n+(?:Files attached to this request:|Skipped unsupported binary/video attachments)[^\n]*",
+    re.IGNORECASE,
+)
+
 _STOP_WORDS = frozenset(
     {
         "a",
+        "about",
+        "after",
+        "already",
+        "also",
         "an",
         "and",
+        "any",
         "are",
         "as",
         "at",
         "be",
+        "before",
+        "between",
         "by",
+        "can",
+        "could",
+        "does",
+        "during",
+        "each",
         "for",
         "from",
+        "had",
+        "has",
+        "have",
         "in",
+        "into",
         "is",
         "it",
+        "made",
+        "make",
+        "may",
+        "must",
+        "not",
         "of",
         "on",
+        "only",
         "or",
+        "other",
+        "our",
+        "prior",
+        "should",
+        "that",
         "the",
+        "their",
+        "them",
+        "then",
+        "there",
+        "these",
+        "this",
+        "those",
+        "through",
         "to",
+        "use",
+        "used",
+        "using",
         "was",
         "what",
         "when",
         "where",
+        "whether",
         "which",
+        "will",
         "with",
+        "without",
+        "would",
     }
 )
+
+_BOOKKEEPING_TOOLS = frozenset(
+    {
+        "discover_tools",
+        "read_shared_findings",
+        "update_shared_findings",
+        "update_investigation",
+    }
+)
+_EVIDENCE_UTILITY_TOOLS = frozenset(
+    {
+        "read_investigation_evidence",
+        "process_investigation_evidence",
+        "run_local_python",
+    }
+)
+_NEXT_CURSOR_KEYS = (
+    "next_offset",
+    "nextOffset",
+    "next_cursor",
+    "nextCursor",
+    "endCursor",
+    "next_page",
+    "nextPage",
+    "next_page_token",
+    "nextPageToken",
+    "next_token",
+    "nextToken",
+    "next_batch",
+    "nextBatch",
+)
+
 _LEARNING_RATE = 0.08
 _FEATURE_BUCKETS = 4_096
 _QUERY_FEATURES = 48
 _LEARNING_QUEUE_CAPACITY = 256
 _LEARNING_BATCH_SIZE = 64
+_LARGE_OUTPUT_CHARS = 24_000
 _ERROR_PREFIXES = (
     "error",
     "tool error",
@@ -62,13 +147,40 @@ _ERROR_PREFIXES = (
 )
 
 
-def _terms(value: str) -> set[str]:
+def _clean_query_text(raw: str) -> str:
+    """Strip framework-injected timestamp/thread/attachment wrappers before extracting lexical features."""
+    if not raw:
+        return ""
+    cleaned = _PREAMBLE_RE.sub("", raw.strip())
+    cleaned = _ATTACHMENT_FOOTER_RE.sub("", cleaned)
+    if "\n\n## Current question\n" in cleaned:
+        prior, _, current = cleaned.rpartition("\n\n## Current question\n")
+        user_lines = [
+            line.removeprefix("[user]:").strip()
+            for line in prior.splitlines()
+            if line.startswith("[user]:")
+        ]
+        anchor = " ".join(user_lines[-2:])
+        return f"{current.strip()} {anchor}".strip()
+    return cleaned.strip()
+
+
+def _whole_terms(value: str) -> set[str]:
     return {
         word.casefold().strip("._/-")
         for word in _WORD.findall(value.casefold())
         if len(word.strip("._/-")) > 2
         and word.casefold().strip("._/-") not in _STOP_WORDS
     }
+
+
+def _terms(value: str) -> set[str]:
+    result = _whole_terms(value)
+    for word in list(result):
+        for part in re.split(r"[._/-]+", word):
+            if len(part) > 2 and part not in _STOP_WORDS:
+                result.add(part)
+    return result
 
 
 def _feature_key(value: str) -> str:
@@ -97,6 +209,57 @@ def _recent_tool_calls(run) -> list[dict[str, Any]]:
     ]
 
 
+def _dict_reports_incomplete(mapping: dict[str, Any]) -> bool:
+    if mapping.get("complete") is False:
+        return True
+    if any(mapping.get(k) is True for k in ("has_more", "hasMore", "hasNextPage")):
+        return True
+    for key in _NEXT_CURSOR_KEYS:
+        val = mapping.get(key)
+        if val is not None and val != "" and val is not False:
+            return True
+    return False
+
+
+def _has_incomplete_pagination(call: dict[str, Any]) -> bool:
+    """Detect whether a tool response reports more pages/batches/offsets using generic cursor conventions."""
+    if _call_failed(call):
+        return False
+    raw_out = call.get("output")
+    if isinstance(raw_out, dict):
+        parsed = raw_out
+    elif isinstance(raw_out, str):
+        stripped = raw_out.lstrip()
+        if stripped.startswith("[Large result batch; "):
+            _, _, stripped = stripped.partition("]\n")
+        parsed = None
+        if stripped.startswith("{") and len(stripped) <= 200_000:
+            try:
+                candidate = json.loads(stripped)
+                if isinstance(candidate, dict):
+                    parsed = candidate
+            except (TypeError, ValueError):
+                parsed = None
+        if parsed is None:
+            lowered = stripped.lower()
+            return (
+                '"complete": false' in lowered
+                or '"complete":false' in lowered
+                or '"has_more": true' in lowered
+                or '"hasmore": true' in lowered
+                or '"hasnextpage": true' in lowered
+            )
+    else:
+        return False
+
+    if _dict_reports_incomplete(parsed):
+        return True
+    for value in list(parsed.values())[:12]:
+        if isinstance(value, dict) and _dict_reports_incomplete(value):
+            return True
+    return False
+
+
 def _session_failure_penalties(recent_calls: list[dict[str, Any]]) -> dict[str, float]:
     """Compute a bounded in-run score penalty for tools currently failing."""
     window = recent_calls[-12:]
@@ -118,10 +281,81 @@ def _session_failure_penalties(recent_calls: list[dict[str, Any]]) -> dict[str, 
     }
 
 
-def _context_features(run, agent_name: str) -> set[str]:
+def _session_context_penalties(
+    tools: list[dict[str, Any]],
+    state: dict[str, Any],
+    recent_calls: list[dict[str, Any]],
+    *,
+    last_has_more: bool,
+) -> dict[str, float]:
+    """Dampen inapplicable cache readers, repeated bookkeeping, and non-paginated loops without removing candidates."""
+    penalties: dict[str, float] = {}
+    has_domain_tools = any(
+        t["name"] not in _BOOKKEEPING_TOOLS and t["name"] not in _EVIDENCE_UTILITY_TOOLS
+        for t in tools
+    )
+    prior_names = {str(c.get("tool") or "") for c in recent_calls if c.get("tool")}
+
+    if has_domain_tools:
+        for name in (
+            "read_shared_findings",
+            "update_shared_findings",
+            "update_investigation",
+        ):
+            penalties[name] = 0.75 if name in prior_names else 0.35
+        if "discover_tools" in prior_names:
+            penalties["discover_tools"] = 0.75
+
+        is_active_run = (
+            "_available_tool_names" in state
+            or "_investigation_max_input_tokens" in state
+        )
+        has_cached = bool(state.get("_evidence_outputs"))
+        has_local_files = bool(
+            state.get("_local_attachments") or state.get("_playground_attachments")
+        )
+        if is_active_run and not has_cached:
+            penalties["read_investigation_evidence"] = 0.85
+            penalties["process_investigation_evidence"] = 0.85
+            if not has_local_files:
+                penalties["run_local_python"] = 0.65
+
+    if not recent_calls:
+        return penalties
+
+    counts: dict[str, int] = {}
+    for call in recent_calls[-12:]:
+        name = str(call.get("tool") or "")
+        if name:
+            counts[name] = counts.get(name, 0) + 1
+    for name, count in counts.items():
+        if name in _EVIDENCE_UTILITY_TOOLS and count >= 2:
+            penalties[name] = penalties.get(name, 0.0) + min(1.2, 0.25 * (count - 1))
+
+    last_tool = str(recent_calls[-1].get("tool") or "")
+    if last_tool:
+        streak = 0
+        for call in reversed(recent_calls):
+            if str(call.get("tool") or "") == last_tool:
+                streak += 1
+            else:
+                break
+        is_valid_paging = (
+            last_has_more
+            and last_tool not in _EVIDENCE_UTILITY_TOOLS
+            and last_tool not in _BOOKKEEPING_TOOLS
+        )
+        if streak >= 2 and not is_valid_paging:
+            penalties[last_tool] = penalties.get(last_tool, 0.0) + min(
+                1.8, 0.50 * (streak - 1)
+            )
+    return penalties
+
+
+def _context_features(run, agent_name: str) -> set[str]:  # noqa: C901
     state = run.request_state
-    query = str(state.get("query") or "")
-    task = str(getattr(run, "collaboration_task", "") or "")
+    query = _clean_query_text(str(state.get("query") or ""))
+    task = _clean_query_text(str(getattr(run, "collaboration_task", "") or ""))
     plan = state.get("_task_plan") or {}
     planned_tasks = plan.get("tasks", []) if isinstance(plan, dict) else []
     task_context = " ".join(
@@ -129,28 +363,93 @@ def _context_features(run, agent_name: str) -> set[str]:
         for item in planned_tasks
         if isinstance(item, dict)
     )
-    query_terms = sorted(_terms(f"{query} {task} {task_context}"))[:_QUERY_FEATURES]
+    combined_text = f"{query} {task} {task_context}"
+    whole = sorted(_whole_terms(combined_text))
+    subparts = sorted(_terms(combined_text) - set(whole))
+    query_terms = (whole + subparts)[:_QUERY_FEATURES]
     features = {_feature_key(f"query:{term}") for term in query_terms}
     state_terms = sorted(_terms(task_context) - set(query_terms))[:16]
     features.update(_feature_key(f"task:{term}") for term in state_terms)
+
     findings = state.get("_shared_findings", {})
     items = findings.get("items", {}) if isinstance(findings, dict) else {}
-    finding_text = (
-        " ".join(
-            f"{item.get('status', '')} {item.get('finding', '')}"
-            for item in items.values()
-            if isinstance(item, dict) and not item.get("carried_forward")
-        )
-        if isinstance(items, dict)
-        else ""
-    )
+    has_any_finding = False
+    has_supported_finding = False
+    finding_parts: list[str] = []
+    if isinstance(items, dict):
+        for item in items.values():
+            if not isinstance(item, dict) or item.get("carried_forward"):
+                continue
+            has_any_finding = True
+            status = str(item.get("status") or "")
+            if status == "supported":
+                has_supported_finding = True
+            finding_parts.append(f"{status} {item.get('finding', '')}")
+    finding_text = " ".join(finding_parts)
     finding_terms = sorted(_terms(finding_text) - set(query_terms))[:12]
     features.update(_feature_key(f"evidence:{term}") for term in finding_terms)
+
     if agent_name:
         features.add(_feature_key(f"agent:{agent_name}"))
     if role := state.get("agent_role"):
         features.add(_feature_key(f"role:{role}"))
+
+    # Generic framework lifecycle & state features (domain/provider-agnostic).
     recent_calls = _recent_tool_calls(run)
+    call_count = len(recent_calls)
+    stage = (
+        "initial"
+        if call_count == 0
+        else "early"
+        if call_count <= 4
+        else "mid"
+        if call_count <= 12
+        else "deep"
+    )
+    features.add(_feature_key(f"stage:{stage}"))
+    features.add(
+        _feature_key(
+            "scope:resolved" if state.get("_runtime_scope") else "scope:unresolved"
+        )
+    )
+    has_cached = bool(state.get("_evidence_outputs"))
+    features.add(_feature_key("evidence:present" if has_cached else "evidence:empty"))
+    finding_state = (
+        "has_supported"
+        if has_supported_finding
+        else "open_only"
+        if has_any_finding
+        else "empty"
+    )
+    features.add(_feature_key(f"findings:{finding_state}"))
+
+    budget = state.get("_investigation_max_input_tokens") or 0
+    spent = state.get("_investigation_budget_reserved_input_tokens") or 0
+    under_pressure = budget > 0 and spent >= int(budget * 0.75)
+    features.add(_feature_key("budget:pressure" if under_pressure else "budget:normal"))
+
+    if recent_calls:
+        last_call = recent_calls[-1]
+        last_name = str(last_call.get("tool") or "")
+        if last_name:
+            last_provider = mcp_provider_for_tool(last_name) or "local"
+            features.add(_feature_key(f"prev_provider:{last_provider}"))
+        last_out = str(last_call.get("output") or "")
+        if len(last_out) > _LARGE_OUTPUT_CHARS or last_out.startswith(
+            "[Large result batch; "
+        ):
+            features.add(_feature_key("evidence:last_batched"))
+        if any(_has_incomplete_pagination(c) for c in recent_calls[-2:]):
+            features.add(_feature_key("cursor:incomplete_pagination"))
+        streak = 0
+        for c in reversed(recent_calls):
+            if str(c.get("tool") or "") == last_name:
+                streak += 1
+            else:
+                break
+        if streak >= 2 and last_name:
+            features.add(_feature_key(f"repeat_streak:{last_name}"))
+
     for position, call in enumerate(reversed(recent_calls[-3:]), start=1):
         name = str(call.get("tool") or "")
         if name:
@@ -199,7 +498,7 @@ class OnlineToolRecommender:
                 daemon=True,
             ).start()
 
-    def recommend(self, run, agent) -> dict[str, Any] | None:
+    def recommend(self, run, agent) -> dict[str, Any] | None:  # noqa: C901
         state = run.request_state
         tools = []
         # AgentTeam binds every tool permitted to this agent, including deferred
@@ -221,18 +520,27 @@ class OnlineToolRecommender:
         if not tools:
             return None
 
+        recent_calls = _recent_tool_calls(run)
         context_features = _context_features(run, str(getattr(agent, "name", "")))
-        session_penalties = _session_failure_penalties(_recent_tool_calls(run))
+        clean_query = _clean_query_text(str(state.get("query") or ""))
+        clean_task = _clean_query_text(
+            str(getattr(run, "collaboration_task", "") or "")
+        )
+        query_terms = _terms(f"{clean_query} {clean_task}")
+
+        last_has_more = bool(
+            recent_calls and _has_incomplete_pagination(recent_calls[-1])
+        )
+        session_penalties = _session_failure_penalties(recent_calls)
+        context_penalties = _session_context_penalties(
+            tools,
+            state,
+            recent_calls,
+            last_has_more=last_has_more,
+        )
         names = [tool["name"] for tool in tools]
         weights = self._load_weights(names, context_features)
-        query_terms = _terms(
-            " ".join(
-                (
-                    str(state.get("query") or ""),
-                    str(getattr(run, "collaboration_task", "") or ""),
-                )
-            )
-        )
+
         scores: dict[str, float] = {}
         support: dict[str, int] = {}
         for tool in tools:
@@ -244,6 +552,12 @@ class OnlineToolRecommender:
                 learned_weight += weight
                 observations = max(observations, updates)
             learned_weight /= math.sqrt(len(context_features))
+
+            # Log-observation normalization prevents cross-agent evidence utilities
+            # from dominating domain tools solely from higher invocation volume.
+            if name in _EVIDENCE_UTILITY_TOOLS and learned_weight > 0:
+                learned_weight /= 1.25 + 0.30 * math.log1p(observations)
+
             searchable = _terms(
                 f"{name} {tool['provider']} {tool['description']} "
                 f"{json_schema_terms(tool['schema'])}"
@@ -252,7 +566,10 @@ class OnlineToolRecommender:
                 max(1, len(query_terms)) * max(1, len(searchable))
             )
             scores[name] = (
-                learned_weight + (2.0 * overlap) - session_penalties.get(name, 0.0)
+                learned_weight
+                + (2.0 * overlap)
+                - session_penalties.get(name, 0.0)
+                - context_penalties.get(name, 0.0)
             )
             support[name] = observations
 
@@ -308,11 +625,20 @@ class OnlineToolRecommender:
         candidates = set(pending.get("candidate_names", []))
         if not recommended_tool or selected_tool not in candidates:
             return {}
-        # The LLM's choice evaluates the suggestion; execution provides the
-        # outcome label. Only penalize an ignored suggestion when the override succeeded.
-        examples = [(selected_tool, 1.0 if succeeded else 0.0, 1.0)]
+        # Dampen automatic bookkeeping/utility volume so frequent helper calls do not
+        # overwhelm domain-tool weights while preserving directional updates.
+        if selected_tool in _BOOKKEEPING_TOOLS:
+            selected_strength = 0.20
+            override_penalty_strength = 0.10
+        elif selected_tool in _EVIDENCE_UTILITY_TOOLS:
+            selected_strength = 0.40
+            override_penalty_strength = 0.35
+        else:
+            selected_strength = 1.0
+            override_penalty_strength = 0.5
+        examples = [(selected_tool, 1.0 if succeeded else 0.0, selected_strength)]
         if selected_tool != recommended_tool and succeeded:
-            examples.append((recommended_tool, 0.0, 0.5))
+            examples.append((recommended_tool, 0.0, override_penalty_strength))
         deltas: dict[tuple[str, str], float] = {}
         features = pending.get("context_features", [])
         for tool_name, target, strength in examples:
@@ -340,7 +666,8 @@ class OnlineToolRecommender:
             return
         score = float(example.get("scores", {}).get(tool_name, 0.0))
         target = max(0.0, min(1.0, usefulness))
-        scale = _LEARNING_RATE * (target - _sigmoid(score))
+        strength = 0.25 if tool_name in _BOOKKEEPING_TOOLS else 1.0
+        scale = _LEARNING_RATE * strength * (target - _sigmoid(score))
         scale /= math.sqrt(max(1, len(features)))
         self._apply_deltas({(tool_name, feature): scale for feature in features})
 

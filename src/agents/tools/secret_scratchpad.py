@@ -10,7 +10,7 @@ import os
 import re
 from datetime import datetime, timezone
 from typing import Any
-from urllib.parse import quote, quote_plus, unquote_plus, urlsplit, urlunsplit
+from urllib.parse import quote, quote_plus, unquote, unquote_plus, urlsplit, urlunsplit
 
 logger = logging.getLogger(__name__)
 _CLIPBOARD_BLOB_PREFIX = "v1:"
@@ -85,6 +85,7 @@ _SECRET_FIELD = re.compile(
 _NON_SECRET_FIELD = re.compile(
     r"(?i)^(?:"
     r"(?:next_?|prev_?|previous_?|continuation_?)?page_?token|"
+    r"(?:pagination|cursor)_?token|"
     r"next_?token|"
     r"(?:input|output|total|cached|cache_write|cache_read|reasoning|max_input)_?tokens?|"
     r"(?:is_?)?token_?(?:type|status|ttl|expir\w*|count|usage|budget|limit|rate|tenant|refreshed|valid|version|format|kind|issuer|audience|scope|alg(?:orithm)?)|"
@@ -140,11 +141,23 @@ _NON_SECRET_STATE_VALUES = frozenset(
     }
 )
 _BEARER_RE = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/-]+=*")
+_AUTH_SCHEME_WORDS = frozenset(
+    {
+        "bearer",
+        "basic",
+        "digest",
+        "oauth",
+        "hmac",
+        "aws4-hmac-sha256",
+        "ntlm",
+        "negotiate",
+    }
+)
 _INLINE_SECRET_RE = re.compile(
     r'(?i)(["\']?(?:(?:access|refresh|id|auth|user|csrf|xsrf|oauth|bearer|session)'
     r"[_-]?token|token|authorization|cookie|set-cookie|password|passwd|secret|credential|"
     r"jwt|session[_-]?id|code_verifier|api[_-]?key|private[_-]?key|x-bf-vk)"
-    r'["\']?\s*[:=]\s*["\']?)([^"\'&,\s}\]]+)'
+    r'["\']?\s*[:=]\s*["\']?)([^"\'&,;\s}\]]+)'
 )
 _JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9._-]+\.[A-Za-z0-9._-]+\b")
 _EMAIL_RE = re.compile(
@@ -324,7 +337,11 @@ def reconcile_secret_clipboard(
 def _known_secrets_matcher(
     pad: dict[str, Any],
 ) -> tuple[re.Pattern[str] | None, dict[str, str]]:
-    """Build and cache a single compiled regex for all stored secrets on this scratchpad."""
+    """Build and cache a single compiled regex for all stored secrets on this scratchpad.
+
+    URL-encoded variants map to `|path` / `|url` references so `resolve_secret_refs`
+    restores the exact original encoding bidirectionally.
+    """
     values = pad.get("values") or {}
     if not values:
         return None, {}
@@ -334,21 +351,42 @@ def _known_secrets_matcher(
         return cached[1], cached[2]
     variant_to_ref: dict[str, str] = {}
     for key, secret in values.items():
-        if not secret or len(secret) < _MIN_REDACT_CHARS:
+        if (
+            not secret
+            or len(secret) < _MIN_REDACT_CHARS
+            or _is_non_secret_schema_or_placeholder(secret)
+            or secret.strip().lower() in _AUTH_SCHEME_WORDS
+        ):
             continue
-        reference = f"{{{{secret:{key}}}}}"
-        for variant in (secret, quote(secret, safe=""), quote_plus(secret, safe="")):
+        raw_ref = f"{{{{secret:{key}}}}}"
+        path_enc = quote(secret, safe="")
+        url_enc = quote_plus(secret, safe="")
+        variants = [(secret, raw_ref)]
+        if path_enc != secret:
+            variants.append((path_enc, f"{{{{secret:{key}|path}}}}"))
+        if url_enc != secret and url_enc != path_enc:
+            variants.append((url_enc, f"{{{{secret:{key}|url}}}}"))
+        for variant, ref in variants:
             if (
                 variant
                 and len(variant) >= _MIN_REDACT_CHARS
                 and variant not in variant_to_ref
             ):
-                variant_to_ref[variant] = reference
+                variant_to_ref[variant] = ref
     if not variant_to_ref:
         pad["_known_matcher_cache"] = (sig, None, {})
         return None, {}
     ordered = sorted(variant_to_ref, key=len, reverse=True)
-    pattern = re.compile("|".join(re.escape(item) for item in ordered))
+    parts: list[str] = []
+    for item in ordered:
+        escaped = re.escape(item)
+        # Guard short purely-alphanumeric secrets with word boundaries so e.g.
+        # `pass` does not corrupt unrelated words like `password` or `bypass`.
+        if len(item) < 8 and item.isalnum():
+            parts.append(rf"(?<![A-Za-z0-9]){escaped}(?![A-Za-z0-9])")
+        else:
+            parts.append(escaped)
+    pattern = re.compile("|".join(parts))
     pad["_known_matcher_cache"] = (sig, pattern, variant_to_ref)
     return pattern, variant_to_ref
 
@@ -357,8 +395,11 @@ def store_secret(state: dict[str, Any], key: str, value: Any) -> str:
     if value is None or value == "" or isinstance(value, bool):
         return ""
     text = str(value)
-    if _SECRET_REF.fullmatch(text.strip()):
-        return text.strip()
+    stripped = text.strip()
+    if _SECRET_REF.fullmatch(stripped):
+        return stripped
+    if stripped.lower() in _NON_SECRET_LITERAL_VALUES:
+        return text
     key = re.sub(r"[^A-Za-z0-9_.-]", "_", key)[:180]
     values = scratchpad(state)["values"]
     if len(text) > _MAX_SECRET_VALUE_CHARS:
@@ -503,7 +544,11 @@ def _redact_url_secrets_in_text(
     fragment = parts.fragment
     if "@" in netloc:
         userinfo, host = netloc.rsplit("@", 1)
-        if userinfo:
+        if (
+            userinfo
+            and "\x00SEC_REF_" not in userinfo
+            and not _SECRET_REF.fullmatch(userinfo.strip())
+        ):
             ref = (
                 store_secret(target_state, f"{prefix}.url.userinfo", userinfo)
                 if target_state is not None
@@ -512,28 +557,56 @@ def _redact_url_secrets_in_text(
             netloc = f"{ref}@{host}"
 
     def _replace_param(match: re.Match) -> str:
-        raw_key = unquote_plus(match.group(2))
-        raw_val = unquote_plus(match.group(3))
+        encoded_orig = match.group(3)
         if (
-            not raw_val
-            or _NON_SECRET_FIELD.match(raw_key)
-            or not _SECRET_FIELD.search(raw_key)
-            or _SECRET_REF.fullmatch(raw_val.strip())
-            or _is_non_secret_schema_or_placeholder(raw_val)
+            not encoded_orig
+            or "\x00SEC_REF_" in encoded_orig
+            or _SECRET_REF.fullmatch(encoded_orig.strip())
         ):
             return match.group(0)
+        raw_key = unquote_plus(match.group(2))
+        unquoted_pct = unquote(encoded_orig)
+        unquoted_plus = unquote_plus(encoded_orig)
+        if (
+            not unquoted_plus
+            or _NON_SECRET_FIELD.match(raw_key)
+            or not _SECRET_FIELD.search(raw_key)
+            or _is_non_secret_schema_or_placeholder(unquoted_plus)
+        ):
+            return match.group(0)
+        # Choose the exact encoding mode that round-trips `encoded_orig` byte-for-byte.
+        if encoded_orig == unquoted_pct and "+" not in encoded_orig:
+            store_val = encoded_orig
+            enc_mode = None
+        elif encoded_orig == quote(unquoted_pct, safe=""):
+            store_val = unquoted_pct
+            enc_mode = "path"
+        elif encoded_orig == quote_plus(unquoted_plus, safe=""):
+            store_val = unquoted_plus
+            enc_mode = "url"
+        else:
+            # Partially/custom-encoded value (e.g. unencoded `/` or `:` alongside `%20`):
+            # store verbatim without a modifier so resolution restores the exact URL bytes.
+            store_val = encoded_orig
+            enc_mode = None
         ref = (
-            store_secret(target_state, f"{prefix}.url.query.{raw_key.lower()}", raw_val)
+            store_secret(
+                target_state, f"{prefix}.url.query.{raw_key.lower()}", store_val
+            )
             if target_state is not None
             else _UNAVAILABLE_REF
         )
-        if target_state is not None and ref:
-            ref = encode_secret_reference(ref, "url")
+        if target_state is not None and ref and enc_mode is not None:
+            ref = encode_secret_reference(ref, enc_mode)
         return f"{match.group(1)}{match.group(2)}={ref}"
 
     if query:
         query = _URL_SECRET_PARAM_RE.sub(_replace_param, f"?{query}")[1:]
-    if fragment and not _SECRET_REF.fullmatch(fragment.strip()):
+    if (
+        fragment
+        and "\x00SEC_REF_" not in fragment
+        and not _SECRET_REF.fullmatch(fragment.strip())
+    ):
         if "=" in fragment and not re.fullmatch(r"[A-Za-z0-9+/=_-]+", fragment):
             fragment = re.sub(r"(^|&)([^=&#]+)=([^&#]*)", _replace_param, fragment)
         elif (
@@ -607,7 +680,11 @@ def redact_text_secrets(text: str, state: dict[str, Any] | None, prefix: str) ->
 
     def _inline_ref(match: re.Match) -> str:
         val = match.group(2)
-        if "\x00SEC_REF_" in val or _is_non_secret_schema_or_placeholder(val):
+        if (
+            "\x00SEC_REF_" in val
+            or _is_non_secret_schema_or_placeholder(val)
+            or val.strip().lower() in _AUTH_SCHEME_WORDS
+        ):
             return match.group(0)
         key_match = re.search(r"[A-Za-z0-9_-]+", match.group(1))
         key = key_match.group().lower() if key_match else "value"
@@ -903,6 +980,7 @@ def decrypt_clipboard(
                 isinstance(k, str)
                 and isinstance(v, str)
                 and ".available_secret_keys." not in k
+                and v.strip().lower() not in _NON_SECRET_LITERAL_VALUES
                 and k not in pad_values
             ):
                 pad_values[k] = v
