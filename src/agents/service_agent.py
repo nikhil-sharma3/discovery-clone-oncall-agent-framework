@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from dataclasses import replace
@@ -37,7 +38,13 @@ from src.llm.evidence_compaction import (
     compact_model_input,
     format_evidence_manifest,
 )
-from src.llm.progress import report_progress
+from src.llm.progress import (
+    JobAbortedError,
+    get_cancel_token,
+    is_abort_error,
+    raise_if_cancelled,
+    report_progress,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -100,6 +107,9 @@ class ServiceAgent:
     async def review_delegation(self, run, target: str, question: str) -> str:
         """Decide one proposed branch using the current assignment and compact evidence."""
         state = run.request_state
+        cancel_token = get_cancel_token(state)
+        if cancel_token is not None and cancel_token.is_cancelled():
+            raise asyncio.CancelledError("Aborted by user.")
         task_id = planned_task_id.get()
         current = (
             state.get("_core_peer_guidance", {}).get(task_id, {}).get("next_check")
@@ -155,6 +165,9 @@ class ServiceAgent:
         @function_tool
         async def check_in_with_core(finding: str, proposed_next_check: str) -> str:
             """Ask CORE to reconcile team progress before a deeper or materially changed investigation."""
+            cancel_token = get_cancel_token(ctx.request_state)
+            if cancel_token is not None and cancel_token.is_cancelled():
+                raise asyncio.CancelledError("Aborted by user.")
             task_id = planned_task_id.get()
             report_progress(
                 ctx.progress_callback,
@@ -382,6 +395,7 @@ class ServiceAgent:
             "question and set needs_clarification to true. Otherwise set it to false. "
             'Return JSON {"draft": "...", "needs_clarification": false}.'
         )
+        raise_if_cancelled(ctx.request_state)
         calls_before_collation = len(ctx.tool_calls_log)
         ctx.request_state["_core_collating"] = True
         if ctx.request_state.get("_research_budget_exhausted"):
@@ -397,6 +411,7 @@ class ServiceAgent:
                     max_turns=self._collation_max_turns(ctx),
                 )
             except (MaxTurnsExceeded, ModelBehaviorError) as error:
+                raise_if_cancelled(ctx.request_state)
                 logger.warning(
                     "[core] collation turn limit reached (%s); using gathered evidence",
                     error,
@@ -477,6 +492,7 @@ class ServiceAgent:
             "evidence pass only when a missing fact could materially change task ownership, "
             "dependencies, or the investigation targets. Then return the complete task plan."
         )
+        raise_if_cancelled(ctx.request_state)
         planner = self._agent.clone(
             instructions=instructions,
             tools=list(tools),
@@ -593,7 +609,14 @@ class ServiceAgent:
         return cleaned
 
     def run(self, ctx: AgentContext) -> str:
-        return run_async(self.run_in_event_loop(ctx))
+        raise_if_cancelled(ctx.request_state)
+        try:
+            return run_async(self.run_in_event_loop(ctx))
+        except asyncio.CancelledError as error:
+            cancel_token = get_cancel_token(ctx.request_state)
+            if cancel_token is not None and cancel_token.is_cancelled():
+                raise JobAbortedError("Aborted by user.") from error
+            raise
 
     def _planned_tools(self, ctx: AgentContext) -> list:
         tools = list(self._agent.tools)
@@ -608,6 +631,9 @@ class ServiceAgent:
         active_agents: tuple[str, ...] | None = None,
     ) -> str:
         """Run this agent without blocking the async loop that owns the request."""
+        cancel_token = get_cancel_token(ctx.request_state)
+        if cancel_token is not None and cancel_token.is_cancelled():
+            raise asyncio.CancelledError("Aborted by user.")
         agent = self._agent
         if ctx.progress_review_tool:
             agent = agent.clone(tools=self._planned_tools(ctx))
@@ -623,6 +649,8 @@ class ServiceAgent:
                 max_turns=self.config.agent_max_turns,
             )
         except (MaxTurnsExceeded, ModelBehaviorError) as error:
+            if cancel_token is not None and cancel_token.is_cancelled():
+                raise asyncio.CancelledError("Aborted by user.") from error
             logger.warning(
                 "[%s] investigation interrupted (%s); synthesizing gathered evidence",
                 self._agent_key,
@@ -650,12 +678,20 @@ class ServiceAgent:
                     active_agents=active_agents,
                     max_turns=1,
                 )
-            except Exception:
+            except Exception as inner_exc:
+                if is_abort_error(inner_exc) or (
+                    cancel_token is not None and cancel_token.is_cancelled()
+                ):
+                    raise asyncio.CancelledError("Aborted by user.") from inner_exc
                 return (
                     "Investigation limit reached; partial evidence only:\n"
                     + shared_evidence(ctx.tool_calls_log)
                 )
         except Exception as exc:
+            if is_abort_error(exc) or (
+                cancel_token is not None and cancel_token.is_cancelled()
+            ):
+                raise asyncio.CancelledError("Aborted by user.") from exc
             logger.error(
                 "[%s] agents SDK step failed: %s",
                 self._agent_key,

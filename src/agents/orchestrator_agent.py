@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import json
@@ -50,7 +51,15 @@ from src.llm.evidence_compaction import (
     export_evidence_store,
     hydrate_evidence_store,
 )
-from src.llm.progress import ProgressCallback, report_progress
+from src.llm.progress import (
+    JobAbortedError,
+    ProgressCallback,
+    current_cancel_token,
+    is_abort_error,
+    is_job_cancelled,
+    raise_if_cancelled,
+    report_progress,
+)
 from src.services.audit.capture import compact_tool_calls
 from src.services.llm.token_tracker import get_token_tracker, token_tracker_scope
 from src.services.metrics import QUERY_IN_PROGRESS, record_query
@@ -727,6 +736,7 @@ class OrchestratorAgent:
                 "_playground_attachments": attachment_entries,
                 "_mcp_content_outputs": content_outputs,
                 "_local_attachments": local_attachments,
+                "_cancel_token": current_cancel_token(),
             },
             progress_callback=progress_callback,
         )
@@ -784,15 +794,25 @@ class OrchestratorAgent:
                     exc_info=True,
                 )
         query_result: QueryResult | None = None
+        aborted = False
         try:
             result = self._run_investigation(
                 ctx, user_statements, prior_findings, attachment_entries
             )
             query_result = result
             return result
+        except asyncio.CancelledError as exc:
+            if is_job_cancelled(ctx.request_state):
+                aborted = True
+                raise JobAbortedError("Aborted by user.") from exc
+            raise
+        except Exception as exc:
+            if is_abort_error(exc) or is_job_cancelled(ctx.request_state):
+                aborted = True
+            raise
         finally:
             evidence_snapshot = None
-            if on_evidence_store is not None:
+            if not aborted and on_evidence_store is not None:
                 try:
                     raw_snapshot = export_evidence_store(ctx.request_state)
                     if isinstance(raw_snapshot, dict):
@@ -865,7 +885,7 @@ class OrchestratorAgent:
                         conversation_id,
                         exc_info=True,
                     )
-            if on_secret_clipboard is not None:
+            if not aborted and on_secret_clipboard is not None:
                 try:
                     live_roots: list[Any] = [
                         ctx.query,
@@ -893,7 +913,7 @@ class OrchestratorAgent:
                         conversation_id,
                         exc_info=True,
                     )
-            if on_evidence_store is not None and evidence_snapshot is not None:
+            if not aborted and on_evidence_store is not None and evidence_snapshot is not None:
                 try:
                     on_evidence_store(
                         json.dumps(
@@ -1024,7 +1044,9 @@ class OrchestratorAgent:
                 )
 
         try:
+            raise_if_cancelled(ctx.request_state)
             findings = self._core.execute_plan(ctx, plan)
+            raise_if_cancelled(ctx.request_state)
             ctx.draft = findings or None
             report_progress(
                 progress_callback,
@@ -1034,11 +1056,14 @@ class OrchestratorAgent:
             try:
                 draft = self._core.collate(ctx, findings)
             except Exception as collate_err:
+                if is_abort_error(collate_err) or is_job_cancelled(ctx.request_state):
+                    raise
                 logger.warning(
                     "[orchestrator] CORE collation interrupted (%s); preserving gathered team findings",
                     collate_err,
                 )
                 draft = findings
+            raise_if_cancelled(ctx.request_state)
             if not draft:
                 draft = findings or "No answer produced."
             ctx.draft = draft
@@ -1059,11 +1084,14 @@ class OrchestratorAgent:
                     if call.get("tool")
                 },
             )
+            raise_if_cancelled(ctx.request_state)
             # The learning pipeline validates proposed facts against successful
             # source evidence and auto-approves only claims the judge verifies.
             schedule_learning(draft)
             return self._build_result(ctx, formatted, agent_info=agent_info)
         except Exception as e:
+            if is_abort_error(e) or is_job_cancelled(ctx.request_state):
+                raise
             report_progress(
                 progress_callback, "error", "The investigation hit an error"
             )

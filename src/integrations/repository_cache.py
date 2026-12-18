@@ -207,7 +207,12 @@ class RepositoryCache:
             GIT_CONFIG_GLOBAL="/dev/null",
             GIT_CONFIG_NOSYSTEM="1",
         )
-        if self.alternate_cache is not None and repo in APPROVED_REPOSITORIES:
+        if (
+            self.alternate_cache is not None
+            and repo in APPROVED_REPOSITORIES
+            and not network
+            and args[0] not in {"init", "fetch", "ls-remote", "fsck"}
+        ):
             objects = self.alternate_cache._repo(repo) / "objects"
             if objects.is_dir():
                 env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = str(objects)
@@ -253,6 +258,17 @@ class RepositoryCache:
                     result = (
                         self._bounded_fetch(command, env, output, budget_bytes)
                         if args[0] == "fetch"
+                        else self._bounded_command(
+                            command,
+                            env,
+                            output,
+                            timeout=30,
+                        )
+                        if (
+                            self.temporary
+                            and not network
+                            and args[0] in {"grep", "diff"}
+                        )
                         else subprocess.run(
                             command,
                             env=env,
@@ -293,7 +309,55 @@ class RepositoryCache:
                     f"Git {args[0]} could not complete for hotstar/{repo}."
                 ) from error
 
+    def _terminate_process_group(self, process, *, fast: bool = False):
+        grace = 1.0 if fast else 5.0
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+            process.wait(timeout=grace)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.wait(timeout=grace)
+        except ProcessLookupError:
+            process.wait(timeout=grace)
+
+    def _bounded_command(self, command, env, output, *, timeout: float):
+        if self._stop.is_set():
+            raise RepositoryCacheError("Repository command stopped")
+        with tempfile.TemporaryFile() as errors:
+            process = subprocess.Popen(
+                command, env=env, stdout=output, stderr=errors, start_new_session=True
+            )
+            try:
+                deadline = time.monotonic() + timeout
+                while process.poll() is None:
+                    if self._stop.is_set():
+                        raise RepositoryCacheError("Repository command stopped")
+                    if time.monotonic() >= deadline:
+                        raise RepositoryCacheError(
+                            "Repository command exceeded its deadline"
+                        )
+                    try:
+                        process.wait(timeout=0.1)
+                    except subprocess.TimeoutExpired:
+                        pass
+                errors.seek(0)
+                return subprocess.CompletedProcess(
+                    command, process.returncode, stderr=errors.read(8192)
+                )
+            finally:
+                if process.poll() is None:
+                    self._terminate_process_group(
+                        process, fast=self._stop.is_set()
+                    )
+
     def _bounded_fetch(self, command, env, output, budget_bytes):
+        if self._stop.is_set():
+            raise RepositoryCacheError(
+                "Repository fetch stopped or exceeded its deadline"
+            )
         if self._disk_limit_reached(budget_bytes):
             raise RepositoryCacheError("Repository fetch disk admission budget reached")
 
@@ -303,17 +367,21 @@ class RepositoryCache:
             )
             try:
                 deadline = time.monotonic() + (60 if budget_bytes is not None else 180)
+                next_disk_check = None
                 while process.poll() is None:
-                    if self._stop.is_set() or time.monotonic() >= deadline:
+                    now = time.monotonic()
+                    if self._stop.is_set() or now >= deadline:
                         raise RepositoryCacheError(
                             "Repository fetch stopped or exceeded its deadline"
                         )
-                    if self._disk_limit_reached(budget_bytes):
-                        raise RepositoryCacheError(
-                            "Repository fetch crossed its monitored disk budget"
-                        )
+                    if next_disk_check is None or now >= next_disk_check:
+                        if self._disk_limit_reached(budget_bytes):
+                            raise RepositoryCacheError(
+                                "Repository fetch crossed its monitored disk budget"
+                            )
+                        next_disk_check = now + 2.0
                     try:
-                        process.wait(timeout=0.5)
+                        process.wait(timeout=0.1)
                     except subprocess.TimeoutExpired:
                         pass
                 errors.seek(0)
@@ -322,14 +390,9 @@ class RepositoryCache:
                 )
             finally:
                 if process.poll() is None:
-                    try:
-                        os.killpg(process.pid, signal.SIGTERM)
-                        process.wait(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        os.killpg(process.pid, signal.SIGKILL)
-                        process.wait(timeout=5)
-                    except ProcessLookupError:
-                        process.wait(timeout=5)
+                    self._terminate_process_group(
+                        process, fast=self._stop.is_set()
+                    )
 
     def _disk_limit_reached(self, budget_bytes):
         return (

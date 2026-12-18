@@ -14,6 +14,7 @@ from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from src.db.models import AsyncJobRecord
+from src.llm.progress import JobAbortedError, JobCancelToken, bind_cancel_token
 from src.services.persistence_maintenance import PersistenceMaintenance
 
 logger = logging.getLogger(__name__)
@@ -27,7 +28,7 @@ class JobConflictError(Exception):
     pass
 
 
-class JobAborted(Exception):
+class JobAborted(JobAbortedError):
     """Raised at a cooperative checkpoint after a user aborts a job."""
 
 
@@ -74,6 +75,7 @@ class QueryJobs:
         self._persistence_maintenance = PersistenceMaintenance()
         self._handlers: dict[str, Callable] = {}
         self._jobs: dict[str, QueryJob] = {}
+        self._active_cancels: dict[str, JobCancelToken] = {}
         self._lock = threading.Lock()
         self._wake = threading.Event()
         self._stop = threading.Event()
@@ -401,11 +403,47 @@ class QueryJobs:
 
     def _run_durable(self, job_id, job_type, payload, owner, attempt):  # noqa: C901
         handler = self._handlers[job_type]
+        cancel_token = JobCancelToken()
+        with self._lock:
+            self._active_cancels[job_id] = cancel_token
         heartbeat_stop = threading.Event()
 
         def heartbeat():
-            interval = max(5, self._lease_seconds // 3)
-            while not heartbeat_stop.wait(interval):
+            lease_interval = max(5, self._lease_seconds // 3)
+            poll_interval = 1.0
+            last_renewed = time.monotonic()
+            while not heartbeat_stop.wait(poll_interval):
+                if cancel_token.is_cancelled():
+                    break
+                # Fast cross-pod abort check (one PK lookup/sec per active job).
+                poll_session = self._open_session()
+                try:
+                    state_row = poll_session.execute(
+                        select(
+                            AsyncJobRecord.control_action,
+                            AsyncJobRecord.status,
+                            AsyncJobRecord.lease_owner,
+                        ).where(AsyncJobRecord.job_id == uuid.UUID(job_id))
+                    ).first()
+                    if state_row is not None and (
+                        (
+                            state_row[0] == "abort_requested"
+                            and state_row[2] == owner
+                        )
+                        or state_row[1] == "cancelled"
+                    ):
+                        cancel_token.cancel()
+                        break
+                except Exception:
+                    logger.debug(
+                        "[async_jobs] abort poll failed job_id=%s",
+                        job_id,
+                        exc_info=True,
+                    )
+                finally:
+                    poll_session.close()
+                if time.monotonic() - last_renewed < lease_interval:
+                    continue
                 session = self._open_session()
                 try:
                     session.query(AsyncJobRecord).filter_by(
@@ -419,6 +457,7 @@ class QueryJobs:
                         synchronize_session=False,
                     )
                     session.commit()
+                    last_renewed = time.monotonic()
                 except Exception:
                     session.rollback()
                     logger.exception(
@@ -435,21 +474,53 @@ class QueryJobs:
         def publish(event):
             if event.get("type") not in {"checkpoint", "progress"}:
                 return
-            self._checkpoint(
-                job_id,
-                owner,
-                event=event if event.get("type") == "progress" else None,
-                finalizing=event.get("stage") == "finalizing",
-            )
+            if cancel_token.is_cancelled():
+                raise JobAborted("Aborted by user.")
+            try:
+                self._checkpoint(
+                    job_id,
+                    owner,
+                    event=event if event.get("type") == "progress" else None,
+                    finalizing=event.get("stage") == "finalizing",
+                )
+            except JobAborted:
+                cancel_token.cancel()
+                raise
 
         try:
-            result = handler(payload, job_id, publish)
+            with bind_cancel_token(cancel_token):
+                result = handler(payload, job_id, publish)
+            if cancel_token.is_cancelled():
+                self._finish(
+                    job_id,
+                    owner,
+                    status="cancelled",
+                    error="Aborted by user.",
+                    force_cancelled=True,
+                )
+                return
             if result is not None:
                 result = json.loads(json.dumps(result, ensure_ascii=False, default=str))
             self._finish(job_id, owner, status="complete", result=result)
-        except JobAborted:
-            self._finish(job_id, owner, status="cancelled", error="Aborted by user.")
+        except (JobAborted, JobAbortedError):
+            cancel_token.cancel()
+            self._finish(
+                job_id,
+                owner,
+                status="cancelled",
+                error="Aborted by user.",
+                force_cancelled=True,
+            )
         except Exception:
+            if cancel_token.is_cancelled():
+                self._finish(
+                    job_id,
+                    owner,
+                    status="cancelled",
+                    error="Aborted by user.",
+                    force_cancelled=True,
+                )
+                return
             logger.exception(
                 "[async_jobs] job failed job_id=%s type=%s attempt=%s",
                 job_id,
@@ -464,8 +535,11 @@ class QueryJobs:
             )
         finally:
             heartbeat_stop.set()
+            with self._lock:
+                if self._active_cancels.get(job_id) is cancel_token:
+                    self._active_cancels.pop(job_id, None)
 
-    def _finish(self, job_id, owner, *, status, result=None, error=None):
+    def _finish(self, job_id, owner, *, status, result=None, error=None, force_cancelled=False):
         now = datetime.now(timezone.utc)
         session = self._open_session()
         try:
@@ -481,7 +555,7 @@ class QueryJobs:
                 ).scalar_one_or_none()
                 if row is None:
                     return
-                if self._control_action(row) == "abort_requested":
+                if force_cancelled or self._control_action(row) == "abort_requested":
                     status, result, error = "cancelled", None, "Aborted by user."
                 row.status = status
                 row.result = result
@@ -527,6 +601,10 @@ class QueryJobs:
             with self._lock:
                 self._jobs[job_id].result = result
                 self._jobs[job_id].status = "complete"
+        except (JobAborted, JobAbortedError):
+            with self._lock:
+                self._jobs[job_id].error = "Aborted by user."
+                self._jobs[job_id].status = "cancelled"
         except Exception:
             with self._lock:
                 self._jobs[
@@ -707,6 +785,11 @@ class QueryJobs:
                     "status": row.status,
                     "control_action": self._control_action(row),
                 }
+            if action == "abort":
+                with self._lock:
+                    cancel_token = self._active_cancels.get(job_id)
+                if cancel_token is not None:
+                    cancel_token.cancel()
             self._wake.set()
             return result
         finally:

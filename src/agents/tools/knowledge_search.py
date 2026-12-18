@@ -13,6 +13,15 @@ _MAX_CANDIDATES = 100
 _SUMMARY_CHARS = 650
 _FULL_CONTENT_CHARS = 4_000
 
+_PICKER_JSON_INSTRUCTION = (
+    'Reply only as JSON: {"retrieval_ranks": [<retrieval_rank int>, ...], '
+    '"reason": "<short rationale>"}.'
+)
+_MEMORY_IDS_PROMPT_RE = re.compile(
+    r'Reply only as JSON:\s*\{\{?\s*"memory_ids"\s*:.*?\}\}?\.',
+    re.DOTALL,
+)
+
 
 _SYNTHETIC_WRAPPER_RES = (
     re.compile(
@@ -109,10 +118,19 @@ def _render_learning(
     )
 
 
+_LEARNING_USAGE_NOTE = (
+    "(use as leads; verify revision-sensitive code and live state; "
+    "try read-only probes with a learning's exact identifiers or selectors before "
+    "guessing alternatives, unless authoritative current evidence contradicts them; "
+    "if live verification fails due to a tool error, report the mapping as a labeled, "
+    "unverified last-known value rather than discarding it or stating it as current state):\n"
+)
+
+
 def format_approved_learning_context(
     request_state: dict[str, Any], agent_role: str | None = None
 ) -> str:
-    """Render request-wide and agent-task knowledge as guidance, not live evidence."""
+    """Render request-wide and agent-task knowledge as probeable guidance, not live evidence."""
     context = request_state.get("_approved_learning_context")
     if not isinstance(context, str):
         context = ""
@@ -124,13 +142,13 @@ def format_approved_learning_context(
     if context.strip():
         sections.append(
             "Relevant approved domain/architecture knowledge retrieved at request start "
-            "(use as leads; verify revision-sensitive code and live state):\n"
+            + _LEARNING_USAGE_NOTE
             + context.strip()
         )
     if isinstance(task_context, str) and task_context.strip():
         sections.append(
             "Additional approved reusable knowledge searched for this agent task "
-            "(use as leads; verify revision-sensitive code and live state):\n"
+            + _LEARNING_USAGE_NOTE
             + task_context.strip()
         )
     if not sections:
@@ -153,6 +171,119 @@ def _merge_candidate(matches: dict[str, dict], learning: dict) -> None:
     previous["match_signals"] = sorted(
         set(previous.get("match_signals", [])) | set(learning.get("match_signals", []))
     )
+
+
+def _build_picker_system_prompt(limit: int) -> str:
+    prompt = AGENTIC_PICKER_PROMPT.replace("{limit}", str(limit))
+    updated, count = _MEMORY_IDS_PROMPT_RE.subn(
+        lambda _: _PICKER_JSON_INSTRUCTION, prompt, count=1
+    )
+    if count:
+        return updated
+    if '"memory_ids"' in prompt:
+        logger.warning(
+            "[search_knowledge] AGENTIC_PICKER_PROMPT still references memory_ids "
+            "in an unrecognized format; update knowledge_prompts.py to request retrieval_ranks"
+        )
+    return prompt
+
+
+def _parse_rank(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        text = value.strip()
+        if re.fullmatch(r"[0-9]+", text):
+            return int(text)
+    return None
+
+
+def _select_picker_candidates(
+    parsed: dict[str, Any], candidates: list[dict], limit: int
+) -> tuple[list[dict] | None, str]:
+    """Map picker output (dense 1-based retrieval_ranks) back to candidate dicts.
+
+    Returns (None, reason) when the response schema itself is invalid,
+    ([], reason) when empty or no valid candidate matched, or the deduplicated
+    candidate list capped at ``limit``.
+    """
+    reason = str(parsed.get("reason") or "")
+    by_rank = {rank: candidate for rank, candidate in enumerate(candidates, start=1)}
+
+    if "retrieval_ranks" in parsed:
+        raw_picks = parsed.get("retrieval_ranks")
+        if raw_picks is None:
+            return [], reason
+        if not isinstance(raw_picks, list):
+            logger.warning("[search_knowledge] picker returned invalid retrieval_ranks")
+            return None, reason
+        selected: list[dict] = []
+        seen_ranks: set[int] = set()
+        invalid_picks: list[Any] = []
+        for item in raw_picks:
+            rank = _parse_rank(item)
+            if rank is None or rank not in by_rank:
+                invalid_picks.append(item)
+                continue
+            if rank in seen_ranks:
+                continue
+            seen_ranks.add(rank)
+            selected.append(by_rank[rank])
+            if len(selected) >= limit:
+                break
+        if invalid_picks:
+            logger.warning(
+                "[search_knowledge] picker returned invalid/out-of-range retrieval_ranks: %s "
+                "(valid range: 1..%d)",
+                invalid_picks,
+                len(candidates),
+            )
+        return selected, reason
+
+    if "memory_ids" in parsed:
+        raw_ids = parsed.get("memory_ids")
+        if raw_ids is None:
+            return [], reason
+        if not isinstance(raw_ids, list):
+            logger.warning("[search_knowledge] picker returned invalid memory_ids")
+            return None, reason
+        logger.warning(
+            "[search_knowledge] picker returned legacy memory_ids key; "
+            "update AGENTIC_PICKER_PROMPT to return retrieval_ranks"
+        )
+        by_id = {candidate["memory_id"]: candidate for candidate in candidates}
+        selected = []
+        seen_ids: set[str] = set()
+        invalid_picks = []
+        for item in raw_ids:
+            candidate = None
+            if isinstance(item, str) and item in by_id:
+                candidate = by_id[item]
+            else:
+                rank = _parse_rank(item)
+                if rank is not None and rank in by_rank:
+                    candidate = by_rank[rank]
+            if candidate is None:
+                invalid_picks.append(item)
+                continue
+            memory_id = candidate["memory_id"]
+            if memory_id in seen_ids:
+                continue
+            seen_ids.add(memory_id)
+            selected.append(candidate)
+            if len(selected) >= limit:
+                break
+        if invalid_picks:
+            logger.warning(
+                "[search_knowledge] picker returned unmatched memory_ids: %s",
+                invalid_picks,
+            )
+        return selected, reason
+
+    logger.warning("[search_knowledge] picker returned invalid retrieval_ranks")
+    return None, reason
 
 
 def search_vector(
@@ -253,10 +384,23 @@ def search_agentic(  # noqa: C901 - coordinates broad retrieval, reranking, and 
     if llm is None:
         return _render_fallback(summaries, limit)
 
+    # Strip memory_id UUIDs from the LLM-facing payload so the picker only selects
+    # dense 1-based retrieval_rank integers; Python maps them back to real UUIDs.
+    picker_candidates = [
+        {
+            "retrieval_rank": summary["retrieval_rank"],
+            "title": summary["title"],
+            "when_to_use": summary["when_to_use"],
+            "summary": summary["summary"],
+            "match_signals": summary["match_signals"],
+        }
+        for summary in summaries
+    ]
+
     try:
         parsed = llm.json_response(
-            system_prompt=AGENTIC_PICKER_PROMPT.replace("{limit}", str(limit)),
-            user_prompt=json.dumps({"query": queries, "candidates": summaries}),
+            system_prompt=_build_picker_system_prompt(limit),
+            user_prompt=json.dumps({"query": queries, "candidates": picker_candidates}),
             model=picker_model_id,
             service="knowledge_picker",
             max_output_tokens=512,
@@ -264,22 +408,13 @@ def search_agentic(  # noqa: C901 - coordinates broad retrieval, reranking, and 
     except Exception as exc:
         logger.warning("[search_knowledge] agentic picker failed: %s", exc)
         return _render_fallback(summaries, limit)
-    if not parsed:
+    if not isinstance(parsed, dict) or not parsed:
         logger.warning("[search_knowledge] picker returned invalid JSON")
         return _render_fallback(summaries, limit)
 
-    picked_ids = parsed.get("memory_ids") or []
-    reason = str(parsed.get("reason") or "")
-    if not isinstance(picked_ids, list):
-        logger.warning("[search_knowledge] picker returned invalid memory_ids")
+    selected, reason = _select_picker_candidates(parsed, candidates, limit)
+    if selected is None:
         return _render_fallback(summaries, limit)
-    if not picked_ids:
-        return _render_fallback(summaries, limit, reason=reason)
-
-    by_id = {candidate["memory_id"]: candidate for candidate in candidates}
-    selected = [
-        by_id[memory_id] for memory_id in picked_ids[:limit] if memory_id in by_id
-    ]
     if not selected:
         return _render_fallback(summaries, limit, reason=reason)
     return "\n\n---\n\n".join(

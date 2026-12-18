@@ -21,6 +21,7 @@ from src.agents.identity_profile import (
 from src.agents.service_agent import ServiceAgent
 from src.agents.task_plan import TaskPlan, parse_plan, single_task_plan
 from src.config import Config
+from src.llm.progress import is_abort_error, is_job_cancelled, raise_if_cancelled
 
 logger = logging.getLogger(__name__)
 
@@ -109,6 +110,7 @@ class CoreCoordinator:
         )
 
     def plan(self, query: str, *, ctx: AgentContext) -> TaskPlan:
+        raise_if_cancelled(ctx.request_state)
         try:
             identity = ctx.request_state.get("team") == IDENTITY_TEAM
             planner = (
@@ -132,6 +134,8 @@ class CoreCoordinator:
             parsed = _parse_plan_payload(raw)
             return parse_plan(parsed, maximum=self._config.core_max_tasks)
         except Exception as error:
+            if is_abort_error(error) or is_job_cancelled(ctx.request_state):
+                raise
             logger.warning(
                 "Task planning failed (%s); assigning one CORE investigation",
                 type(error).__name__,
@@ -154,13 +158,16 @@ class CoreCoordinator:
                 ctx,
                 progress_review_tool=agents["core"].progress_review_tool(ctx, plan),
             )
-        return execute_plan(
+        raise_if_cancelled(ctx.request_state)
+        result = execute_plan(
             ctx,
             plan,
             agents=agents,
             config=self._config,
             learning_search=self._team.search_task_learnings,
         )
+        raise_if_cancelled(ctx.request_state)
+        return result
 
     def follow_up(self, ctx: Any) -> str:
         agents = (
@@ -174,11 +181,13 @@ class CoreCoordinator:
         return self._agents["core"].get_info()
 
     def collate(self, ctx: Any, draft: str) -> str:
+        raise_if_cancelled(ctx.request_state)
         identity = ctx.request_state.get("team") == IDENTITY_TEAM
         self._team.search_task_learnings(
             "core",
             f"Synthesize the evidence and resolve material gaps for: {ctx.query}",
             ctx.request_state,
         )
+        raise_if_cancelled(ctx.request_state)
         agents = self._identity_agents if identity else self._agents
         return agents["core"].collate(ctx, draft)

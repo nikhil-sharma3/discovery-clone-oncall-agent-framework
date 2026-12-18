@@ -141,8 +141,13 @@ class ListFiles(BaseModel):
 
 class DiffCode(BaseModel):
     repo: str
-    base_ref: str = Field(description="Base commit SHA or branch/tag.")
-    head_ref: str = "HEAD"
+    base_ref: str = Field(
+        description="Base commit SHA (full or abbreviated prefix, e.g. 7-12 hex chars) or branch/tag."
+    )
+    head_ref: str = Field(
+        default="HEAD",
+        description="Head commit SHA (full or abbreviated prefix) or branch/tag. Default HEAD.",
+    )
     path: str = Field(
         default="",
         description="Optional literal repository-relative file/directory to bound the diff.",
@@ -945,7 +950,7 @@ def create_repository_tools(  # noqa: C901
             )
 
     def diff(repo: str, base_ref: str, head_ref: str = "HEAD", path: str = "") -> str:
-        if repository_cache is None:
+        if repository_cache is None and github_reader is None:
             return "Error: Local repository cache is unavailable. Use GitHub PR reads or Sourcebot get_diff."
         repo = _repo(repo)
         if not can_read_locally(repo):
@@ -953,6 +958,66 @@ def create_repository_tools(  # noqa: C901
                 "This repository is outside the local cache registry. Use read-only Sourcebot get_diff "
                 "or GitHub MCP pull request/commit tools; local cache and PAT are not used."
             )
+        # Fast path: reuse pinned investigation revisions and already-cached local objects
+        # without starting a cold session fetch (sessions=None).
+        local_error: RepositoryCacheError | None = None
+        if repository_cache is not None:
+            try:
+                state = current_request_context.get().request_state
+                base = resolve_snapshot(repository_cache, None, repo, base_ref, state)
+                head = resolve_snapshot(repository_cache, None, repo, head_ref, state)
+                result = reader(repo, base, head).diff(repo, base, head, path)
+                note = freshness(repo, base_ref) or freshness(repo, head_ref)
+                return note + "\n" + result if note else result
+            except RepositoryCacheError as error:
+                local_error = error
+
+        # Uncached revisions: prefer GitHub Compare API (PAT) over a 60s cold git fetch.
+        if (
+            github_reader is not None
+            and is_hotstar_repo_slug(repo)
+            and not pat_repo_denied("hotstar", repo)
+        ):
+            try:
+                ctx = current_request_context.get(None)
+                revisions = (
+                    ctx.request_state.get("_repository_revisions", {})
+                    if ctx is not None
+                    else {}
+                )
+                compare_base = revisions.get((repo, base_ref), base_ref)
+                compare_head = revisions.get((repo, head_ref), head_ref)
+                result = github_reader.compare(repo, compare_base, compare_head, path)
+                if ctx is not None:
+                    ctx.tool_calls_log.append(
+                        {
+                            "tool": "github_pat_compare",
+                            "input": {
+                                "repo": repo,
+                                "base_ref": compare_base,
+                                "head_ref": compare_head,
+                                "path": path,
+                            },
+                            "output": f"PAT compared {compare_base}...{compare_head} ({len(result)} characters).",
+                            "internal": True,
+                        }
+                    )
+                return result
+            except Exception as pat_error:
+                _diagnostic(
+                    "github_pat_compare_failed",
+                    repo,
+                    head_ref,
+                    path,
+                    reason=pat_error,
+                    fallback="session_fetch",
+                    error_type=type(pat_error).__name__,
+                )
+
+        if repository_cache is None:
+            return "Error: GitHub compare failed and local repository cache is unavailable. Use GitHub PR reads or Sourcebot get_diff."
+
+        # Fallback: existing session fetch path.
         try:
             base, head = snapshot(repo, base_ref), snapshot(repo, head_ref)
             result = reader(repo, base, head).diff(repo, base, head, path)
@@ -964,7 +1029,7 @@ def create_repository_tools(  # noqa: C901
                 repo,
                 head_ref,
                 path,
-                reason=error,
+                reason=error or local_error,
                 fallback="remote diff readers",
                 error_type=type(error).__name__,
             )
@@ -1024,11 +1089,13 @@ def create_repository_tools(  # noqa: C901
         ToolDef(
             name="repository_diff",
             description=(
-                "Read-only bounded diff between two exact "
-                "revisions, optionally scoped to a "
+                "Read-only bounded diff between two revisions "
+                "(accepts full or abbreviated commit SHAs, branches, or tags and returns the "
+                "resolved full SHAs), optionally scoped to a "
                 "file/directory. Disables external diff and "
                 "text-conversion commands. Uses immutable Git "
-                "objects from the local cache first and fetches missing branches, tags or commits into investigation storage."
+                "objects from the local cache first, falls back to the GitHub Compare API (PAT) "
+                "for uncached Hotstar revisions, and uses investigation session fetch only if needed."
             ),
             args_schema=DiffCode,
             func=diff,

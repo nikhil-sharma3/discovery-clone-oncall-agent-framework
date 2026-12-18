@@ -20,7 +20,12 @@ from src.agents.tools.secret_scratchpad import (
 )
 from src.agents.tools.tool_def import ToolDef
 from src.llm.evidence_compaction import store_evidence
-from src.llm.progress import report_progress
+from src.llm.progress import (
+    bind_cancel_token,
+    get_cancel_token,
+    is_abort_error,
+    report_progress,
+)
 from src.llm.run_context import AgentRunContext, current_request_context
 from src.services.metrics import track_tool_call
 
@@ -288,6 +293,9 @@ async def _invoke_tool(  # noqa: C901
 ) -> str:
     state, tool_log, cache = _request_data(ctx)
     request_context = current_request_context.get(None) or ctx.context
+    cancel_token = get_cancel_token(state)
+    if cancel_token is not None and cancel_token.is_cancelled():
+        raise asyncio.CancelledError("Aborted by user.")
     guidance = state.get("_core_peer_guidance", {}).get(planned_task_id.get())
     roles = getattr(ctx.context, "active_agents", ())
     if (
@@ -321,9 +329,22 @@ async def _invoke_tool(  # noqa: C901
         "tool",
         f"Using {tool.name.replace('_', ' ')}",
     )
+    if cancel_token is not None and cancel_token.is_cancelled():
+        raise asyncio.CancelledError("Aborted by user.")
+
+    def _run_tool():
+        with bind_cancel_token(cancel_token):
+            return tool.invoke(arguments)
+
     try:
-        result = await asyncio.to_thread(tool.invoke, arguments)
+        result = await asyncio.to_thread(_run_tool)
+    except asyncio.CancelledError:
+        raise
     except Exception as exc:
+        if is_abort_error(exc) or (
+            cancel_token is not None and cancel_token.is_cancelled()
+        ):
+            raise asyncio.CancelledError("Aborted by user.") from exc
         track_tool_call(tool.name, "failure", time.monotonic() - started)
         report_progress(
             request_context.progress_callback,
@@ -353,6 +374,8 @@ async def _invoke_tool(  # noqa: C901
         )
         return result
 
+    if cancel_token is not None and cancel_token.is_cancelled():
+        raise asyncio.CancelledError("Aborted by user.")
     result_lower = result.lstrip().lower()
     provider = mcp_provider_for_tool(tool.name)
     if provider and "authentication required" in result_lower:
@@ -426,6 +449,8 @@ async def _invoke_tool(  # noqa: C901
     ):
         result = redact_text_secrets(result, state, prefix=f"tool.{tool.name}")
     track_tool_call(tool.name, status, time.monotonic() - started)
+    if cancel_token is not None and cancel_token.is_cancelled():
+        raise asyncio.CancelledError("Aborted by user.")
     if succeeded:
         try:
             from src.agents.tools.code_index_tools import (
@@ -458,6 +483,8 @@ async def _invoke_tool(  # noqa: C901
         maximum, key, label = quotas[tool.name]
         quota_info = f" {label}={state.get(key, 0)}/{maximum}"
     logger.debug("[tool] %s output_len=%d%s", tool.name, len(result), quota_info)
+    if cancel_token is not None and cancel_token.is_cancelled():
+        raise asyncio.CancelledError("Aborted by user.")
     report_progress(
         request_context.progress_callback,
         "tool",

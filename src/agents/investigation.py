@@ -622,13 +622,36 @@ def _process_cached_evidence(  # noqa: C901 - validates and processes bounded JS
     def _coerce_record_list(candidate: object) -> list | None:
         if isinstance(candidate, list):
             return candidate
-        if isinstance(candidate, str) and candidate.lstrip().startswith(("{", "[")):
-            parsed_ok, parsed_val = _extract_json_document(candidate)
-            if parsed_ok:
-                if isinstance(parsed_val, list):
-                    return parsed_val
-                if isinstance(parsed_val, dict):
-                    return [parsed_val]
+        if not isinstance(candidate, str):
+            return None
+        stripped = candidate.strip()
+        if not stripped or not stripped.startswith(("{", "[")):
+            return None
+        # Require the whole string to parse as JSON (not a random `[0]` inside a jq filter)
+        # or as clean NDJSON lines.
+        try:
+            parsed_val = json.loads(stripped)
+            if isinstance(parsed_val, list):
+                return parsed_val
+            if isinstance(parsed_val, dict):
+                return [parsed_val]
+            return None
+        except (TypeError, ValueError):
+            pass
+        if stripped.startswith("{") and "\n" in stripped:
+            ndjson_items: list[object] = []
+            for raw_line in stripped.splitlines():
+                line = raw_line.strip()
+                if not line:
+                    continue
+                if not line.startswith(("{", "[")):
+                    return None
+                try:
+                    ndjson_items.append(json.loads(line))
+                except (TypeError, ValueError):
+                    return None
+            if ndjson_items:
+                return ndjson_items
         return None
 
     def _discover_array_paths(doc: dict) -> list[str]:

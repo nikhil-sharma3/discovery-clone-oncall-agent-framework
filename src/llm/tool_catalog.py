@@ -196,11 +196,23 @@ def create_tool_catalog(tools: list[ToolDef], scope: str) -> ToolDef:
                     else 0
                 )
                 min_score = max(8 if specific_terms else 5, (top_score + 1) // 2)
+                # Cap speculative multi-tool auto-activation once an investigation has
+                # built a large prompt prefix (or hit its research cap) so browsing
+                # the catalogue does not unnecessarily invalidate the prompt cache.
+                reserved_tokens = int(
+                    state.get("_investigation_budget_reserved_input_tokens", 0) or 0
+                )
+                if state.get("_research_budget_exhausted"):
+                    max_auto = 0
+                elif reserved_tokens >= 250_000:
+                    max_auto = 1
+                else:
+                    max_auto = 3
                 candidates = [
                     item["name"]
                     for item in page
                     if relevance(item["name"], permitted[item["name"]]) >= min_score
-                ][:3]
+                ][:max_auto]
                 already_active = [name for name in candidates if name in selected]
                 auto_activate = [name for name in candidates if name not in selected]
         else:
@@ -266,7 +278,9 @@ def create_tool_catalog(tools: list[ToolDef], scope: str) -> ToolDef:
             "Use an empty search and pagination to browse all tools. You may still pass exact names in activate "
             "when needed. Selected schemas are shared with collaborating agents that have the tool bound; "
             "names are not restricted by the wording of the investigation. "
-            "If a needed tool is not currently bound, search for it before claiming it is unavailable."
+            "Prefer already-bound tools when they cover the need, as activating new schemas "
+            "mid-investigation invalidates the prompt cache. If a needed tool is not currently bound, "
+            "search for it before claiming it is unavailable."
         ),
         args_schema=DiscoverToolsInput,
         func=discover,

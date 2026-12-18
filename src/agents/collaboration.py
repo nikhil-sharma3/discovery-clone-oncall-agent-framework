@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import re
@@ -20,7 +21,16 @@ from src.llm.evidence_compaction import (
     format_evidence_manifest,
 )
 from src.llm.investigation_budget import InvestigationBudgetExceeded
+from src.llm.progress import get_cancel_token, is_abort_error
 from src.llm.run_context import AgentRunContext, current_request_context
+
+_DELEGATION_LEARNING_NOTE = (
+    "(use as leads, not as current evidence; verify revision-sensitive details and live state; "
+    "try read-only probes with a learning's exact identifiers or selectors before "
+    "guessing alternatives, unless authoritative current evidence contradicts them; "
+    "if live verification fails due to a tool error, report the mapping as a labeled, "
+    "unverified last-known value rather than discarding it or stating it as current state):\n"
+)
 
 
 def evidence_fingerprint(tool_calls: list[dict]) -> str:
@@ -308,6 +318,11 @@ def select_relevant_evidence_calls(
 async def partial_agent_failure(ctx: Any, error: Exception, *, agent: Any) -> str:
     """SDK agent tools otherwise replace turn-limit exceptions with a generic error."""
     run = ctx.context
+    cancel_token = get_cancel_token(getattr(run, "request_state", None))
+    if is_abort_error(error) or (
+        cancel_token is not None and cancel_token.is_cancelled()
+    ):
+        raise asyncio.CancelledError("Aborted by user.") from error
     from src.llm.agent_audit_hooks import LLMUsageAuditHooks
 
     LLMUsageAuditHooks.record_error(run, error)
@@ -347,6 +362,10 @@ async def partial_agent_failure(ctx: Any, error: Exception, *, agent: Any) -> st
                     f"Recovered after an invalid model response:\n{retry.final_output}"
                 )
         except Exception as retry_error:
+            if is_abort_error(retry_error) or (
+                cancel_token is not None and cancel_token.is_cancelled()
+            ):
+                raise asyncio.CancelledError("Aborted by user.") from retry_error
             LLMUsageAuditHooks.record_error(run, retry_error)
 
     if limited:
@@ -363,7 +382,11 @@ async def partial_agent_failure(ctx: Any, error: Exception, *, agent: Any) -> st
             )
             if result.final_output:
                 fallback = f"Partial findings — {reason}.\n{result.final_output}"
-        except Exception:
+        except Exception as recovery_error:
+            if is_abort_error(recovery_error) or (
+                cancel_token is not None and cancel_token.is_cancelled()
+            ):
+                raise asyncio.CancelledError("Aborted by user.") from recovery_error
             # A failed recovery must never discard the successful reads as well.
             pass
     record_stop(run.request_state, "agent_limit" if limited else "agent_error", reason)
@@ -404,6 +427,9 @@ def guarded_delegation(  # noqa: C901
     async def guarded(ctx: Any, arguments_json: str) -> str:
         run = ctx.context
         state = run.request_state
+        cancel_token = get_cancel_token(state)
+        if cancel_token is not None and cancel_token.is_cancelled():
+            raise asyncio.CancelledError("Aborted by user.")
         try:
             arguments = json.loads(arguments_json)
             question = arguments["input"]
@@ -477,9 +503,9 @@ def guarded_delegation(  # noqa: C901
             f"Original user question: {state.get('query', '')}\n\n"
             f"Your focused task: {question}\n\n"
             + (
-                "Relevant approved learnings found for this task (use as leads, "
-                "not as current evidence; verify revision-sensitive details):\n"
-                f"{task_learnings}\n\n"
+                "Relevant approved learnings found for this task "
+                + _DELEGATION_LEARNING_NOTE
+                + f"{task_learnings}\n\n"
                 if task_learnings
                 else ""
             )
@@ -505,12 +531,22 @@ def guarded_delegation(  # noqa: C901
         token = current_request_context.set(nested)
         role_token = delegate_role.set(target)
 
+        if cancel_token is not None and cancel_token.is_cancelled():
+            active.discard(identity)
+            active_roles.discard(target)
+            raise asyncio.CancelledError("Aborted by user.")
         try:
             result = str(await invoke(nested_ctx, json.dumps(enriched)))
         except MaxTurnsExceeded:
             result = "Partial findings — agent turn limit reached.\n" + shared_evidence(
                 run.tool_calls_log
             )
+        except Exception as error:
+            if is_abort_error(error) or (
+                cancel_token is not None and cancel_token.is_cancelled()
+            ):
+                raise asyncio.CancelledError("Aborted by user.") from error
+            raise
         finally:
             delegate_role.reset(role_token)
             current_request_context.reset(token)

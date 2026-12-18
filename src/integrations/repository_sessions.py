@@ -19,6 +19,7 @@ from src.integrations.repository_cache import (
     RepositoryCache,
     RepositoryCacheError,
 )
+from src.llm.progress import JobAbortedError, get_cancel_token, raise_if_cancelled
 
 logger = logging.getLogger(__name__)
 
@@ -80,7 +81,9 @@ def resolve_snapshot(cache, sessions, repo, ref, state, github_reader=None):
         except RepositoryCacheError:
             if sessions is None:
                 raise
+            raise_if_cancelled(state)
             session = sessions.get(state)
+            session.attach_cancel_token(get_cancel_token(state))
             if "_repository_reader" in state:
                 session.reader.alternate_cache = state["_repository_reader"]
             fetch_ref = ref
@@ -203,11 +206,32 @@ class RepositorySession:
         self.reader = RepositoryCache(str(path), temporary=True)
         self.reader.alternate_cache = manager.writer
         self.lock = threading.Lock()
+        self._cancel_lock = threading.Lock()
+        self._cancel_unregisters = []
+        self._attached_tokens = set()
         self.refs = {}
         self.failed_fetches = {}
         self.commits = set()
 
+    def attach_cancel_token(self, token):
+        if token is None:
+            return
+        with self._cancel_lock:
+            if id(token) in self._attached_tokens:
+                return
+            self._attached_tokens.add(id(token))
+            unregister = token.register_hook(self.cache._stop.set)
+            self._cancel_unregisters.append(unregister)
+
     def close(self):
+        # Signal any active fetch before acquiring self.lock so close() wakes it immediately.
+        self.cache._stop.set()
+        with self._cancel_lock:
+            unregisters = list(self._cancel_unregisters)
+            self._cancel_unregisters.clear()
+            self._attached_tokens.clear()
+        for unregister in unregisters:
+            unregister()
         with self.lock, _directory_lock(self.manager.root):
             try:
                 shutil.rmtree(self.cache.root)
@@ -219,7 +243,11 @@ class RepositorySession:
             raise RepositoryCacheError(
                 "Use HEAD, a commit SHA, or an exact branch/tag name."
             )
+        if self.cache._stop.is_set():
+            raise JobAbortedError("Aborted by user.")
         with self.lock:
+            if self.cache._stop.is_set():
+                raise JobAbortedError("Aborted by user.")
             key = repo, ref
             if key in self.refs:
                 return self.refs[key]
@@ -247,6 +275,8 @@ class RepositorySession:
                 )
                 commit = self.cache._commit(repo, "FETCH_HEAD")
             except RepositoryCacheError as error:
+                if self.cache._stop.is_set():
+                    raise JobAbortedError("Aborted by user.") from error
                 self.failed_fetches[key] = (time.monotonic() + 60, str(error))
                 raise
             self.commits.add((repo, commit))

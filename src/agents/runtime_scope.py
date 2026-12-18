@@ -55,15 +55,17 @@ class RuntimeScopeInput(BaseModel):
         description="Resolved logical environment/region, or explicitly requested comparison scope.",
     )
     targets: list[RuntimeTarget] = Field(min_length=1, max_length=50)
-    basis: Literal["user", "evidence"]
+    basis: Literal["user", "evidence", "learning"]
     source_excerpt: str = Field(
         min_length=2,
         max_length=300,
         description=(
-            "A short quote from the user question or a successful tool result. "
-            "Use the user quote for the requested service/environment, then discover "
-            "the exact runtime target from the relevant inventory/config/catalog evidence. "
-            "Do not use task-plan paraphrases as user quotes or guess an exact target."
+            "A short literal quote from the user question (basis='user'), a successful "
+            "tool result in this run (basis='evidence'), or an injected approved learning "
+            "(basis='learning'). Use the user quote for the requested service/environment, "
+            "then resolve exact runtime targets from approved learnings or "
+            "inventory/config/catalog evidence. Do not use task-plan paraphrases as user "
+            "quotes or guess an exact target."
         ),
     )
     reason: str = Field(
@@ -110,7 +112,8 @@ def runtime_scope_error(name: str, arguments: dict, state: dict) -> str | None:
         return None
     message = (
         f"Runtime scope unresolved for {provider}:{target}. Before this live read, use "
-        "resolve_runtime_scope with a user request or existing evidence that establishes "
+        "resolve_runtime_scope with a user request, approved learning, or existing evidence "
+        "that establishes "
         "the environment/region and exact targets. Do not choose an arbitrary environment "
         "or scan all clusters/LD environments because scope is missing. Continue useful "
         "code/config investigation; if the ambiguity materially affects the answer and "
@@ -151,6 +154,83 @@ def _targets_grounded_in_sources(targets: list[dict], sources: list[str]) -> boo
     return True
 
 
+_LEARNING_ID_RE = re.compile(r"^learning_id:\s*(\S+)", re.MULTILINE)
+_EMPTY_LEARNING_SENTINEL = "no approved domain knowledge entries match this query."
+
+
+def _extract_learning_blocks(state: dict) -> list[tuple[str, str | None]]:
+    """Return (text, learning_id) pairs from injected approved learnings in request_state."""
+    raw_contexts: list[str] = []
+    shared_context = state.get("_approved_learning_context")
+    if isinstance(shared_context, str) and shared_context.strip():
+        raw_contexts.append(shared_context)
+    agent_contexts = state.get("_agent_approved_learning_context")
+    if isinstance(agent_contexts, dict):
+        for value in agent_contexts.values():
+            if isinstance(value, str) and value.strip():
+                raw_contexts.append(value)
+
+    blocks: list[tuple[str, str | None]] = []
+    for raw in raw_contexts:
+        for chunk in raw.split("\n\n---\n\n"):
+            text = chunk.strip()
+            if not text or text.casefold().startswith(_EMPTY_LEARNING_SENTINEL):
+                continue
+            match = _LEARNING_ID_RE.search(text)
+            blocks.append((text, match.group(1) if match else None))
+    return blocks
+
+
+def _matching_learning_blocks(
+    normalized_excerpt: str, learning_blocks: list[tuple[str, str | None]]
+) -> list[tuple[str, str | None]]:
+    if not normalized_excerpt:
+        return []
+    return [
+        block
+        for block in learning_blocks
+        if normalized_excerpt in _normalize_excerpt(block[0])
+    ]
+
+
+def _unique_learning_ids(blocks: list[tuple[str, str | None]]) -> list[str]:
+    ids: list[str] = []
+    seen: set[str] = set()
+    for _, learning_id in blocks:
+        if learning_id and learning_id not in seen:
+            seen.add(learning_id)
+            ids.append(learning_id)
+    return ids
+
+
+def _target_in_text(item: dict, text_lower: str) -> bool:
+    provider = item.get("provider")
+    target = str(item.get("target") or "").strip().casefold()
+    if not target:
+        return False
+    if provider == "launchdarkly" and "/" in target:
+        project, env = target.split("/", 1)
+        if project not in text_lower or env not in text_lower:
+            return False
+    elif target not in text_lower:
+        return False
+    namespace = str(item.get("namespace") or "").strip().casefold()
+    if namespace and namespace not in text_lower:
+        return False
+    return True
+
+
+def _learning_ids_for_targets(
+    targets: list[dict], learning_blocks: list[tuple[str, str | None]]
+) -> list[str]:
+    matched: list[tuple[str, str | None]] = []
+    for block in learning_blocks:
+        lower = block[0].casefold()
+        if any(_target_in_text(item, lower) for item in targets):
+            matched.append(block)
+    return _unique_learning_ids(matched)
+
+
 def create_runtime_scope_tools() -> list[ToolDef]:
     def resolve(environment, targets, basis, source_excerpt, reason):
         run = current_request_context.get()
@@ -177,27 +257,69 @@ def create_runtime_scope_tools() -> list[ToolDef]:
         for finding in shared_findings(state):
             if isinstance(finding, dict) and finding.get("finding"):
                 evidence_sources.append(str(finding["finding"]))
-        source_pool = [user_source] if basis == "user" else evidence_sources
+        learning_blocks = _extract_learning_blocks(state)
+        learning_texts = [text for text, _ in learning_blocks]
         normalized_excerpt = _normalize_excerpt(source_excerpt)
-        excerpt_matched = bool(normalized_excerpt) and any(
-            normalized_excerpt in _normalize_excerpt(source) for source in source_pool
-        )
-        # When basis="evidence" and the agent summarizes a table/mapping instead of
-        # copying a contiguous substring verbatim, accept if every declared target
-        # (and namespace) is literally present in the successful evidence pool.
-        targets_grounded = basis == "evidence" and _targets_grounded_in_sources(
-            targets, evidence_sources
-        )
-        if not excerpt_matched and not targets_grounded:
-            return (
-                "Error: Scope not resolved: source_excerpt must "
-                "match wording in the original user question or a successful "
-                "tool result (or every declared target and namespace must appear "
-                "in successful evidence). Use a short literal excerpt; task-plan "
-                "paraphrases are not user evidence. If a name is unknown or "
-                "misspelled, search the relevant catalog or owning config first, "
-                "then resolve the discovered exact target."
+
+        matched_learning_blocks: list[tuple[str, str | None]] = []
+        if basis == "user":
+            excerpt_matched = bool(normalized_excerpt) and (
+                normalized_excerpt in _normalize_excerpt(user_source)
             )
+        elif basis == "learning":
+            matched_learning_blocks = _matching_learning_blocks(
+                normalized_excerpt, learning_blocks
+            )
+            excerpt_matched = bool(matched_learning_blocks)
+        else:
+            excerpt_matched = bool(normalized_excerpt) and any(
+                normalized_excerpt in _normalize_excerpt(source)
+                for source in evidence_sources
+            )
+
+        # When every declared target (and namespace) is literally present in
+        # successful tool/cached evidence, accept even if the agent summarized a
+        # table or mistakenly tagged basis="user" after reading context evidence.
+        targets_in_evidence = _targets_grounded_in_sources(targets, evidence_sources)
+        effective_basis = basis
+        matched_learning_ids: list[str] = (
+            _unique_learning_ids(matched_learning_blocks)
+            if basis == "learning" and excerpt_matched
+            else []
+        )
+
+        if not excerpt_matched:
+            if targets_in_evidence:
+                effective_basis = "evidence"
+            elif basis == "evidence" and (
+                matched_learning_blocks := _matching_learning_blocks(
+                    normalized_excerpt, learning_blocks
+                )
+            ):
+                # Agents occasionally tag a verbatim quote from an injected
+                # approved learning as basis="evidence"; record its true provenance.
+                effective_basis = "learning"
+                matched_learning_ids = _unique_learning_ids(matched_learning_blocks)
+            elif basis == "learning" and _targets_grounded_in_sources(
+                targets, [*evidence_sources, *learning_texts]
+            ):
+                effective_basis = "learning"
+                matched_learning_ids = _learning_ids_for_targets(
+                    targets, learning_blocks
+                )
+            else:
+                return (
+                    "Error: Scope not resolved: source_excerpt must "
+                    "match wording in the original user question, an injected "
+                    "approved learning, or a successful tool result (or every "
+                    "declared target and namespace must appear in successful "
+                    "evidence, or in approved learnings when basis='learning'). "
+                    "Use a short literal excerpt; task-plan paraphrases are not "
+                    "user evidence. If a name is unknown or misspelled, search "
+                    "the relevant catalog or owning config first, then resolve "
+                    "the discovered exact target."
+                )
+
         previous = state.get("_runtime_scope", {}).get("targets", [])
         combined = {
             (item["provider"], item["target"], item.get("namespace")): item
@@ -206,10 +328,12 @@ def create_runtime_scope_tools() -> list[ToolDef]:
         scope = {
             "environment": environment,
             "targets": list(combined.values()),
-            "basis": basis,
+            "basis": effective_basis,
             "source_excerpt": source_excerpt,
             "reason": reason,
         }
+        if effective_basis == "learning" and matched_learning_ids:
+            scope["learning_ids"] = matched_learning_ids
         state["_runtime_scope"] = scope
         state.setdefault("trace", []).append(
             {"event": "runtime_scope_resolved", **scope}
@@ -220,7 +344,8 @@ def create_runtime_scope_tools() -> list[ToolDef]:
         ToolDef(
             name="resolve_runtime_scope",
             description=(
-                "Resolve environment/region before live EKS or LD reads using explicit user scope "
+                "Resolve environment/region before live EKS or LD reads using explicit user scope, "
+                "injected approved learnings (basis='learning'; verify live state via read-only tools), "
                 "or existing incident/config evidence. Discover catalogs/mappings first if needed. "
                 "For EKS, set target to the exact cluster name only and provide namespace in its "
                 "separate namespace field; never combine them into one target string. "

@@ -154,6 +154,89 @@ class GitHubReadClient(GitHubActionsReadClient):
             }
         )
 
+    def compare(self, repo: str, base_ref: str, head_ref: str, path: str = "") -> str:
+        if not self._token:
+            raise ValueError("GITHUB_PAT is not configured")
+        _key(repo)
+        if repo not in _ALLOWED:
+            raise ValueError(
+                "Use an approved Hotstar repository for GitHub compare reads"
+            )
+        for ref in (base_ref, head_ref):
+            if (
+                not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_./-]{0,199}", ref)
+                or ".." in ref
+            ):
+                raise ValueError("Use a commit SHA, branch, or tag for compare refs")
+        spec = f"{quote(base_ref, safe='')}...{quote(head_ref, safe='')}"
+        raw, _ = self.request(f"/repos/hotstar/{repo}/compare/{spec}")
+        data = json.loads(raw)
+        base_sha = (data.get("base_commit") or {}).get("sha") or base_ref
+        merge_base_sha = (data.get("merge_base_commit") or {}).get("sha")
+        commits = data.get("commits") or []
+        total_commits = data.get("total_commits", len(commits))
+        if data.get("status") == "identical":
+            head_sha = base_sha
+        elif commits and len(commits) == total_commits:
+            head_sha = commits[-1].get("sha") or head_ref
+        else:
+            head_sha = head_ref
+        all_files = data.get("files") or []
+        files = all_files
+        prefix = path.strip().removeprefix("./").strip("/")
+        if prefix:
+            files = [
+                f
+                for f in files
+                if f.get("filename") == prefix
+                or str(f.get("filename", "")).startswith(prefix + "/")
+            ]
+        notes = []
+        if merge_base_sha and merge_base_sha != base_sha:
+            notes.append(
+                f"Note: Three-dot compare uses merge base {merge_base_sha} (differs from base commit {base_sha})."
+            )
+        if len(all_files) >= 300:
+            notes.append(
+                "Note: GitHub Compare API returned 300 files (maximum per comparison); additional changed files may be omitted."
+            )
+        if total_commits > len(commits):
+            notes.append(
+                f"Note: Compare response includes {len(commits)} of {total_commits} commits (API cap is 250 commits)."
+            )
+        note_text = ("\n".join(notes) + "\n") if notes else ""
+        header = (
+            f"Repo: hotstar/{repo}\n"
+            f"Source: GitHub Compare API (PAT)\n"
+            f"Base commit: {base_sha}\n"
+            f"Head commit: {head_sha}\n"
+            f"Status: {data.get('status', 'unknown')} "
+            f"(ahead_by={data.get('ahead_by', 0)}, behind_by={data.get('behind_by', 0)}, "
+            f"total_commits={total_commits})\n" + note_text
+        )
+        if not files:
+            return header + "No differences in this scope."
+        summary = "Changed files:\n" + "\n".join(
+            f"- {f.get('status', 'modified')} {f.get('filename')} "
+            f"(+{f.get('additions', 0)}/-{f.get('deletions', 0)})"
+            for f in files
+        )
+        patches = "\n\n".join(
+            f"--- {f.get('filename')} ({f.get('status', 'modified')}) ---\n"
+            + (f.get("patch") or "[patch omitted by GitHub; file too large or binary]")
+            for f in files
+        )
+        body = summary + "\n\n" + patches
+        return (
+            header
+            + body[:12000]
+            + (
+                "\nDiff shortened; narrow path to inspect the remaining changes."
+                if len(body) > 12000
+                else ""
+            )
+        )
+
     def read_resource(
         self, repo, resource, number=None, ref="HEAD", page=1, per_page=20
     ):
