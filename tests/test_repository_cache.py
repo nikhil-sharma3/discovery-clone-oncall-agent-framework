@@ -706,7 +706,8 @@ class RepositoryCacheTests(unittest.TestCase):
             config = Config.load()
         self.assertTrue(config.repository_cache_enabled)
         self.assertNotIn("test-pat-secret", repr(config))
-        self.assertEqual(len(APPROVED_REPOSITORIES), 28)
+        self.assertEqual(len(APPROVED_REPOSITORIES), len(set(APPROVED_REPOSITORIES)))
+        self.assertIn("um-user-management-service", APPROVED_REPOSITORIES)
 
     def test_session_diff_reuses_shared_objects_and_cleans_abandoned_sessions(self):
         from src.integrations.repository_sessions import (

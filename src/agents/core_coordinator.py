@@ -18,6 +18,12 @@ from src.agents.identity_profile import (
     identity_agent_prompt,
     identity_planning_prompt,
 )
+from src.agents.configured_team_profile import (
+    team_agent_catalog,
+    team_agent_prompt,
+    team_planning_prompt,
+)
+from src.agents.team_config import configured_teams
 from src.agents.service_agent import ServiceAgent
 from src.agents.task_plan import TaskPlan, parse_plan, single_task_plan
 from src.config import Config
@@ -70,15 +76,36 @@ class CoreCoordinator:
                 self._team.service_agent_tools(key, service_agents=self._agents)
             )
         self._team.connect_knowledge_agents(self._agents)
+        self._team.create_team_knowledge_agents(IDENTITY_TEAM)
         self._identity_agents: dict[AgentRole, ServiceAgent] = {
             key: self._create_identity_agent(key) for key in ALLOWED_KEYS
         }
         for key, agent in self._identity_agents.items():
             agent.set_tools(
                 self._team.service_agent_tools(
-                    key, service_agents=self._identity_agents
+                    key,
+                    service_agents=self._identity_agents,
+                    team_name=IDENTITY_TEAM,
                 )
             )
+        self._team.connect_knowledge_agents(
+            self._identity_agents, team_name=IDENTITY_TEAM
+        )
+        self._configured_agents: dict[str, dict[AgentRole, ServiceAgent]] = {}
+        for configured_team in configured_teams() - {"core", IDENTITY_TEAM}:
+            self._team.create_team_knowledge_agents(configured_team)
+            agents: dict[AgentRole, ServiceAgent] = {
+                key: self._create_configured_agent(configured_team, key)
+                for key in ALLOWED_KEYS
+            }
+            for key, agent in agents.items():
+                agent.set_tools(
+                    self._team.service_agent_tools(
+                        key, service_agents=agents, team_name=configured_team
+                    )
+                )
+            self._team.connect_knowledge_agents(agents, team_name=configured_team)
+            self._configured_agents[configured_team] = agents
 
     def _create_agent(
         self,
@@ -106,22 +133,41 @@ class CoreCoordinator:
             config=self._config,
             agent_key=f"identity_{key}",
             system_prompt_base=identity_agent_prompt(key, SERVICE_AGENT_PROMPTS[key]),
-            tools=self._team.service_agent_tools(key),
+            tools=self._team.service_agent_tools(key, team_name=IDENTITY_TEAM),
         )
+
+    def _create_configured_agent(self, team_name: str, key: AgentRole) -> ServiceAgent:
+        return ServiceAgent(
+            config=self._config,
+            agent_key=f"{team_name}_{key}",
+            system_prompt_base=team_agent_prompt(
+                team_name, key, SERVICE_AGENT_PROMPTS[key]
+            ),
+            tools=self._team.service_agent_tools(key, team_name=team_name),
+        )
+
+    def _agents_for_team(self, team_name: str) -> dict[AgentRole, ServiceAgent]:
+        if team_name == "core":
+            return self._agents
+        if team_name == IDENTITY_TEAM:
+            return self._identity_agents
+        return self._configured_agents[team_name]
 
     def plan(self, query: str, *, ctx: AgentContext) -> TaskPlan:
         raise_if_cancelled(ctx.request_state)
         try:
-            identity = ctx.request_state.get("team") == IDENTITY_TEAM
-            planner = (
-                self._identity_agents["core"] if identity else self._agents["core"]
-            )
-            planner_instructions = (
-                identity_planning_prompt(CORE_PLANNING_PROMPT)
-                if identity
-                else CORE_PLANNING_PROMPT
-            )
-            catalog = IDENTITY_AGENT_CATALOG if identity else AGENT_CATALOG
+            team_name = str(ctx.request_state.get("team", "core"))
+            planner = self._agents_for_team(team_name)["core"]
+            if team_name == IDENTITY_TEAM:
+                planner_instructions = identity_planning_prompt(CORE_PLANNING_PROMPT)
+                catalog = IDENTITY_AGENT_CATALOG
+            elif team_name == "core":
+                planner_instructions, catalog = CORE_PLANNING_PROMPT, AGENT_CATALOG
+            else:
+                planner_instructions = team_planning_prompt(
+                    team_name, CORE_PLANNING_PROMPT
+                )
+                catalog = team_agent_catalog(team_name)
             raw = planner.plan_tasks(
                 ctx,
                 instructions=planner_instructions
@@ -148,11 +194,7 @@ class CoreCoordinator:
     def execute_plan(self, ctx: Any, plan: TaskPlan) -> str:
         from src.agents.task_plan import execute_plan
 
-        agents = (
-            self._identity_agents
-            if ctx.request_state.get("team") == IDENTITY_TEAM
-            else self._agents
-        )
+        agents = self._agents_for_team(str(ctx.request_state.get("team", "core")))
         if len(plan.tasks) > 1 or plan.tasks[0].agent != "core":
             ctx = replace(
                 ctx,
@@ -170,11 +212,7 @@ class CoreCoordinator:
         return result
 
     def follow_up(self, ctx: Any) -> str:
-        agents = (
-            self._identity_agents
-            if ctx.request_state.get("team") == IDENTITY_TEAM
-            else self._agents
-        )
+        agents = self._agents_for_team(str(ctx.request_state.get("team", "core")))
         return agents["core"].run(ctx)
 
     def get_info(self) -> dict:
@@ -182,12 +220,12 @@ class CoreCoordinator:
 
     def collate(self, ctx: Any, draft: str) -> str:
         raise_if_cancelled(ctx.request_state)
-        identity = ctx.request_state.get("team") == IDENTITY_TEAM
+        team_name = str(ctx.request_state.get("team", "core"))
         self._team.search_task_learnings(
             "core",
             f"Synthesize the evidence and resolve material gaps for: {ctx.query}",
             ctx.request_state,
         )
         raise_if_cancelled(ctx.request_state)
-        agents = self._identity_agents if identity else self._agents
+        agents = self._agents_for_team(team_name)
         return agents["core"].collate(ctx, draft)

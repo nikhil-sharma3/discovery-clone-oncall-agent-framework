@@ -133,11 +133,12 @@ class PlaygroundRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self.agent.process_query.call_args.kwargs["team"], "identity")
 
-    def test_playground_renders_identity_oncall_for_identity_messages(self):
+    def test_playground_renders_team_specific_oncall_for_team_messages(self):
         template = self.client.get("/playground").get_data(as_text=True)
 
         self.assertIn("function assistantOnCallLabel(message)", template)
-        self.assertIn('"IDENTITY ON-CALL"', template)
+        self.assertIn('String(team || "core").toUpperCase()', template)
+        self.assertIn('replaceAll("_", " ")', template)
 
     def test_unknown_playground_team_is_rejected(self):
         response = self.client.post(

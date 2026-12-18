@@ -341,21 +341,14 @@ class AgentTeam:
         }
         mcp_names = {tool.name for tool in self._mcp_tool_defs}
         self._knowledge: dict[AgentRole, KnowledgeAgent] = {
-            agent_role: KnowledgeAgent(
-                config=config,
-                llm=llm,
-                memory_db=memory_db,
-                agent_role=agent_role,
-                mcp_tools=[
-                    *self._mcp_tool_defs,
-                    *(
-                        tool
-                        for tool in self._direct_tool_defs[agent_role]
-                        if tool.shared_read and tool.name not in mcp_names
-                    ),
-                ],
-            )
+            agent_role: self._create_knowledge_agent(agent_role, mcp_names)
             for agent_role in AGENT_ROLES
+        }
+        # Learnings are shared through the same backing store, but each team
+        # needs its own Knowledge agents so peer delegation stays within that
+        # team's service-agent set. Keep the existing CORE mapping intact.
+        self._team_knowledge: dict[str, dict[AgentRole, KnowledgeAgent]] = {
+            "core": self._knowledge
         }
         self._direct_tools: dict[AgentRole, list[Any]] = {}
         for agent_role, tool_defs in self._direct_tool_defs.items():
@@ -370,6 +363,54 @@ class AgentTeam:
             len(self._mcp_tool_defs),
             self._repository_cache is not None,
         )
+
+    def _create_knowledge_agent(
+        self, agent_role: AgentRole, mcp_names: set[str]
+    ) -> KnowledgeAgent:
+        return KnowledgeAgent(
+            config=self._config,
+            llm=self._llm,
+            memory_db=self._memory_db,
+            agent_role=agent_role,
+            mcp_tools=[
+                *self._mcp_tool_defs,
+                *(
+                    tool
+                    for tool in self._direct_tool_defs[agent_role]
+                    if tool.shared_read and tool.name not in mcp_names
+                ),
+            ],
+        )
+
+    def create_team_knowledge_agents(
+        self, team_name: str
+    ) -> dict[AgentRole, KnowledgeAgent]:
+        """Create one Knowledge-agent set for a non-Core team's peer delegation."""
+        normalized = str(team_name).strip().lower()
+        known = getattr(self, "_team_knowledge", None)
+        if known is None:
+            # Supports lightweight test doubles constructed with ``__new__``.
+            known = {"core": self._knowledge}
+            self._team_knowledge = known
+        if normalized in known:
+            return known[normalized]
+        mcp_names = {tool.name for tool in self._mcp_tool_defs}
+        known[normalized] = {
+            agent_role: self._create_knowledge_agent(agent_role, mcp_names)
+            for agent_role in AGENT_ROLES
+        }
+        return known[normalized]
+
+    def _knowledge_for_team(self, team_name: str) -> dict[AgentRole, KnowledgeAgent]:
+        normalized = str(team_name).strip().lower()
+        if normalized == "core":
+            return self._knowledge
+        try:
+            return self._team_knowledge[normalized]
+        except (AttributeError, KeyError) as error:
+            raise ValueError(
+                f"Knowledge agents have not been initialized for team: {normalized}"
+            ) from error
 
     def search_approved_learnings(
         self,
@@ -541,8 +582,9 @@ class AgentTeam:
         agent_role: AgentRole,
         *,
         service_agents: dict[AgentRole, Any] | None = None,
+        team_name: str = "core",
     ) -> list:
-        knowledge_tool = self._knowledge[agent_role].as_tool(
+        knowledge_tool = self._knowledge_for_team(team_name)[agent_role].as_tool(
             tool_name="delegate_to_knowledge",
             is_enabled=lambda ctx, _agent: documentation_enabled(
                 ctx.context.request_state
@@ -596,13 +638,18 @@ class AgentTeam:
             )
         return tools
 
-    def connect_knowledge_agents(self, service_agents: dict[AgentRole, Any]) -> None:
+    def connect_knowledge_agents(
+        self,
+        service_agents: dict[AgentRole, Any],
+        *,
+        team_name: str = "core",
+    ) -> None:
         """Knowledge can consult the same team, without a separate delegation tree."""
-        for role, knowledge in self._knowledge.items():
+        for role, knowledge in self._knowledge_for_team(team_name).items():
             knowledge.agent.tools.extend(
                 tool
                 for tool in self.service_agent_tools(
-                    role, service_agents=service_agents
+                    role, service_agents=service_agents, team_name=team_name
                 )
                 if tool.name.startswith("delegate_to_")
                 and tool.name != "delegate_to_knowledge"
@@ -633,6 +680,7 @@ class AgentTeam:
         *,
         user_statements: list[str] | None = None,
         shared_findings: list[dict] | None = None,
+        team_name: str = "core",
     ) -> None:
         if not self._memory_enabled:
             logger.info("[learning] review skipped: database persistence is disabled")
@@ -651,7 +699,7 @@ class AgentTeam:
             {"discover_tools", "read_shared_findings", "update_shared_findings"}
         )
         schedule_background_learning_review(
-            knowledge_agent=self._knowledge[agent_role].agent,
+            knowledge_agent=self._knowledge_for_team(team_name)[agent_role].agent,
             agent_role=agent_role,
             query=query,
             solution=solution,

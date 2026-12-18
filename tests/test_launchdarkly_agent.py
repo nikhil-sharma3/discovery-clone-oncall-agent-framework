@@ -9,7 +9,10 @@ from pydantic import ValidationError
 from src.agents.agent_context import AgentRole
 from src.agents.agent_routing_config import AGENT_CATALOG, SERVICE_AGENT_PROMPTS
 from src.agents.agent_team import AgentTeam
-from src.agents.launchdarkly_projects import SERVICE_PROJECTS, LaunchDarklyProject
+from src.agents.launchdarkly_projects import (
+    SERVICE_PROJECTS,
+    LaunchDarklyProject,
+)
 from src.agents.tools.launchdarkly_tools import (
     _selection_hint,
     create_launchdarkly_tools,
@@ -165,7 +168,7 @@ class LaunchDarklyAgentTests(unittest.TestCase):
                 tools["ld_list_projects"].invoke({"limit": 50, "offset": 3})
             )
         get.assert_not_called()
-        self.assertEqual(first["total_count"], 8)
+        self.assertEqual(first["total_count"], len(SERVICE_PROJECTS))
         self.assertEqual(first["next_offset"], 3)
         self.assertIsNone(second["next_offset"])
         self.assertEqual(

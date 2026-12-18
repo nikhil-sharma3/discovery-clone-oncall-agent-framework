@@ -8,7 +8,10 @@ from typing import Literal, get_args
 from pydantic import BaseModel, Field
 
 from src.agents.agent_context import AgentRole
-from src.agents.launchdarkly_projects import SERVICE_PROJECTS, LaunchDarklyProject
+from src.agents.launchdarkly_projects import (
+    SERVICE_PROJECTS,
+    LaunchDarklyProject,
+)
 from src.agents.tools.tool_def import ToolDef
 from src.integrations.launchdarkly_read_client import ReadOnlyLaunchDarklyClient
 

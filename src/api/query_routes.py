@@ -37,6 +37,7 @@ from src.api.query_jobs import (
 from src.api.types import AgentFlask
 from src.db.models import ToolGuidance
 from src.settings import setting
+from src.agents.team_config import configured_teams
 
 logger = logging.getLogger(__name__)
 
@@ -51,13 +52,12 @@ MAX_PLAYGROUND_FILE_COUNT = 5
 MAX_PLAYGROUND_TOTAL_FILE_BYTES = 500 * 1024 * 1024
 MAX_PLAYGROUND_FILE_BYTES = MAX_PLAYGROUND_TOTAL_FILE_BYTES
 MAX_PLAYGROUND_UPLOAD_BYTES = MAX_PLAYGROUND_TOTAL_FILE_BYTES + 2 * 1024 * 1024
-_PLAYGROUND_TEAMS = frozenset({"core", "identity"})
 
 
 def _requested_team(body: dict) -> str:
     team = body.get("team", "core")
-    if not isinstance(team, str) or team.strip().lower() not in _PLAYGROUND_TEAMS:
-        raise ValueError("team must be one of: core, identity")
+    if not isinstance(team, str) or team.strip().lower() not in configured_teams():
+        raise ValueError("team must be a configured on-call team")
     return team.strip().lower()
 
 
@@ -883,7 +883,9 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
             logger.exception(
                 "[playground_conversation] expired conversation cleanup failed"
             )
-        return render_template("playground.html", conversation_id=None)
+        return render_template(
+            "playground.html", conversation_id=None, teams=sorted(configured_teams())
+        )
 
     @app.get("/playground/<uuid:conversation_id>")
     def playground_conversation(conversation_id):
@@ -893,7 +895,11 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
             logger.exception(
                 "[playground_conversation] expired conversation cleanup failed"
             )
-        return render_template("playground.html", conversation_id=str(conversation_id))
+        return render_template(
+            "playground.html",
+            conversation_id=str(conversation_id),
+            teams=sorted(configured_teams()),
+        )
 
     @app.get("/tool-recommender")
     def tool_recommender():
@@ -1260,7 +1266,7 @@ def register_query_routes(app: AgentFlask) -> None:  # noqa: C901
                 )
                 if compact_msg_usage is not None:
                     item["token_usage"] = compact_msg_usage
-            if message.get("team") in _PLAYGROUND_TEAMS:
+            if message.get("team") in configured_teams():
                 item["team"] = message["team"]
             normalized.append(item)
         normalized = compact_thread_history(normalized)

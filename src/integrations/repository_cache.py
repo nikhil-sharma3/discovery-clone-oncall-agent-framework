@@ -27,11 +27,21 @@ from src.services.metrics import (
     repository_last_refresh,
 )
 from src.settings import setting
-from src.agents.team_context import REPOSITORIES
+from src.agents.team_context import BUNDLED_CONTEXT_DIR, REPOSITORIES, TEAM_CONTEXT_DIR
+from src.agents.team_config import all_team_repositories
 
 logger = logging.getLogger(__name__)
 
-APPROVED_REPOSITORIES = tuple(REPOSITORIES["refresh"])
+# The shared cache may contain every configured team's repositories. Individual
+# MCP calls still select the active team's scope at request time.
+APPROVED_REPOSITORIES = tuple(
+    dict.fromkeys(
+        (
+            *REPOSITORIES["refresh"],
+            *(all_team_repositories() if TEAM_CONTEXT_DIR == BUNDLED_CONTEXT_DIR else ()),
+        )
+    )
+)
 
 
 def cache_bytes(root):

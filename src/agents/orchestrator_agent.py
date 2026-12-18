@@ -23,6 +23,8 @@ from src.agents.file_inspection import (
     is_local_capture_extension,
 )
 from src.agents.identity_profile import IDENTITY_PLANNER_CONTEXT, IDENTITY_TEAM
+from src.agents.configured_team_profile import team_planner_context
+from src.agents.team_config import is_configured_team
 from src.agents.learning_refinement import refine_learning as run_learning_refinement
 from src.agents.query_result import QueryResult
 from src.agents.research_policy import allows_external_documentation
@@ -459,7 +461,7 @@ class OrchestratorAgent:
 
         CORE plans, coordinates, reconciles the evidence, and prepares the answer.
         """
-        if team not in {"core", IDENTITY_TEAM}:
+        if not is_configured_team(team):
             raise ValueError(f"Unknown on-call team: {team}")
         with token_tracker_scope() as tracker:
             before = tracker.get_totals()
@@ -713,7 +715,13 @@ class OrchestratorAgent:
             request_state={
                 "team": team,
                 "_team_planner_context": (
-                    IDENTITY_PLANNER_CONTEXT if team == IDENTITY_TEAM else ""
+                    ""
+                    if team == "core"
+                    else (
+                        IDENTITY_PLANNER_CONTEXT
+                        if team == IDENTITY_TEAM
+                        else team_planner_context(team)
+                    )
                 ),
                 "query": query or "",
                 "_conversation_id": conversation_id,
@@ -1037,6 +1045,7 @@ class OrchestratorAgent:
                         ctx.request_state,
                         prefix="shared_findings",
                     ),
+                    team_name=str(ctx.request_state.get("team", "core")),
                 )
             except Exception as exc:
                 logger.warning(

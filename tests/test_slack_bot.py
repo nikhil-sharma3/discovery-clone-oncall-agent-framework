@@ -23,6 +23,7 @@ def client(denied_channels=None) -> Any:
     bot._get_bot_user_id = AsyncMock(return_value="UBOT")
     bot._add_reaction = AsyncMock()
     bot._process_user_query = AsyncMock()
+    bot._read_thread = AsyncMock(return_value=[])
     return bot
 
 
@@ -283,6 +284,7 @@ class SlackBotTests(unittest.IsolatedAsyncioTestCase):
             ),
             chat_postMessage=Mock(return_value={"ok": True}),
         )
+        del bot._read_thread
         bot._resolve_user_email = AsyncMock(return_value=None)
         bot._resolve_user_display = AsyncMock(return_value="Alice")
         bot._record_audit_and_tokens = AsyncMock(return_value="query-id")

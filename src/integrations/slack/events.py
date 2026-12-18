@@ -8,6 +8,7 @@ from collections import OrderedDict
 
 from slack_sdk.socket_mode.request import SocketModeRequest
 from src.agents.team_router import TeamRouter
+from src.agents.team_config import configured_oncall_bot_teams, configured_teams
 
 logger = logging.getLogger(__name__)
 _BOT_REQUEST_DEDUP_TTL_SECONDS = 24 * 60 * 60
@@ -62,6 +63,14 @@ class SlackEventsMixin:
             cache=self._seen_bot_requests,
         )
 
+    def _configured_oncall_bots(self) -> dict[str, str]:
+        """Return configured team hand-off bots, retaining the legacy identity setting."""
+        bots = configured_oncall_bot_teams()
+        legacy_identity_bot = self.slack_cfg.identity_oncall_bot_user_id
+        if legacy_identity_bot:
+            bots[legacy_identity_bot] = "identity"
+        return bots
+
     async def _recover_thread_team(
         self, channel_id: str, thread_ts: str, router: TeamRouter
     ) -> str | None:
@@ -69,20 +78,21 @@ class SlackEventsMixin:
 
         The in-process cache handles the usual path. When it is empty, inspect
         Slack's canonical thread history and accept a routing marker only from
-        the configured Identity on-call bot.
+        a configured team's immutable on-call bot user ID.
         """
-        oncall_bot_user_id = self.slack_cfg.identity_oncall_bot_user_id
-        if not oncall_bot_user_id:
+        oncall_bots = self._configured_oncall_bots()
+        if not oncall_bots:
             return None
         for message in reversed(await self._read_thread(channel_id, thread_ts)):
-            if message.get("user") != oncall_bot_user_id:
+            if message.get("user") not in oncall_bots:
                 continue
             try:
                 route = router.route(str(message.get("text") or ""), allow_marker=True)
             except ValueError:
                 continue
             if route.source == "slack_marker":
-                return route.team
+                if oncall_bots.get(message.get("user")) == route.team:
+                    return route.team
         return None
 
     async def _handle_event(self, req: SocketModeRequest) -> None:
@@ -124,23 +134,30 @@ class SlackEventsMixin:
         query = _mention_query(event, bot_id, files)
         if query is None:
             return
-        trusted_identity_handoff = (
-            bool(self.slack_cfg.identity_oncall_bot_user_id)
-            and user_id == self.slack_cfg.identity_oncall_bot_user_id
-        )
-        router = getattr(self.services, "team_router", TeamRouter({"core", "identity"}))
+        oncall_bots = self._configured_oncall_bots()
+        trusted_team = oncall_bots.get(user_id)
+        trusted_team_handoff = trusted_team is not None
+        router = getattr(self.services, "team_router", TeamRouter(set(configured_teams())))
         try:
-            route = router.route(query, allow_marker=trusted_identity_handoff)
+            route = router.route(query, allow_marker=trusted_team_handoff)
         except ValueError as error:
             logger.warning(
                 "[slack] rejected team hand-off channel=%s: %s", channel_id, error
+            )
+            return
+        if trusted_team_handoff and route.team != trusted_team:
+            logger.warning(
+                "[slack] rejected cross-team hand-off channel=%s source_team=%s target_team=%s",
+                channel_id,
+                trusted_team,
+                route.team,
             )
             return
         thread_teams = getattr(self, "_thread_teams", None)
         if thread_teams is None:
             thread_teams = self._thread_teams = OrderedDict()
         thread_key = (channel_id, thread_ts)
-        if trusted_identity_handoff:
+        if trusted_team_handoff:
             thread_teams[thread_key] = route.team
         elif thread_key in thread_teams:
             route = router.route(query, requested_team=thread_teams[thread_key])

@@ -19,6 +19,7 @@ from slack_sdk.errors import SlackApiError
 from slack_sdk.models.blocks import Block, RichTextBlock
 
 from src.agents.team_router import TeamRouter
+from src.agents.team_config import configured_teams
 from src.agents.file_inspection import (
     classify_file_bytes,
     extract_video_keyframes,
@@ -1465,7 +1466,7 @@ class SlackAgentMixin:
         user_attachments: list[dict[str, Any]] | None = None,
         user_attachment_paths: list[dict[str, Any]] | None = None,
     ) -> dict:
-        router = getattr(self.services, "team_router", TeamRouter({"core", "identity"}))
+        router = getattr(self.services, "team_router", TeamRouter(set(configured_teams())))
         route = router.route(query, requested_team=team)
         loop = asyncio.get_running_loop()
         logger.debug(

@@ -9,6 +9,7 @@ from typing import Any, Literal, Union
 from pydantic import BaseModel, ConfigDict, Field, create_model
 
 from src.agents.agent_context import AgentRole
+from src.agents.team_config import team_cluster_regions, team_repositories
 from src.agents.team_context import DEPLOYMENT, REPOSITORIES
 from src.agents.tools.deployment_snapshot import deployment_snapshot_tool
 from src.agents.tools.tool_def import ToolDef
@@ -19,6 +20,7 @@ from src.agents.tools.repository_tools import (
 )
 from src.agents.tools.slack_links import create_slack_link_tools
 from src.integrations.read_only_mcp_client import ReadOnlyMcpClient
+from src.llm.run_context import current_request_context
 
 _MAX_REMOTE_DESCRIPTION_CHARS = 500
 
@@ -36,7 +38,25 @@ def _slack_read_arguments(arguments: dict, fields: frozenset) -> dict:
 def _eks_region_for_cluster(cluster_name: str) -> str | None:
     """Known cluster suffix conventions; an explicit caller region takes precedence."""
     suffix = cluster_name.rsplit("-", 1)[-1]
+    request = current_request_context.get(None)
+    team = str(request.request_state.get("team", "core")) if request else "core"
+    if team != "core":
+        return team_cluster_regions(team).get(suffix)
     return DEPLOYMENT["cluster_regions"].get(suffix)
+
+
+def _allowed_repositories_for_request(default: set[str]) -> set[str]:
+    """Prefer the active team's declared repositories without changing Core scope."""
+    request = current_request_context.get(None)
+    team = str(request.request_state.get("team", "core")) if request else "core"
+    if team == "core":
+        return default
+    repositories = team_repositories(team)
+    if not repositories:
+        return default
+    allowed = set(repositories)
+    allowed.update(f"github.com/hotstar/{repo}" for repo in repositories)
+    return allowed
 
 
 SERVICE_REPOSITORIES = {
@@ -187,7 +207,8 @@ def create_remote_mcp_tools(  # noqa: C901
                 "when their target stage may have completed. Request compact stage and input details; omit logs "
                 "and full YAML unless a specific unresolved failure or input requires them. "
                 "For history without exact execution IDs, resolve missing org/project/pipeline identifiers from "
-                f"{DEPLOYMENT['harness_repository']}, then list executions for the exact pipeline with a bounded time filter. "
+                "the active team's declared deployment repository, then list executions "
+                "for the exact pipeline with a bounded time filter. "
                 "The local list tool returns compact fields and fetches bounded pages automatically by default; "
                 "check pagination.complete and continue from nextPage when needed. Never reread a completed page. "
                 "Scan timestamps first and stop paging once the oldest record is before the requested time range. "
@@ -287,7 +308,7 @@ def create_remote_mcp_tools(  # noqa: C901
             result = client.call_tool(
                 _remote_name,
                 arguments,
-                allowed_repositories=_allowed,
+                allowed_repositories=_allowed_repositories_for_request(_allowed),
             )
             if (
                 client.config.server == "github"

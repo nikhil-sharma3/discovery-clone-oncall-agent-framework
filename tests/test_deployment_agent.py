@@ -43,6 +43,15 @@ class DeploymentAgentTests(unittest.TestCase):
             role: SimpleNamespace(as_tool=as_tool, agent=SimpleNamespace(tools=[]))
             for role in AGENT_ROLES
         }
+        hub._team_knowledge = {
+            "core": hub._knowledge,
+            "identity": {
+                role: SimpleNamespace(
+                    as_tool=as_tool, agent=SimpleNamespace(tools=[])
+                )
+                for role in AGENT_ROLES
+            },
+        }
 
         def make_agent(**kwargs):
             agent = SimpleNamespace(
@@ -67,6 +76,13 @@ class DeploymentAgentTests(unittest.TestCase):
             knowledge_delegates = {t.name for t in hub._knowledge[role].agent.tools}
             self.assertEqual(
                 knowledge_delegates, {"delegate_to_" + peer for peer in AGENT_ROLES}
+            )
+            identity_knowledge_delegates = {
+                tool.name for tool in hub._team_knowledge["identity"][role].agent.tools
+            }
+            self.assertEqual(
+                identity_knowledge_delegates,
+                {"delegate_to_" + peer for peer in AGENT_ROLES},
             )
 
     def test_deployment_defers_live_schemas_independently_of_query_wording(self):

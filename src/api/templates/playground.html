@@ -1146,12 +1146,13 @@
           <div class="field">
             <label for="team">Investigation team</label>
             <select id="team" name="team">
-              <option value="core">Core</option>
-              <option value="identity">Identity</option>
+              {% for team in teams %}
+              <option value="{{ team }}">{{ team.replace('-', ' ').replace('_', ' ').title() }}</option>
+              {% endfor %}
             </select>
             <p class="hint">
-              Choose Identity to test its planner and service-group agents
-              locally. Start a new thread when changing teams.
+              Choose the team that owns the investigation. Start a new thread
+              when changing teams.
             </p>
           </div>
           <div class="field">
@@ -1778,7 +1779,7 @@
 
       function assistantOnCallLabel(message) {
         const team = message.team || teamField.value;
-        return team === "identity" ? "IDENTITY ON-CALL" : "CORE ON-CALL";
+        return `${String(team || "core").toUpperCase().replaceAll("_", " ")} ON-CALL`;
       }
 
       function turnChipsFromResult(data) {

@@ -35,6 +35,7 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 from pydantic import AnyUrl, TypeAdapter
 
+from src.agents.team_config import team_repositories
 from src.agents.team_context import DEPLOYMENT
 from src.agents.tools.secret_scratchpad import redact_known_secrets
 from src.config import RemoteReadOnlyMcpConfig
@@ -46,6 +47,17 @@ logger = logging.getLogger(__name__)
 _MCP_DISCOVERY_TIMEOUT_SECONDS = 60
 _MCP_DISCOVERY_ATTEMPTS = 3
 _MAX_LINKED_MCP_RESOURCES = 5
+
+
+def _harness_repository_hint() -> str:
+    request = current_request_context.get(None)
+    team = str(request.request_state.get("team", "core")) if request else "core"
+    if team != "core":
+        repositories = team_repositories(team)
+        if repositories:
+            return ", ".join(repositories[:4])
+    return str(DEPLOYMENT["harness_repository"])
+
 
 _READ_PREFIXES = (
     "get",
@@ -514,7 +526,7 @@ def _validate_scope(  # noqa: C901
             ):
                 return (
                     "Harness project scope is unresolved. Discover orgIdentifier, projectIdentifier "
-                    f"and pipeline/service identifiers in {DEPLOYMENT['harness_repository']} using repository_wiki_context, "
+                    f"and pipeline/service identifiers in {_harness_repository_hint()} using repository_wiki_context, "
                     "repository_search and repository_read_files, then retry with those IDs. "
                     "Do not interpret this as an empty deployment result or ask the user for IDs before repository discovery."
                 )

@@ -8,6 +8,8 @@ from src.agents.identity_profile import (
     identity_agent_prompt,
     identity_planning_prompt,
 )
+from src.agents.launchdarkly_projects import SERVICE_PROJECTS, projects_for_team
+from src.agents.team_config import team_launchdarkly_projects
 
 
 def test_identity_profile_owns_current_identity_services_only():
@@ -32,6 +34,11 @@ def test_owner_provided_deployment_and_flag_mappings_are_preserved():
     assert IDENTITY_HARNESS_PROJECT == "identity"
     assert IDENTITY_SERVICES["user_management"]["harness_services"] == ("hs-um",)
     assert IDENTITY_SERVICES["um_dds"]["launchdarkly_projects"]["prod"] == "um-dds-prod"
+    assert team_launchdarkly_projects()["um-comms-np"] == "identity communication (pp)"
+    assert team_launchdarkly_projects()["um-comms-prod"] == "identity communication (prod)"
+    assert SERVICE_PROJECTS["um-comms-prod"] == "identity communication (prod)"
+    assert projects_for_team("identity")["um-comms-prod"] == "identity communication (prod)"
+    assert "um-comms-prod" in SERVICE_PROJECTS
 
 
 def test_planner_context_contains_a_versioned_non_runtime_architecture_map():
