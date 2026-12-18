@@ -1,0 +1,81 @@
+src/integrations/slack/agent.py
+  s_8e1c4b14055a48::t_5f90f9535cb480 22,1469
+src/integrations/repository_cache.py
+  s_8e1c4b14055a48::t_b18a2d44b19150 30,38-43
+  s_8e1c4b14055a48::t_c6912398323d3d 31,35-37,44
+tests/test_identity_profile.py
+  s_8e1c4b14055a48::t_a37fbec765df55 41
+  s_8e1c4b14055a48::t_168bd260ee1f90 12,37-39
+  s_8e1c4b14055a48::t_6885dfc1e3260a 11,40
+src/agents/core_coordinator.py
+  s_8e1c4b14055a48::t_d461f57970cba9 21-26,94-95,98-101,108,139-145,147-155,159-170,197,215,223,230
+  s_8e1c4b14055a48::t_e8d6a17151633f 79,86-88,91-93,96,102-107,136,146
+src/agents/tools/remote_mcp_tools.py
+  s_8e1c4b14055a48::t_f146a816fe5fd4 12,23,41-44,48-61,311
+  s_8e1c4b14055a48::t_f771dc428c0a41 210-211
+src/integrations/slack/events.py
+  s_8e1c4b14055a48::t_0149873554df1b 94-95,138-139,148-153
+  s_8e1c4b14055a48::t_f33fe0d7edfd3d 11,81,84,87,140,142,160
+  s_8e1c4b14055a48::t_58ea8709ac90ff 66-73,83,137
+  s_8e1c4b14055a48::t_1d92426e67d648 154-155
+src/api/query_routes.py
+  s_8e1c4b14055a48::t_fa59170de58360 40,59-60
+  s_8e1c4b14055a48::t_b278f705fea968 886-888,898-902,1269
+src/integrations/read_only_mcp_client.py
+  s_8e1c4b14055a48::t_f1fdb2f1f32e0a 38,51-60,529
+  s_8e1c4b14055a48::t_f771dc428c0a41 61
+src/agents/team_labels.py
+  s_8e1c4b14055a48::t_1ecd5b6b232377 6,11-13,22-25,29-30
+src/agents/orchestrator_agent.py
+  s_8e1c4b14055a48::t_7877d2f8525831 26-27,464,718-724
+  s_8e1c4b14055a48::t_b3b65ce65db6df 1048
+tests/test_team_config.py
+  s_8e1c4b14055a48::t_7c09fa4e129b40 1,7-32
+  s_8e1c4b14055a48::t_a105feba611146 2-6,33-42
+src/agents/launchdarkly_projects.py
+  s_8e1c4b14055a48::t_a37fbec765df55 35,46-47,49
+  s_8e1c4b14055a48::t_168bd260ee1f90 5,8-22,24
+  s_8e1c4b14055a48::t_e965aa881e151a 23,34,36-45,48,50
+src/agents/tools/launchdarkly_tools.py
+  s_8e1c4b14055a48::t_e965aa881e151a 11-14
+src/agents/configured_team_profile.py
+  s_8e1c4b14055a48::t_d7957c9474c18c 1-87
+src/agents/team_config.py
+  s_8e1c4b14055a48::t_f33fe0d7edfd3d 96-114
+  s_8e1c4b14055a48::t_50d216f8ce2186 35-95
+  s_8e1c4b14055a48::t_168bd260ee1f90 123-171
+src/api/templates/playground.html
+  s_8e1c4b14055a48::t_b278f705fea968 1149-1151,1154-1155,1782
+tests/test_launchdarkly_agent.py
+  s_8e1c4b14055a48::t_7d8f0a84ac280a 12-15
+  s_8e1c4b14055a48::t_a37fbec765df55 171
+tests/test_deployment_agent.py
+  s_8e1c4b14055a48::t_ec9fd1f34cd2ca 46-54,80-85
+  s_8e1c4b14055a48::t_c43ef03975d6a9 86
+src/agents/agent_team.py
+  s_8e1c4b14055a48::t_e8d6a17151633f 344,347-352,367-414,585,587,641-646,648,652,702
+  s_8e1c4b14055a48::t_b3b65ce65db6df 683
+tests/test_slack_bot.py
+  s_8e1c4b14055a48::t_ca607afd0650ac 287
+  s_8e1c4b14055a48::t_71279266eba469 26
+tests/test_repository_cache.py
+  s_8e1c4b14055a48::t_853f0a306b81a8 709-710
+tests/test_playground_threads.py
+  s_8e1c4b14055a48::t_ffc613bf8412ad 136,140-141
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "95b9277b5a24a7e3f9967712c92d5723bd1ffb55",
+  "prompts": {},
+  "sessions": {
+    "s_8e1c4b14055a48": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a267f0-7147-78b0-9597-b22071c93e04",
+        "model": "gpt-5.6-terra"
+      },
+      "human_author": "Prakash-R1 <prakash.r@jiostar.com>"
+    }
+  }
+}
