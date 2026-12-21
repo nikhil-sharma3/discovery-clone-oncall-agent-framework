@@ -22,6 +22,8 @@ AgentRole = Literal[
     "atlassian",
     "coralogix",
     "core",
+    "discovery_binders",
+    "binder_runtime",
 ]
 
 

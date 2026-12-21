@@ -79,6 +79,12 @@ def validate_context_reference(area: str, reference: dict) -> dict[str, str]:
 
 def validate_team_profile(roles: set[str]) -> None:  # noqa: C901 - validates cross-field team rules
     """Fail at startup with the complete missing profile surface, before an agent runs."""
+    catalog = read_profile_json("catalog.json")
+    profile_roles = set(catalog)
+    if not profile_roles or "core" not in profile_roles or not profile_roles <= roles:
+        raise ValueError(
+            f"{TEAM_CONTEXT_DIR}/catalog.json must define core and only supported agent roles"
+        )
     required = {
         "catalog.json",
         "deployment.json",
@@ -87,7 +93,7 @@ def validate_team_profile(roles: set[str]) -> None:  # noqa: C901 - validates cr
         "shared.md",
         "core.md",
         "core_role.md",
-        *(f"{role}.md" for role in roles),
+        *(f"{role}.md" for role in profile_roles),
     }
     missing = sorted(
         name for name in required if not (TEAM_CONTEXT_DIR / name).is_file()
@@ -158,9 +164,9 @@ def validate_team_profile(roles: set[str]) -> None:  # noqa: C901 - validates cr
             f"{TEAM_CONTEXT_DIR / 'repositories.json'} requires roles, shared, "
             "references, and refresh entries."
         )
-    if set(repositories["roles"]) != roles:
-        missing_roles = sorted(roles - set(repositories["roles"]))
-        unexpected_roles = sorted(set(repositories["roles"]) - roles)
+    if set(repositories["roles"]) != profile_roles:
+        missing_roles = sorted(profile_roles - set(repositories["roles"]))
+        unexpected_roles = sorted(set(repositories["roles"]) - profile_roles)
         raise ValueError(
             f"{TEAM_CONTEXT_DIR / 'repositories.json'} must explicitly configure "
             f"all agent roles; missing={missing_roles}, unexpected={unexpected_roles}. "
@@ -172,6 +178,7 @@ def validate_team_profile(roles: set[str]) -> None:  # noqa: C901 - validates cr
         "read_gql_context": "gql",
         "read_layout_context": "layout",
         "read_pcomp_context": "pcomp",
+        "read_discovery_binder_context": "discovery_binders",
     }
     for document in TEAM_CONTEXT_DIR.rglob("*.md"):
         content = document.read_text(encoding="utf-8")

@@ -1,0 +1,1 @@
+For empty or incorrect widget data, establish the exact request path and registry team first. Then check whether the plugin was loaded, whether the expected ID resolved, query-mapper inputs and BinderInput/context, downstream response, and logs for errors/degradation. Separate a valid empty response from a mapping, invocation or dependency failure.

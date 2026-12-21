@@ -15,12 +15,12 @@ from src.agents.team_context import (
 
 AGENT_CATALOG: dict[AgentRole, str] = read_profile_json("catalog.json")
 validate_team_profile(set(get_args(AgentRole)))
-if set(AGENT_CATALOG) != set(get_args(AgentRole)) or any(
+if not set(AGENT_CATALOG) <= set(get_args(AgentRole)) or any(
     not isinstance(description, str) or not description.strip()
     for description in AGENT_CATALOG.values()
 ):
     raise ValueError(
-        f"{TEAM_CONTEXT_DIR}/catalog.json must describe every registered agent role"
+        f"{TEAM_CONTEXT_DIR}/catalog.json must describe supported agent roles"
     )
 
 ALLOWED_KEYS: tuple[AgentRole, ...] = tuple(AGENT_CATALOG)
