@@ -140,6 +140,8 @@ def create_time_tools() -> list:
         "atlassian",
         "coralogix",
         "core",
+        "discovery_binders",
+        "binder_runtime",
     ]
     return [
         ToolDef(

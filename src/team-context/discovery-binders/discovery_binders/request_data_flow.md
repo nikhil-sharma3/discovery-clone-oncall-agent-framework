@@ -1,0 +1,1 @@
+Use PComp source and shared Binder contracts to verify how BinderInput, query-mapper inputs, context and outputs travel. Start in the documented PComp implementation (`query_binder/impl_v1`) and follow the exact registered Discovery implementation. Check child Binder behavior, cache/dedupe keys and error metadata only where the relevant path uses them.

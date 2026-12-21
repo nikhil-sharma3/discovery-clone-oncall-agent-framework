@@ -1,0 +1,9 @@
+{
+  "core": "CORE coordinates Discovery Binder investigations across domain implementation, Page Compositor runtime, deployment, flags, telemetry and documentation.",
+  "discovery_binders": "Discovery domain Binder plugins, query mappers, widget templates and data transformations in hs-core-widget-binder-query.",
+  "binder_runtime": "Page Compositor Binder registry, plugin loading, BinderInput/query execution, composition and shared Binder runtime behavior.",
+  "deployment": "Discovery Binders Harness pipelines and live Kubernetes rollout state.",
+  "launchdarkly": "Binder and Page Compositor LaunchDarkly configuration relevant to Discovery plugin behavior.",
+  "coralogix": "Discovery Binder and Page Compositor logs and metrics, using verified service and environment labels.",
+  "atlassian": "Discovery Binder ownership, runbooks, Jira history and operational documentation."
+}

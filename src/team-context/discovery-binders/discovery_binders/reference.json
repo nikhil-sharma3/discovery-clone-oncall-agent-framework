@@ -1,0 +1,11 @@
+{
+  "intro": "Use these source-grounded topics to trace Discovery Binder registration and execution. Confirm live state separately.",
+  "description": "Read selected Discovery Binder source and lifecycle context.",
+  "max_topics": 4,
+  "topics": {
+    "plugin_lifecycle": "plugin_lifecycle.md",
+    "registry_and_ids": "registry_and_ids.md",
+    "request_data_flow": "request_data_flow.md",
+    "empty_results": "empty_results.md"
+  }
+}

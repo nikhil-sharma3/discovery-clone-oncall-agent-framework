@@ -10,6 +10,7 @@ from dataclasses import replace
 from typing import Any
 
 from src.agents.agent_context import AgentRole
+from src.agents.agent_routing_config import ALLOWED_KEYS
 from src.agents.collaboration import guarded_delegation
 from src.agents.db_registry import DBRegistry
 from src.agents.investigation import create_investigation_tools
@@ -49,6 +50,7 @@ from src.agents.tools.layout_context import create_layout_context_tools
 from src.agents.tools.knowledge_search import search_agentic, search_vector
 from src.agents.tools.native_sql_tools import create_native_sql_tools
 from src.agents.tools.python_execution import create_python_execution_tools
+from src.agents.tools.discovery_binder_context import create_discovery_binder_context_tools
 from src.agents.tools.pcomp_context import create_pcomp_context_tools
 from src.agents.tools.playground_attachments import create_playground_attachment_tools
 from src.agents.tools.remote_mcp_tools import create_remote_mcp_tools
@@ -79,17 +81,7 @@ from src.services.online_learning_control import OnlineLearningControlService
 
 logger = logging.getLogger(__name__)
 
-AGENT_ROLES: tuple[AgentRole, ...] = (
-    "pcomp",
-    "gql_router",
-    "layout_service",
-    "auth_services",
-    "deployment",
-    "launchdarkly",
-    "atlassian",
-    "coralogix",
-    "core",
-)
+AGENT_ROLES: tuple[AgentRole, ...] = ALLOWED_KEYS
 _NON_EVIDENCE_TOOLS = {
     "get_current_time",
     "epoch_to_time",
@@ -549,6 +541,7 @@ class AgentTeam:
             *load_api_tools(),
             *create_auth_context_tools(),
             *create_pcomp_context_tools(),
+            *create_discovery_binder_context_tools(),
             *create_layout_context_tools(),
             *create_gql_context_tools(),
             *create_coralogix_context_tools(),

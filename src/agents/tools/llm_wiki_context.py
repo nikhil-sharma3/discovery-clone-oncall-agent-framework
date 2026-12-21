@@ -305,5 +305,7 @@ def create_wiki_context_tool(  # noqa: C901
             "atlassian",
             "coralogix",
             "core",
+            "discovery_binders",
+            "binder_runtime",
         ],
     )

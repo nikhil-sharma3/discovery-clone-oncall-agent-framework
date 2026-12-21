@@ -1,0 +1,1 @@
+The repository README describes `registry/` YAML mapping widget paths to teams (including Discovery examples) and `domains/<domain>/plugins/plugin.go` exporting plugin registrations. Check the complete path, team assignment and Binder/query-mapper IDs across registry and plugin exports. A source registration is not proof of a live loaded plugin.

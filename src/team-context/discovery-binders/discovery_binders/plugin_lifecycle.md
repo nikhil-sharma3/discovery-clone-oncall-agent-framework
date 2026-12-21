@@ -1,0 +1,1 @@
+The `hs-core-widget-binder-query` README describes team plugins under `domains/<domain>/plugins`, with Discovery present as a team. It documents building plugins using `make all` or `make path TEAM=<team>`, and says plugin binaries are loaded into Page Compositor pod memory. Confirm the current build/load pipeline and live plugin version before asserting operational state.

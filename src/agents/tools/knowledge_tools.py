@@ -35,6 +35,8 @@ _SERVICE_AGENT_ROLES = [
     "atlassian",
     "coralogix",
     "core",
+    "discovery_binders",
+    "binder_runtime",
 ]
 
 

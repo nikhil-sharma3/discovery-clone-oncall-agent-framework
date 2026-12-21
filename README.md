@@ -181,11 +181,11 @@ Commit the updated `go.mod`, `go.sum`, `src/integrations/proto_descriptor_set.bi
 
 ### Porting the agent roles to another team
 
-Copy `src/agents/context/` to a team-owned directory. Set `AGENT_TEAM_CONTEXT_DIR` to its path **inside the agent container** and restart the service. For example, mount the directory read-only at `/app/team-context` and set `AGENT_TEAM_CONTEXT_DIR=/app/team-context`. With the existing Playground source mount, a profile under `src/team-context/` is already visible at `/app/src/team-context`. The bundled Backend Foundations profile is the default.
+Choose or create one team profile per service process. Set `AGENT_TEAM_CONTEXT_DIR` to its path **inside the agent container** and restart the service. For example, mount the directory read-only at `/app/team-context` and set `AGENT_TEAM_CONTEXT_DIR=/app/team-context`. With the existing Playground source mount, profiles under `src/team-context/` are visible at `/app/src/team-context`. The bundled Backend Foundations profile remains the default; `src/team-context/discovery-binders/` is an example focused profile with Discovery domain and Binder runtime roles.
 
 | To change | Edit in the team profile |
 | --- | --- |
-| Ownership and routing descriptions seen by CORE | `catalog.json`, `core.md` and `core_role.md`. Keep the registered role IDs and the `{{architecture}}` marker. |
+| Ownership and routing descriptions seen by CORE | `catalog.json`, `core.md` and `core_role.md`. Keep `core` and the `{{architecture}}` marker. Profile roles must be members of the framework's supported `AgentRole` IDs. |
 | A role’s service knowledge | Its role-named Markdown file, for example `deployment.md` for rollout conventions and Harness mappings. Topic subdirectories supply the on-demand references. Their `reference.json` files describe each tool and its source context. |
 | Harness configuration repository and EKS region suffixes | `deployment.json` |
 | Cluster and fleet topology shared by deployment and telemetry | `coralogix/topology.md` |
@@ -195,3 +195,9 @@ Copy `src/agents/context/` to a team-owned directory. Set `AGENT_TEAM_CONTEXT_DI
 | Team-mapped HTTP APIs such as Gamepad | Supply `api_tools.yaml` in the custom profile. Copy `configs/api_tools.yaml` as a starting point or omit it to register no mapped APIs. |
 
 The framework supplies the common EKS, Harness, Coralogix, LaunchDarkly and Atlassian investigation workflows. Keep service aliases, environment names and local exceptions in the profile. Configure connector endpoints and credentials separately in the deployment configuration. The profile reuses the existing agent and tool IDs.
+
+### Discovery Binders example
+
+The example profile separates `discovery_binders` (domain plugin code and query mapping) from `binder_runtime` (Page Compositor registry, plugin loading and invocation). It uses the Discovery implementation in `hs-core-widget-binder-query` and adds a profile-backed `read_discovery_binder_context` tool. To run that profile, configure `AGENT_TEAM_CONTEXT_DIR=/app/src/team-context/discovery-binders` for that service process. Do not enable the bundled profile and this profile in the same process: the environment variable selects one profile at startup.
+
+To add another domain, add its role ID to `AgentRole`, author role descriptions and profile-specific role files, then include it in that profile's catalog and repository map. Use a separate service instance and profile directory to preserve independent routing, prompts, credentials and Slack identity.

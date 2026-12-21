@@ -1,0 +1,57 @@
+{
+  "roles": {
+    "discovery_binders": [
+      "hs-core-widget-binder-query"
+    ],
+    "binder_runtime": [
+      "hs-core-page-compositor",
+      "hs-core-commons",
+      "hs-core-compositor-binder-common",
+      "hs-core-widget-binder-query"
+    ],
+    "deployment": [
+      "hs-core-widget-binder-query",
+      "hs-core-page-compositor",
+      "harness-ng-projects",
+      "hs-k8s-app-inventory"
+    ],
+    "launchdarkly": [
+      "hs-core-widget-binder-query",
+      "hs-core-page-compositor"
+    ],
+    "coralogix": [
+      "hs-core-widget-binder-query",
+      "hs-core-page-compositor"
+    ],
+    "atlassian": [
+      "hs-core-widget-binder-query",
+      "hs-core-page-compositor"
+    ],
+    "core": [
+      "hs-core-widget-binder-query",
+      "hs-core-page-compositor",
+      "hs-core-commons",
+      "hs-core-compositor-binder-common"
+    ]
+  },
+  "shared": [
+    "hs-core-commons",
+    "hs-core-compositor-binder-common",
+    "hs-core-ui-models-go",
+    "hs-core-proto-schemas"
+  ],
+  "references": [
+    "harness-ng-projects",
+    "hs-k8s-app-inventory"
+  ],
+  "refresh": [
+    "hs-core-widget-binder-query",
+    "hs-core-page-compositor",
+    "hs-core-commons",
+    "hs-core-compositor-binder-common",
+    "hs-core-ui-models-go",
+    "hs-core-proto-schemas",
+    "harness-ng-projects",
+    "hs-k8s-app-inventory"
+  ]
+}
