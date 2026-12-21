@@ -1,0 +1,76 @@
+src/team-context/discovery-binders/binder_runtime.md
+  s_659dab6dbd8f13::t_840c032fe17819 1-5
+src/agents/agent_context.py
+  s_659dab6dbd8f13::t_2c45569cd28b55 25-26
+src/team-context/discovery-binders/deployment.md
+  s_659dab6dbd8f13::t_840c032fe17819 1-5
+src/agents/team_context.py
+  s_659dab6dbd8f13::t_df7da48adbe8fa 82-87,96,167-169,181
+src/team-context/discovery-binders/repositories.json
+  s_659dab6dbd8f13::t_840c032fe17819 1-57
+src/team-context/discovery-binders/core_role.md
+  s_659dab6dbd8f13::t_840c032fe17819 1-4
+src/team-context/discovery-binders/catalog.json
+  s_659dab6dbd8f13::t_840c032fe17819 1-9
+src/team-context/discovery-binders/discovery_binders/plugin_lifecycle.md
+  s_659dab6dbd8f13::t_840c032fe17819 1
+src/team-context/discovery-binders/discovery_binders/registry_and_ids.md
+  s_659dab6dbd8f13::t_840c032fe17819 1
+src/team-context/discovery-binders/launchdarkly_projects.json
+  s_659dab6dbd8f13::t_840c032fe17819 1-3
+src/team-context/discovery-binders/deployment.json
+  s_659dab6dbd8f13::t_840c032fe17819 1-8
+src/agents/tools/time_tools.py
+  s_659dab6dbd8f13::t_6f9591389b51e5 143-144
+src/team-context/discovery-binders/discovery_binders/empty_results.md
+  s_659dab6dbd8f13::t_840c032fe17819 1
+src/agents/tools/coralogix_tools.py
+  s_659dab6dbd8f13::t_a4efe7f7808bf2 24-25
+src/team-context/discovery-binders/atlassian.md
+  s_659dab6dbd8f13::t_840c032fe17819 1-3
+src/team-context/discovery-binders/discovery_binders/request_data_flow.md
+  s_659dab6dbd8f13::t_840c032fe17819 1
+README.md
+  s_659dab6dbd8f13::t_aa64970bb483d3 184,188,198-203
+src/agents/agent_team.py
+  s_659dab6dbd8f13::t_2c45569cd28b55 13,53,84
+  s_659dab6dbd8f13::t_a4efe7f7808bf2 544
+src/team-context/discovery-binders/core.md
+  s_659dab6dbd8f13::t_840c032fe17819 1-5
+src/agents/tools/discovery_binder_context.py
+  s_659dab6dbd8f13::t_a4efe7f7808bf2 1-14
+src/team-context/discovery-binders/discovery_binders.md
+  s_659dab6dbd8f13::t_840c032fe17819 1-5
+src/team-context/discovery-binders/guidance/deployment.md
+  s_659dab6dbd8f13::t_840c032fe17819 1-3
+src/agents/tools/llm_wiki_context.py
+  s_659dab6dbd8f13::t_6f9591389b51e5 308-309
+src/team-context/discovery-binders/discovery_binders/reference.json
+  s_659dab6dbd8f13::t_840c032fe17819 1-11
+src/team-context/discovery-binders/shared.md
+  s_659dab6dbd8f13::t_840c032fe17819 1-5
+src/team-context/discovery-binders/launchdarkly.md
+  s_659dab6dbd8f13::t_840c032fe17819 1-3
+src/team-context/discovery-binders/coralogix.md
+  s_659dab6dbd8f13::t_840c032fe17819 1-3
+src/agents/tools/knowledge_tools.py
+  s_659dab6dbd8f13::t_a4efe7f7808bf2 38-39
+src/agents/agent_routing_config.py
+  s_659dab6dbd8f13::t_2c45569cd28b55 18,23
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.22",
+  "base_commit_sha": "2e4442b82abdfee8f6f2fe477bd1fa3d9c52de41",
+  "prompts": {},
+  "sessions": {
+    "s_659dab6dbd8f13": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26b57-e473-7e61-a0b6-abfeeece8f96",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "nikhil-sharma3 <95206054+nikhil-sharma3@users.noreply.github.com>"
+    }
+  }
+}
